@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844">
+<rect id="background" x="0" y="0" width="390" height="844" fill="#ffffff"/>
+<defs><clipPath id="content-clip"><rect x="0" y="91" width="390" height="670"/></clipPath></defs>
+<g id="content" clip-path="url(#content-clip)">
+<g id="heading">
+<text x="16" y="137.4" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="36" font-weight="700" fill="#000000">General meeting</text>
+<g id="symbol-check" transform="translate(27.25 169.5) scale(1.41)">
+<circle r="6.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+<path d="M-3.4 0.2 L-1 2.8 L3.6 -2.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
+</g>
+<text x="43.5" y="177.38" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22.5" font-weight="400" fill="#6c6c70">Ready</text>
+<text x="16" y="205.32" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#6c6c70">Oct 7, 6:00 PM</text>
+</g>
+<rect x="0" y="225" width="390" height="55" fill="#f2f2f7"/>
+<text x="16" y="271" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">Tasks from this meeting</text>
+<g id="row-book-the-venue">
+<text x="16" y="317.43" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#000000">Book the venue</text>
+<g id="tag-new">
+<rect x="217.72" y="293.5" width="56.7" height="30" rx="6" fill="#e5e5ea"/>
+<text x="225.72" y="315.32" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#000000">New</text>
+</g>
+<g id="symbol-half" transform="translate(27.25 341.5) scale(1.41)">
+<circle r="6.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+<path d="M0 -6.6 A6.6 6.6 0 0 0 0 6.6 Z" fill="#6c6c70"/>
+</g>
+<text x="43.5" y="349.38" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22.5" font-weight="400" fill="#6c6c70">In progress</text>
+<text x="16" y="377.32" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#6c6c70">Alex</text>
+<g id="symbol-chev-r" transform="translate(370 337.5) scale(0.88)">
+<path d="M-2.2 -5 L2.6 0 L-2.2 5" fill="none" stroke="#a2a2a8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+</g>
+<line x1="16" y1="395" x2="390" y2="395" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<g id="row-order-t-shirts">
+<text x="16" y="432.43" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#000000">Order T-shirts</text>
+<g id="tag-new-1">
+<rect x="203.8" y="408.5" width="56.7" height="30" rx="6" fill="#e5e5ea"/>
+<text x="211.8" y="430.32" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#000000">New</text>
+</g>
+<g id="symbol-circle" transform="translate(27.25 456.5) scale(1.41)">
+<circle r="6.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</g>
+<text x="43.5" y="464.38" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22.5" font-weight="400" fill="#6c6c70">Open</text>
+<text x="16" y="492.32" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#6c6c70">Jordan</text>
+<g id="symbol-chev-r-1" transform="translate(370 452.5) scale(0.88)">
+<path d="M-2.2 -5 L2.6 0 L-2.2 5" fill="none" stroke="#a2a2a8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+</g>
+<line x1="16" y1="510" x2="390" y2="510" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<g id="row-confirm-the-av-rental">
+<text x="16" y="547.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#000000">Confirm the AV rental</text>
+<g id="tag-new-2">
+<rect x="16" y="557" width="56.7" height="30" rx="6" fill="#e5e5ea"/>
+<text x="24" y="578.83" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#000000">New</text>
+</g>
+<g id="symbol-circle-1" transform="translate(27.25 603.5) scale(1.41)">
+<circle r="6.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</g>
+<text x="43.5" y="611.38" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22.5" font-weight="400" fill="#6c6c70">Open</text>
+<text x="16" y="639.33" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#6c6c70">Sam</text>
+<g id="symbol-chev-r-2" transform="translate(370 583.5) scale(0.88)">
+<path d="M-2.2 -5 L2.6 0 L-2.2 5" fill="none" stroke="#a2a2a8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+</g>
+<line x1="16" y1="657" x2="390" y2="657" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<g id="row-send-the-follow-up-email">
+<text x="16" y="694.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#000000">Send the follow-up email</text>
+<g id="tag-new-3">
+<rect x="16" y="704" width="56.7" height="30" rx="6" fill="#e5e5ea"/>
+<text x="24" y="725.83" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#000000">New</text>
+</g>
+<g id="symbol-check-fill" transform="translate(27.25 750.5) scale(1.41)">
+<circle r="7.2" fill="#6c6c70"/>
+<path d="M-3.6 0.2 L-1.1 2.9 L3.8 -2.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="43.5" y="758.38" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22.5" font-weight="400" fill="#6c6c70">Done</text>
+<text x="16" y="786.33" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400" fill="#6c6c70">Sam</text>
+<g id="symbol-chev-r-3" transform="translate(370 730.5) scale(0.88)">
+<path d="M-2.2 -5 L2.6 0 L-2.2 5" fill="none" stroke="#a2a2a8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+</g>
+<line x1="16" y1="804" x2="390" y2="804" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<rect x="0" y="804" width="390" height="55" fill="#f2f2f7"/>
+<text x="16" y="850" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">Summary</text>
+<g id="row-topics">
+<text x="16" y="890.33" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">Topics</text>
+<text x="16" y="923.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Fall recruitment</text>
+<text x="16" y="958.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Venue for the fundraiser</text>
+<text x="16" y="993.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">T-shirt order</text>
+<line x1="16" y1="1013" x2="390" y2="1013" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<g id="row-decisions">
+<text x="16" y="1044.33" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">Decisions</text>
+<text x="16" y="1077.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Hold the fundraiser on Oct 23</text>
+<text x="16" y="1112.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Order T-shirts after the</text>
+<text x="16" y="1147.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">budget is confirmed</text>
+<line x1="16" y1="1167" x2="390" y2="1167" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<g id="row-people-mentioned">
+<text x="16" y="1198.33" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">People mentioned</text>
+<text x="16" y="1231.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Alex Kim</text>
+<text x="16" y="1266.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Jordan Lee</text>
+<text x="16" y="1301.42" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#000000">Sam Rivera</text>
+<line x1="16" y1="1321" x2="390" y2="1321" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<rect x="0" y="1321" width="390" height="20" fill="#f2f2f7"/>
+<g id="row-processing-details">
+<text x="16" y="1379.92" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#000000">Processing details</text>
+<g id="symbol-chev-r-4" transform="translate(370 1371) scale(0.88)">
+<path d="M-2.2 -5 L2.6 0 L-2.2 5" fill="none" stroke="#a2a2a8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+</g>
+<line x1="16" y1="1401" x2="390" y2="1401" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+<rect x="0" y="1401" width="390" height="55" fill="#f2f2f7"/>
+<text x="16" y="1447" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="600" fill="#6c6c70">Executive controls</text>
+<g id="action-row-who-can-see-this">
+<text x="16" y="1494.92" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="600" fill="#007aff">Who can see this</text>
+<text x="262.34" y="1494.92" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="25.5" font-weight="400" fill="#6c6c70">Everyone</text>
+<line x1="16" y1="1516" x2="390" y2="1516" stroke="#d1d1d6" stroke-width="1"/>
+</g>
+</g>
+<g id="status-bar">
+<text x="58" y="31" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#000000" text-anchor="middle">9:41</text>
+<rect x="292" y="27" width="3" height="4" rx="0.8" fill="#000000"/>
+<rect x="297" y="25" width="3" height="6" rx="0.8" fill="#000000"/>
+<rect x="302" y="23" width="3" height="8" rx="0.8" fill="#000000"/>
+<rect x="307" y="20.5" width="3" height="10.5" rx="0.8" fill="#000000"/>
+<path d="M321.17 28.17 A4 4 0 0 1 326.83 28.17" fill="none" stroke="#000000" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.91 25.91 A7.2 7.2 0 0 1 329.09 25.91" fill="none" stroke="#000000" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M316.65 23.65 A10.4 10.4 0 0 1 331.35 23.65" fill="none" stroke="#000000" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="324" cy="30.8" r="1.4" fill="#000000"/>
+<rect x="342" y="19.5" width="24" height="12" rx="3.6" fill="none" stroke="#000000" stroke-width="1" opacity="0.45"/>
+<rect x="344" y="21.5" width="18" height="8" rx="2" fill="#000000"/>
+<rect x="367" y="23.5" width="1.6" height="4" rx="0.8" fill="#000000" stroke="0.5" stroke-width="1"/>
+</g>
+<g id="symbol-chev-l" transform="translate(22 69) scale(1.12)">
+<path d="M2.8 -6.2 L-2.4 0 L2.8 6.2" fill="none" stroke="#007aff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"/>
+</g>
+<text x="34" y="75" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#007aff">Meetings</text>
+<text x="195" y="75" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#000000" text-anchor="middle">Meeting</text>
+<rect id="scroll-indicator" x="385" y="95" width="3" height="311.26" rx="1.5" fill="#000" opacity="0.35"/>
+<g id="tab-bar">
+<rect x="0" y="761" width="390" height="83" fill="#f9f9f9"/>
+<line x1="0" y1="761" x2="390" y2="761" stroke="#c6c6c8" stroke-width="1"/>
+<g id="tab-meetings">
+<g id="symbol-tab-calendar" transform="translate(48.75 782) scale(1.08)">
+<rect x="-9.5" y="-8" width="19" height="17.5" rx="3.2" fill="none" stroke="#007aff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+<path d="M-9.5 -2.6 H9.5 M-4.6 -11 V-6 M4.6 -11 V-6" fill="none" stroke="#007aff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+</g>
+<text x="48.75" y="806" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="500" fill="#007aff" text-anchor="middle">Meetings</text>
+</g>
+<g id="tab-tasks">
+<g id="symbol-tab-checklist" transform="translate(146.25 782) scale(1.08)">
+<path d="M-10 -6.5 L-8.4 -4.9 L-5.4 -8.2 M-10 0.2 L-8.4 1.8 L-5.4 -1.5 M-10 6.9 L-8.4 8.5 L-5.4 5.2" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
+<path d="M-1 -6 H10 M-1 0.7 H10 M-1 7.4 H10" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+</g>
+<text x="146.25" y="806" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="500" fill="#6c6c70" text-anchor="middle">Tasks</text>
+</g>
+<g id="tab-ask">
+<g id="symbol-tab-ask" transform="translate(243.75 782) scale(1.08)">
+<rect x="-11" y="-9.5" width="15.5" height="11.5" rx="5" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
+<rect x="-4" y="-2.5" width="15.5" height="11.5" rx="5" fill="#f9f9f9" stroke="#6c6c70" stroke-width="1.7"/>
+</g>
+<text x="243.75" y="806" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="500" fill="#6c6c70" text-anchor="middle">Ask</text>
+</g>
+<g id="tab-organization">
+<g id="symbol-tab-org" transform="translate(341.25 782) scale(1.08)">
+<rect x="-8.5" y="-10" width="11" height="20" rx="1.6" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
+<rect x="2.5" y="-3" width="7" height="13" rx="1.4" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
+<path d="M-5.5 -5.5 H-0.5 M-5.5 -1 H-0.5 M-5.5 3.5 H-0.5" fill="none" stroke="#6c6c70" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</g>
+<text x="341.25" y="806" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="500" fill="#6c6c70" text-anchor="middle">Organization</text>
+</g>
+</g>
+<rect id="home-indicator" x="128" y="834" width="134" height="5" rx="2.5" fill="#000000"/>
+</svg>

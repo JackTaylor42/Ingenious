@@ -1,0 +1,112 @@
+=== PAGE 1 ===
+Project Proposal
+Ingenious | REPLACE ME WITH ELEVATOR PITCH
+=== PAGE 2 ===
+Team Breakdown
+Jack Taylor taylojt Ben Rao benyirao Ingenious
+Project Lead
+Deploying production
+applications, system
+design
+Software Engineer Backend development,
+agent engineering
+=== PAGE 3 ===
+Stakeholder Requirements
+Needs/Jobs
+● Consistent meeting summaries (⅔ interviewees reported having none at all)
+● Up-to-date, accurate information on activities
+“I did not see what the meeting was at 5:30, so I did not show up. This meant that I
+missed the overview of what my weeks tasks were."
+● Tracking whether a delegated task was completed (All interviewees reported a time
+where a task was not completed by the person responsible for it)
+=== PAGE 4 ===
+Stakeholder Requirements
+Pain Points
+● Accommodating different schedules (Every interviewee reported this concern)
+● Last-minute scrambling when decisions aren’t communicated
+“One time we intended to have a speaker come, however, the person in charge of
+coordinating the meeting shirked her responsibility. This left us high and dry.”
+● Transferring executive-level organization to members
+- ⅔ of interviewees reported their meetings to be structured and efficient, but nobody
+reported that members are consistently aware of decisions
+=== PAGE 5 ===
+Stakeholder Requirements
+Wants/Gains
+● Third-party software for event tracking
+“Calendar on GreekTrack, putting events on there early and keeping track of them.”
+● A points system for engagement and attendance improvements (⅔ interviewees)
+● GroupMe for internal communication (⅔ interviewees)
+=== PAGE 6 ===
+Value Proposition
+Offerings/Solutions
+● A platform for event scheduling & tracking
+● A tracker for delegated task, people in charge, and completion state (to-do list)
+● An AI-powered memory bank for meeting summary, decision extraction, and query
+=== PAGE 7 ===
+Value Proposition
+Pain Killers
+● Accommodating different schedules
+○ Heat map of availability (Google Calendar integration)
+● Last-minute scrambling when decisions aren’t communicated
+○ Track tasks and person in charge
+● Transferring executive-level organization to members
+○ App notification for delegated tasks
+=== PAGE 8 ===
+Value Proposition
+Benefits
+● Structured meeting summary (topic, decision, people involved)
+● Integration with communication platforms (Discord, GroupMe)
+● Organizing files based on organizational structure
+=== PAGE 9 ===
+Functionality
+Basic (CRUD)
+● Users can directly access and modify meeting summaries, or upload a file
+● The agent can retrieve saved files and display to users
+=== PAGE 10 ===
+Functionality
+Advanced
+● Structural conversion of meeting minutes
+● Integration of Google Calendar, Zoom, and GroupMe APIs
+=== PAGE 11 ===
+Functionality
+Novel
+● Combining third party APIs
+○ understand decisions from meeting/chat and display on calendar/to-do list
+○ (possibly) Feedback to chat for reminder
+● AI embedding
+○ RAG with semantic search to retrieve task/event state
+=== PAGE 12 ===
+Stakeholder Questionnaire
+- What’s your position in your organization?
+- Ask for if there are all hands meeting if the interviewee is not a board member.
+- How do members communicate with each other?
+- Ask about frequency and platforms of group chat / meetings.
+- How often does your organization hold meetings?
+- What do the meetings usually discuss about?
+- How was your participation in the meetings?
+- What kinds of ideas do you usually bring out? How often is that?
+- What do you think about the meeting norms in your organization?
+- Efficient or not? Do people speak in a organized way? Do people get emotional often?
+=== PAGE 13 ===
+Stakeholder Questionnaire
+- How does your organization usually make a decision?
+- How does your organization announce activity schedules / decisions?
+- How often do people follow these decisions?
+- Are there people who often doesn’t show up? What are the main reasons for that?
+- If people often don’t follow: What do you think could be a better way to improve participation?
+- Describe one time you fail to follow a schedule / decision.
+- Are you well-aware of the decisions in your organization or just the status of
+your organization as a whole?
+- If you’re not aware, why do you think is the case? Is that common in your organization?
+- What about others? Do you think members are well-aware of the status of
+your organization?
+=== PAGE 14 ===
+Stakeholder Questionnaire
+- How structured would you consider your meetings to be?
+- Do you have procedures for introducing and voting on motions?
+- Do you use meeting agendas?
+- Do you have external stakeholders which require some kind of meeting organization?
+- What tools do you use to organize your group?
+- How often do you read prior meeting minutes, if at all?
+- Do your members receive meeting summaries, both those who attended and
+those who didn’t?

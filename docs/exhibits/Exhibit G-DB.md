@@ -1,0 +1,15 @@
+# Exhibit G-DB: Summary of all Goldfish 2 output (product quality audit of E-DA)
+
+**Who.** Goldfish 2 was three brand-new sessions acting as a Product Quality Auditor, each given the current E-DA, the Project Proposal deck text, the StoryMap's cards and image, and the look-and-feel preference. Each listed discrepancies under Coverage, Conflicts (with the look and feel or Apple's guidelines) and Extras (anything the inputs do not require, including hardening and standard supporting flows).
+
+| Round | Version reviewed | Verdict | Main findings |
+| --- | --- | --- | --- |
+| 1 | v4 | Substantial | Zoom was only a repair screen, not a required step; no reaction to a failure for whoever added the meeting; thin processing report; missing "also apply to tasks" choice; no leave action for the leader; three equal blue buttons; extra colors; a redundant sheet-then-alert; errors that vanish after five seconds; a forced tab switch and animation; Add member by email is outside the StoryMap |
+| 2 | v5 | Substantial | All 16 cards mapped to screens; remaining: a count that could include an executives-only task; data that contradicted itself; a stale button reference; red used for actions the color rule did not allow; the gate had no exit; the "View in Meetings" line contradicted "no tab switching"; unreachable failure states |
+| 3 | v6 | Substantial | Every card that needs interaction has a screen except organization creation and choice; more colors than one accent; contrast; custom error line; silent success from the Organization tab; scripted failures made the main flow look broken; whole rows not tappable; Proposal items left out |
+
+**How the design changed.** Zoom connection became a required gate (SCR-18) with a stand-in sign-in; the processing report gained tasks found, items left out and not-applied assignments, filtered by role; the meeting badge and the "For you" tag give whoever added a meeting or a task a signal; the visibility sheet gained "also apply to tasks"; Add member and the Stretch extras were trimmed or labeled; the palette was reduced to red for problems, orange for the banner, and gray otherwise; confirmations were unified; scripted failures moved behind Demo only switches; whole rows became tappable; and the Organization-tab registration shows a plain line.
+
+**What stays on purpose.** The Proposal items the StoryMap excludes (scheduling and calendar, file upload and organizing, editing summaries, push notifications, chat integrations, points) are listed in Section 2 with the reason. Creating and choosing organizations is not designed, so the founder-becomes-leader and cross-organization rules are not visible in this prototype. The demo scaffolding is labeled as test scaffolding, not product scope. The loop was stopped after round 3 for time; the final round's items were fixed in v7 without a fourth audit.
+
+**Later changes.** After this audit, E-DA moved to v8 and v9 because of Goldfish 3's review of the mockups (G-DC), with small wording and control changes. Goldfish 2 did not audit those two versions against the Proposal and the StoryMap.
