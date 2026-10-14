@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """Exhibit E-DB generator: minimal iPhone mockups (390 x 844 pt) as SVG, one file per screen state.
 
-Source of truth: docs/Exhibit E-DA.md (version 9). Run:  python3 gen_screens.py
+Source of truth: docs/Exhibit E-DA.md, version 11. Includes confirmed privacy,
+all-entry enrichment and finalized study data states. Run: python3 gen_screens.py
 It writes every SVG to docs/ux/screens/svg/ and the index docs/Exhibit E-DB.md.
 No third-party packages are needed (text widths come from an embedded SF Pro width table).
 
@@ -15,6 +16,8 @@ The code is organised as
 import math
 import os
 import re
+import json
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 W, H = 390, 844
@@ -73,7 +76,7 @@ def f(n):
     return '0' if s in ('-0', '') else s
 
 
-# Text size factor for the two large-text screens (set only inside `large_text()`).
+# Text size factor for the large-text screens (set only inside `large_text()`).
 SCALE = 1.0
 
 
@@ -109,6 +112,7 @@ INLINE_BOTTOM = 91
 LARGE_BOTTOM = 143
 TAB_TOP = 761
 KEYBOARD_TOP = 553
+SWITCH_W, SWITCH_H = 72, 44
 
 
 # ------------------------------------------------------------------ canvas
@@ -299,11 +303,11 @@ def sym(c, kind, cx, cy, size=16, color=SEC, fill_bg=WHITE, weight=1.0):
 
 
 def switch(c, x, y, on=False, locked=False):
-    """Standard switch 51 x 31 at top-left x,y. Green when on (system colour)."""
+    """Enlarged switch 72 x 44 at top-left x,y. Green when on (system colour)."""
     c.g('switch-on' if on else 'switch-off')
-    c.rect(x, y, 51, 31, GREEN if on else '#e5e5ea', 15.5)
-    kx = x + 51 - 15.5 - 2 if on else x + 15.5 + 2
-    c.circle(kx, y + 15.5, 13.5, WHITE, '#d9d9de', 0.5)
+    c.rect(x, y, SWITCH_W, SWITCH_H, GREEN if on else '#e5e5ea', SWITCH_H / 2)
+    kx = x + SWITCH_W - SWITCH_H / 2 if on else x + SWITCH_H / 2
+    c.circle(kx, y + SWITCH_H / 2, SWITCH_H / 2 - 3, WHITE, '#d9d9de', 0.5)
     c.end()
 
 
@@ -338,14 +342,15 @@ def tab_bar(c, sel, badges):
         col = BLUE if i == sel else SEC
         c.g('tab-' + name)
         sym(c, ic, cx, 782, 26, col, fill_bg='#f9f9f9')
-        c.text(cx, 806, name, 10, 500, col, 'middle')
+        label_x = min(cx, W - 6 - tw(name, 10 * SCALE, 500) / 2)
+        c.text(label_x, 806, name, 10 * SCALE, 500, col, 'middle')
         b = badges.get(i)
         if b:
             txt, tone = b
             fillc = RED if tone == 'red' else '#48484a'
-            bw = 18 if len(txt) < 2 else 24
-            c.rect(cx + 6, 764, bw, 18, fillc, 9)
-            c.text(cx + 6 + bw / 2, 777.2, txt, 12, 700, WHITE, 'middle')
+            bw = (18 if len(txt) < 2 else 24) * SCALE
+            c.rect(cx + 6, 764, bw, 18 * SCALE, fillc, 9 * SCALE)
+            c.text(cx + 6 + bw / 2, 764 + 13.2 * SCALE, txt, 12 * SCALE, 700, WHITE, 'middle')
         c.end()
     c.end()
     home_indicator(c)
@@ -353,42 +358,45 @@ def tab_bar(c, sel, badges):
 
 def bar_text_button(c, side, label, y, enabled=True, weight=400):
     col = BLUE if enabled else SEC       # a disabled button keeps secondary-label text
+    sz = 17 * SCALE
     if side == 'left':
-        c.text(16, y, label, 17, weight, col, 'start')
-        return 16 + tw(label, 17, weight)
-    c.text(W - 16, y, label, 17, weight, col, 'end')
-    return W - 16 - tw(label, 17, weight)
+        c.text(16, y, label, sz, weight, col, 'start')
+        return 16 + tw(label, sz, weight)
+    c.text(W - 16, y, label, sz, weight, col, 'end')
+    return W - 16 - tw(label, sz, weight)
 
 
 def nav_bar(c, title, kind='inline', back=None, left=None, right=None, right_enabled=True,
             collapsed=False, y0=NAV_TOP, hair=False, right_weight=600):
     """kind 'large' draws a large title unless collapsed (then it is drawn like inline)."""
-    yb = y0 + 28            # text baseline of bar items
+    yb = y0 + 28 * SCALE    # text baseline of bar items
+    sz = 17 * SCALE
     left_end = 16
     right_start = W - 16
     if back:
-        sym(c, 'chev-l', 22, y0 + 22, 18, BLUE)
-        lbl = back if tw(back, 17) <= 112 else 'Back'
-        if title and 195 - (34 + tw(lbl, 17)) < tw(title, 17, 600) / 2.0 + 10:
+        sym(c, 'chev-l', 22, y0 + 22 * SCALE, 18, BLUE)
+        lbl = back if tw(back, sz) <= 112 else 'Back'
+        if title and 195 - (34 + tw(lbl, sz)) < tw(title, sz, 600) / 2.0 + 10:
             lbl = 'Back'                  # keep the inline title complete and centered
-        c.text(34, yb, lbl, 17, 400, BLUE)
-        left_end = 34 + tw(lbl, 17)
+        c.text(34, yb, lbl, sz, 400, BLUE)
+        left_end = 34 + tw(lbl, sz)
     elif left:
         left_end = bar_text_button(c, 'left', left, yb)
     if right == '+':
-        sym(c, 'plus', W - 28, y0 + 22, 20, BLUE)
+        sym(c, 'plus', W - 28, y0 + 22 * SCALE, 20, BLUE)
         right_start = W - 44
     elif right:
         right_start = bar_text_button(c, 'right', right, yb, right_enabled, right_weight)
     if kind == 'large' and not collapsed:
-        c.text(16, 130, title, 34, 700, INK)
+        c.text(16, NAV_TOP + 83 * SCALE, title, 34 * SCALE, 700, INK)
     else:
         half = min(195 - left_end, right_start - 195) - 4
         if title:
-            t = fit(title, 17, 600, max(60, 2 * half))
-            c.text(195, yb, t, 17, 600, INK, 'middle')
+            t = fit(title, sz, 600, max(60, 2 * half))
+            c.text(195, yb, t, sz, 600, INK, 'middle')
         if hair or collapsed:
-            c.line(0, INLINE_BOTTOM, W, INLINE_BOTTOM, '#c6c6c8', 0.7)
+            bottom = y0 + (INLINE_BOTTOM - NAV_TOP) * SCALE
+            c.line(0, bottom, W, bottom, '#c6c6c8', 0.7)
 
 
 def sheet_nav_h(title, left=None, right=None):
@@ -454,7 +462,7 @@ def seg_w(sg):
     if k == 'p':
         return sg[1]
     if k == 'w':
-        return 51
+        return SWITCH_W
     return 0   # 'v' vertical spacer has no width
 
 
@@ -467,7 +475,7 @@ def seg_h(sg):
     if k == 'g':
         return int(round(sg[3] * 1.55))
     if k == 'w':
-        return 31
+        return SWITCH_H
     if k == 'v':
         return sg[1]
     return 0
@@ -494,7 +502,7 @@ def draw_segs(c, x, y, h, segs):
             c.text(tx, cy + sg[3] * 0.35, sg[1], sg[3], 400, INK)
             c.end()
         elif k == 'w':
-            switch(c, cx, cy - 15.5, sg[1])
+            switch(c, cx, cy - SWITCH_H / 2, sg[1])
         cx += w
 
 
@@ -991,11 +999,9 @@ def p_welcome(jordan_role='Member'):
 
 
 # ------------------------------------------------------------------ SCR-02
-def meeting_row(key, status, exec_view, just_registered=False):
+def meeting_row(key, status, exec_view):
     m = MT[key]
     l1 = title_lines(m['title'], 334, 17, 600, INK)
-    if just_registered:                  # the tag sits on its own line so a long title never meets the chevron
-        l1 = l1 + [[G('Just registered')]]
     l2 = mstatus_segs(status)
     l3 = [T('%s, %s' % (m['date'], m['time']), 13, 400, SEC)]
     if exec_view and m['execonly']:
@@ -1013,7 +1019,7 @@ def p_meetings(exec_view, status=None, banner=False, mt=None, tk=None, registere
     if banner:
         blocks.append(banner_row())
     for k in keys:
-        blocks.append(meeting_row(k, st[k], exec_view, just_registered=(k == 'planning')))
+        blocks.append(meeting_row(k, st[k], exec_view))
     return dict(nav=dict(kind='large', title='Meetings', right='+'), tab=tabs(0, mt, tk), blocks=blocks)
 
 
@@ -1163,13 +1169,16 @@ def p_meeting(key, status, exec_view, case=None, back='Meetings', sel=0, mt=None
             blocks.append(gap(8))
             blocks.append(row([[T('Reconnect Zoom', 17, 600, BLUE)]], chev='right', label='action-row-reconnect-zoom'))
         elif case == 'lost-executive':
-            blocks.append(problem_card(REASON_LOST_OTHER))
+            blocks.append(problem_card('Jordan Lee needs to take action.'))
             blocks.append(button('Process again', 'disabled', bottom=2))
-            blocks.append(para('Waiting for Jordan Lee to reconnect Zoom.', 13, 400, SEC, top=4, bottom=10))
+            blocks.append(para('Waiting for Jordan Lee to take action.', 13, 400, SEC, top=4, bottom=10))
         elif case == 'lost-member':
-            blocks.append(problem_card(REASON_LOST_OTHER))
+            blocks.append(problem_card('Jordan Lee needs to take action.'))
         elif case == 'nozoom-member':
-            blocks.append(problem_card(REASON_NOZOOM))
+            blocks.append(problem_card(''))
+        elif case == 'nozoom-executive':
+            blocks.append(problem_card(''))
+            blocks.append(button('Process again', spin=process_spin))
         else:  # nozoom registrant or executive
             blocks.append(problem_card(REASON_NOZOOM))
             blocks.append(button('Process again', spin=process_spin))
@@ -1206,7 +1215,7 @@ def kv_row(label, value, reason=None, status='ok'):
     return row(lines, lead=(kind, col), label='row-' + label)
 
 
-def p_details(key, variant, case=None, restricted=False):
+def p_details(key, variant, case=None, restricted=False, diagnostics=True):
     m = MT[key]
     by = USERS[m['by']]['name']
     blocks = [heading(m['title'], [[T('%s, %s' % (m['date'], m['time']), 13, 400, SEC)]], size=22)]
@@ -1218,7 +1227,8 @@ def p_details(key, variant, case=None, restricted=False):
         elif key == 'general':
             blocks.append(kv_row('Tasks found', '4 created, 0 changed'))
             blocks.append(kv_row('Items left out', "2 things said in this meeting couldn't be turned into tasks and are left out. Nothing needs to be done."))
-            blocks.append(kv_row('Not applied', "Order T-shirts: 'Chris' was also named, but the name didn't match anyone in the club, so that person was not assigned.", None, 'neutral'))
+            if diagnostics:
+                blocks.append(kv_row('Not applied', "Order T-shirts: 'Chris' was also named, but the name didn't match anyone in the club, so that person was not assigned.", None, 'neutral'))
         else:
             blocks.append(kv_row('Tasks found', '1 created, 1 changed'))
     elif variant == 'waiting':
@@ -1229,7 +1239,7 @@ def p_details(key, variant, case=None, restricted=False):
         blocks += [kv_row('Transcript', 'Stored'), kv_row('Summary', 'In progress', None, 'busy'),
                    kv_row('Tasks found', '0 created, 0 changed', None, 'neutral')]
     elif variant == 'problem':
-        reason = {'nozoom': REASON_NOZOOM, 'lost-registrant': REASON_LOST_REG, 'lost-other': REASON_LOST_OTHER}[case]
+        reason = {'nozoom': REASON_NOZOOM, 'lost-registrant': REASON_LOST_REG, 'lost-other': REASON_LOST_OTHER}[case] if diagnostics else None
         blocks += [kv_row('Transcript', 'Could not be retrieved', reason, 'fail'),
                    kv_row('Summary', 'Not started', None, 'wait'),
                    kv_row('Tasks found', '0 created, 0 changed', None, 'neutral')]
@@ -1237,8 +1247,8 @@ def p_details(key, variant, case=None, restricted=False):
     return blocks
 
 
-def p_details_page(key, variant, case=None, action=None, red=None, back='Meeting', sel=0, mt=None, restricted=False):
-    blocks = p_details(key, variant, case, restricted)
+def p_details_page(key, variant, case=None, action=None, red=None, back='Meeting', sel=0, mt=None, restricted=False, diagnostics=True):
+    blocks = p_details(key, variant, case, restricted, diagnostics)
     if action == 'process':
         blocks.append(button('Process again', top=16))
     elif action == 'process-spin':
@@ -1248,7 +1258,9 @@ def p_details_page(key, variant, case=None, action=None, red=None, back='Meeting
         blocks.append(row([[T('Reconnect Zoom', 17, 600, BLUE)]], chev='right', label='action-row-reconnect-zoom'))
     elif action == 'disabled':
         blocks.append(button('Process again', 'disabled', top=16, bottom=2))
-        blocks.append(para('Waiting for Jordan Lee to reconnect Zoom.', 13, 400, SEC, top=4, bottom=10))
+        blocks.append(para('Waiting for Jordan Lee to take action.', 13, 400, SEC, top=4, bottom=10))
+    if case == 'lost-other' and not diagnostics and action is None:
+        blocks.append(para('Jordan Lee needs to take action.', 13, 400, SEC, top=4, bottom=10))
     pg = dict(nav=dict(kind='inline', title='Processing details', back=back), tab=tabs(sel, mt), blocks=blocks)
     if red:
         pg['redline'] = (red, True)
@@ -1438,10 +1450,10 @@ def p_visibility(name, kind, saved, chosen, switch_on=False, lines=(), red=None,
     if kind == 'meeting':
         def fn(c, y):
             c.g('switch-row')
-            ls = wrap('Also apply to tasks created from this meeting', 17, 400, 280)
+            ls = wrap('Also apply to tasks created from this meeting', 17, 400, W - 32 - SWITCH_W - 12)
             for i, ln in enumerate(ls):
                 c.text(16, y + 30 + i * 22 - (len(ls) - 1) * 11 + 3, ln, 17, 400, INK)
-            switch(c, W - 16 - 51, y + 14.5, switch_on)
+            switch(c, W - 16 - SWITCH_W, y + (60 - SWITCH_H) / 2, switch_on)
             c.line(16, y + 60, W, y + 60)
             c.end()
         blocks.append(Blk(60, fn))
@@ -1462,8 +1474,11 @@ ROLE_LABEL = {'alex': 'Leader', 'sam': 'Executive', 'jordan': 'Member', 'priya':
 
 def p_assign(task_name, assigned, ticked=(), execonly=False, red=None, discard=False, saving=False):
     """assigned: people saved on the task. ticked: extra people ticked but not yet saved (they stay in Others)."""
-    order = ['alex', 'jordan', 'priya', 'sam']
+    order = sorted(USERS, key=lambda p: USERS[p]['name'])
     blocks = [para(task_name, 22, 700, INK, top=16, bottom=6)]
+
+    if len(order) > 8:
+        blocks.append(row([[T('Search people', 17, 400, SEC)]], label='search-people'))
 
     def person_row(p, checked, disabled=False):
         h = 72 if disabled else 60
@@ -1583,10 +1598,16 @@ def ask_bottom(field_text='', placeholder='Ask about meetings and tasks', ask_en
     fsz = 13 * SCALE
     nls = wrap(note, fsz, 400, 358) if note else []
     nlh = int(round(fsz * 1.3))
+    sz = 17 * SCALE
+    lh = int(round(22 * SCALE))
+    bw, bh = 64 * SCALE, 44 * SCALE
+    fw = 358 - 8 - bw
+    field_lines = wrap(field_text or placeholder, sz, 400, fw - 32)
+    fh = max(48, len(field_lines) * lh + 16, bh + 4)
     intro = "Ask what was decided or who is doing what. Answers come from your meetings and tasks."
     ils = wrap(intro, 15, 400, 300)
     ex_h = (8 + len(ils) * 20 + 14 + 32 + 2 * 60 + 18) if examples else 0
-    h = ex_h + 8 + 48 + 6 + len(nls) * nlh + 8
+    h = ex_h + 8 + fh + 6 + len(nls) * nlh + 8
 
     def fn(c, y):
         c.g('input-bar')
@@ -1608,20 +1629,20 @@ def ask_bottom(field_text='', placeholder='Ask about meetings and tasks', ask_en
             yy += 18
         c.line(0, yy, W, yy, '#c6c6c8', 0.7)
         yy += 8
-        c.rect(16, yy, 286, 48, WHITE, 24, '#c6c6c8', 1, label='text-field')
-        if field_text:
-            c.text(32, yy + 30, field_text, 17, 400, INK)
-            if caret:
-                c.rect(34 + tw(field_text, 17), yy + 14, 1.5, 20, BLUE)
+        c.rect(16, yy, fw, fh, WHITE, 24 * SCALE, '#c6c6c8', 1, label='text-field')
+        ty = yy + fh / 2 - (len(field_lines) - 1) * lh / 2 + 6 * SCALE
+        for i, ln in enumerate(field_lines):
+            c.text(32, ty + i * lh, ln, sz, 400, INK if field_text else SEC)
+        if caret and field_text:
+            c.rect(34 + tw(field_lines[-1], sz), ty + (len(field_lines) - 1) * lh - 16 * SCALE, 1.5, 20 * SCALE, BLUE)
+        bx, by = 16 + fw + 8, yy + (fh - bh) / 2
+        if ask_enabled:      # 64 x 44 pill, scaled with its label
+            c.rect(bx, by, bw, bh, BLUE, bh / 2, label='ask-button')
+            c.text(bx + bw / 2, by + bh / 2 + 6 * SCALE, 'Ask', sz, 600, WHITE, 'middle')
         else:
-            c.text(32, yy + 30, placeholder, 17, 400, SEC)
-        if ask_enabled:      # 64 x 44 pill
-            c.rect(310, yy + 2, 64, 44, BLUE, 22, label='ask-button')
-            c.text(342, yy + 30, 'Ask', 17, 600, WHITE, 'middle')
-        else:
-            c.rect(310.5, yy + 2.5, 63, 43, BAND, 22, '#c6c6c8', 1, label='ask-button-disabled')
-            c.text(342, yy + 30, 'Ask', 17, 600, SEC, 'middle')
-        yy += 48 + 6
+            c.rect(bx + 0.5, by + 0.5, bw - 1, bh - 1, BAND, bh / 2, '#c6c6c8', 1, label='ask-button-disabled')
+            c.text(bx + bw / 2, by + bh / 2 + 6 * SCALE, 'Ask', sz, 600, SEC, 'middle')
+        yy += fh + 6
         for ln in nls:
             c.text(16, yy + nlh * 0.78, ln, fsz, 400, SEC)
             yy += nlh
@@ -1660,6 +1681,8 @@ NB = '\u00a0'
 RIGHT_VENUE = 'Right now: Book the venue is In progress, due' + NB + 'Oct' + NB + '23, Alex'
 RIGHT_SHIRTS = 'Right now: Order T-shirts is Open, due' + NB + 'Oct' + NB + '30, Jordan'
 RIGHT_SPONSOR = 'Right now: Review sponsor contracts is Open, due' + NB + 'Nov' + NB + '4, Alex'
+RIGHT_AV = 'Right now: Confirm the AV rental is Open, due' + NB + 'Oct' + NB + '15, Sam'
+RIGHT_EMAIL = 'Right now: Send the follow-up email is Done, due' + NB + 'Oct' + NB + '9, Sam'
 
 
 # ------------------------------------------------------------------ SCR-12
@@ -1898,29 +1921,31 @@ def p_zoom_signin(over_register=False):
 # ------------------------------------------------------------------ overlays
 def overlay_alert(c, title, message, buttons):
     c.rect(0, 0, W, H, '#000', 0, opacity=0.4, label='scrim')
-    wd = 270
-    tl = wrap(title, 17, 600, wd - 36)
-    ml = wrap(message, 13, 400, wd - 36) if message else []
-    h = 18 + len(tl) * 22 + (6 + len(ml) * 17 if ml else 0) + 18 + 46
+    k = SCALE
+    wd = 270 if k == 1 else 358
+    tl = wrap(title, 17 * k, 600, wd - 36)
+    ml = wrap(message, 13 * k, 400, wd - 36) if message else []
+    button_h = 46 * k
+    h = 18 + len(tl) * 22 * k + (6 + len(ml) * 17 * k if ml else 0) + 18 + button_h
     x = (W - wd) / 2
     y = (H - h) / 2 - 30
     c.g('alert')
     c.rect(x, y, wd, h, '#f4f4f6', 14)
     yy = y + 18
     for ln in tl:
-        c.text(W / 2, yy + 17, ln, 17, 600, INK, 'middle')
-        yy += 22
+        c.text(W / 2, yy + 17 * k, ln, 17 * k, 600, INK, 'middle')
+        yy += 22 * k
     if ml:
         yy += 6
         for ln in ml:
-            c.text(W / 2, yy + 13, ln, 13, 400, INK, 'middle')
-            yy += 17
-    by = y + h - 46
+            c.text(W / 2, yy + 13 * k, ln, 13 * k, 400, INK, 'middle')
+            yy += 17 * k
+    by = y + h - button_h
     c.line(x, by, x + wd, by, '#c6c6c8', 0.7)
     n = len(buttons)
     for i, (lab, col, wt) in enumerate(buttons):
         cx = x + wd / n * (i + 0.5)
-        c.text(cx, by + 29, lab, 17, wt, col, 'middle')
+        c.text(cx, by + button_h / 2 + 6 * k, lab, 17 * k, wt, col, 'middle')
         if i:
             c.line(x + wd / n * i, by, x + wd / n * i, y + h, '#c6c6c8', 0.7)
     c.end()
@@ -2034,8 +2059,8 @@ def render(p, name, scrolled=False):
         nav_top, nav_bottom = top_y, ctop
         bottom = 826
     else:
-        ctop = INLINE_BOTTOM if (scrolled or nav['kind'] != 'large') else LARGE_BOTTOM
-        nav_top, nav_bottom = 0, INLINE_BOTTOM
+        ctop = NAV_TOP + ((INLINE_BOTTOM if (scrolled or nav['kind'] != 'large') else LARGE_BOTTOM) - NAV_TOP) * SCALE
+        nav_top, nav_bottom = 0, NAV_TOP + (INLINE_BOTTOM - NAV_TOP) * SCALE
         if p.get('keyboard_top'):
             bottom = KEYBOARD_TOP
         else:
@@ -2178,7 +2203,7 @@ def build_all():
          p_meetings(True, status=dict(fundraiser='ready'), mt=2), 'SCR-02',
          'Executive, after Fundraiser planning became Ready (badge still 2)', '5.3 Meeting status; 8 SCR-02')
     emit('SCR-02-list-executive-just-registered', p_meetings(True, registered=True, mt=2), 'SCR-02',
-         'Executive, after registering 987 654 321: row tagged Just registered, Waiting for transcript, at its date position',
+         'Executive, after registering 987 654 321: Waiting for transcript, at its date position',
          '7 Flow 2; 8 SCR-02; 5.3 Registering')
     emit('SCR-02-list-member', p_meetings(False, mt=1), 'SCR-02',
          'Member (Jordan), starting data, Meetings badge 1, no executives-only meeting, no banner', '8 SCR-02; 3 rule 13; 5.3 Badges')
@@ -2279,9 +2304,9 @@ def build_all():
          'Problem (no transcript), registrant (Alex): Process again', '3 rule 17; 7 Flow 4; 8 SCR-04 Problem')
     emit('SCR-04-detail-problem-nozoom-executive', p_meeting('alumni', 'problem', True, case='nozoom-executive'), 'SCR-04',
          'Problem (no transcript), executive who did not register it (Sam): Process again', '3 rule 17; 7 Flow 4',
-         'Drawn the same as the registrant view because E-DA gives both the same action.')
+         'Same permitted recovery action; processing error reasons are omitted for non-registrants.')
     emit('SCR-04-detail-problem-nozoom-member', p_meeting('alumni', 'problem', False, case='nozoom-member'), 'SCR-04',
-         'Problem (no transcript), member: reason only, no action', '3 rule 17; 3 rule 12')
+         'Problem (no transcript), non-registrant member: generic status only, no diagnostic or action', '3 rule 17; 3 rule 12')
     emit('SCR-04-detail-problem-nozoom-processing-again',
          p_meeting('alumni', 'problem', True, case='nozoom-registrant', process_spin=True), 'SCR-04',
          'Problem (no transcript), executive: Process again tapped, spinner on the button', '8 SCR-04 Actions')
@@ -2291,7 +2316,7 @@ def build_all():
          'Problem (Zoom access lost), executive who did not register it: Process again disabled with reason',
          '3 rule 17; 3 rule 12')
     emit('SCR-04-detail-problem-lostzoom-member', p_meeting('volunteer', 'problem', False, case='lost-member'), 'SCR-04',
-         'Problem (Zoom access lost), member who did not register it: reason only', '3 rule 17')
+         'Problem (Zoom access lost), non-registrant member: generic status and registrant action guidance', '3 rule 17')
     emit('SCR-04-detail-problem-start-error',
          p_meeting('alumni', 'problem', True, case='nozoom-registrant', red="Couldn't start another try."), 'SCR-04',
          'Problem, executive: Process again could not be started, red line with Dismiss', '8 SCR-04 States')
@@ -2322,11 +2347,11 @@ def build_all():
     emit('SCR-05-details-problem-nozoom-registrant', p_details_page('alumni', 'problem', 'nozoom', action='process'), 'SCR-05',
          'Failed meeting (no transcript), registrant: red triangle on the failed row, neutral dash symbol on the zero-count row, Process again below the rows',
          '8 SCR-05; 3 rule 17')
-    emit('SCR-05-details-problem-nozoom-executive', p_details_page('alumni', 'problem', 'nozoom', action='process'), 'SCR-05',
+    emit('SCR-05-details-problem-nozoom-executive', p_details_page('alumni', 'problem', 'nozoom', action='process', diagnostics=False), 'SCR-05',
          'Failed meeting (no transcript), executive who did not register it (Sam): Process again below the rows',
-         '8 SCR-05; 3 rule 17', 'Drawn the same as the registrant view because E-DA gives both the same action.')
-    emit('SCR-05-details-problem-nozoom-member', p_details_page('alumni', 'problem', 'nozoom', action=None), 'SCR-05',
-         'Failed meeting (no transcript), member: reason only, no action', '8 SCR-05 Roles; 3 rule 17')
+         '8 SCR-05; 3 rule 17', 'Same permitted recovery action; processing error reasons are omitted for non-registrants.')
+    emit('SCR-05-details-problem-nozoom-member', p_details_page('alumni', 'problem', 'nozoom', action=None, diagnostics=False), 'SCR-05',
+         'Failed meeting (no transcript), non-registrant member: generic status only, no diagnostic or action', '8 SCR-05 Roles; 3 rule 17')
     emit('SCR-05-details-problem-nozoom-processing-again',
          p_details_page('alumni', 'problem', 'nozoom', action='process-spin'), 'SCR-05',
          'Failed meeting, Process again tapped: spinner on the button', '8 SCR-05 States')
@@ -2335,17 +2360,17 @@ def build_all():
          'Failed meeting (Zoom access lost), registrant (Jordan): single Reconnect Zoom row (blue, chevron) below the rows',
          '8 SCR-05; 3 rules 3, 17')
     emit('SCR-05-details-problem-lostzoom-executive',
-         p_details_page('volunteer', 'problem', 'lost-other', action='disabled'), 'SCR-05',
+         p_details_page('volunteer', 'problem', 'lost-other', action='disabled', diagnostics=False), 'SCR-05',
          'Failed meeting (Zoom access lost), executive who did not register it: Process again disabled with reason',
          '8 SCR-05; 3 rule 17')
     emit('SCR-05-details-problem-lostzoom-member',
-         p_details_page('volunteer', 'problem', 'lost-other', action=None), 'SCR-05',
-         'Failed meeting (Zoom access lost), member who did not register it: reason only', '8 SCR-05 Roles; 3 rule 17')
+         p_details_page('volunteer', 'problem', 'lost-other', action=None, diagnostics=False), 'SCR-05',
+         'Failed meeting (Zoom access lost), non-registrant member: generic status and registrant action guidance', '8 SCR-05 Roles; 3 rule 17')
     emit('SCR-05-details-problem-start-error',
          p_details_page('alumni', 'problem', 'nozoom', action='process', red="Couldn't start another try."), 'SCR-05',
          'Failed meeting, Process again could not be started: red line with Dismiss', '8 SCR-05 States')
     emit('SCR-05-details-ready-general-member-restricted',
-         p_details_page('general', 'ready', restricted=True), 'SCR-05',
+         p_details_page('general', 'ready', restricted=True, diagnostics=False), 'SCR-05',
          'Ready meeting (General meeting), member, after its tasks became Executives only: 0 created, 0 changed and no Not applied row',
          '8 SCR-05 Layout; 3 rule 13; 8 SCR-09 Layout',
          'Reachable by turning the switch on in SCR-09; the left-out row stays because it is not about a task.')
@@ -2372,6 +2397,10 @@ def build_all():
          p_tasks(False, tasks=MEMBER_TASKS + ['volunteers'], for_you={'volunteers'}), 'SCR-06',
          'All tasks, member (Jordan) after Recruit volunteers appeared: row tagged For you (tab badge already cleared)',
          '3 rule 16; 5.3 Badges')
+    emit('SCR-06-tasks-my-member-volunteers',
+         p_tasks(False, seg='my', who='jordan', tasks=['volunteers'], for_you={'volunteers'}), 'SCR-06',
+         'F4 fixture: Jordan My tasks selected; only Recruit volunteers assigned; Open, due Oct 25, For you; Done 0',
+         '8 SCR-06; 5.3 Badges', note='Independent F4 fixture, not the baseline T-shirt assignment.')
     emit('SCR-06-tasks-all-executive-for-you',
          p_tasks(True, tasks=ALL + ['pitch'], for_you={'pitch'}, mt=2), 'SCR-06',
          'All tasks, executive (Sam) after Prepare the sponsor pitch appeared: row tagged For you', '3 rule 16; 5.3 Badges')
@@ -2612,6 +2641,24 @@ def build_all():
          'Stretch: an answer with three Right now lines (one per cited task, Footnote size)', '8 SCR-11 States (Stretch)',
          'Stretch only; the question and answer text are illustrative because the scripted answers cite one task.')
 
+    # Show every distinct task used by the answer, including entries beyond three.
+    all_sources = [('Book the venue', 'Oct 14', 'Alex will book the venue now that…'),
+                   ('Order T-shirts', 'Oct 7', 'Jordan will order T-shirts once…'),
+                   ('Confirm the AV rental', 'Oct 7', 'Sam will confirm the AV rental…'),
+                   ('Review sponsor contracts', 'Oct 14', 'Alex will review the sponsor contracts…'),
+                   ('Send the follow-up email', 'Oct 7', 'Sam sent the follow-up email…')]
+    all_current = [RIGHT_VENUE, RIGHT_SHIRTS, RIGHT_AV, RIGHT_SPONSOR, RIGHT_EMAIL]
+    for count, label in ((4, 'four'), (5, 'five')):
+        answer = 'Venue booking is In progress. T-shirts, AV rental and sponsor contracts are Open.'
+        if count == 5:
+            answer += ' The follow-up email is Done.'
+        emit('SCR-11-ask-stretch-right-now-' + label,
+             p_ask([ask_card('What is the current status of these tasks?', 'answered', answer,
+                             all_sources[:count], right_now=all_current[:count])], stretch=True),
+             'SCR-11', 'Stretch: all %s current task entries displayed; no three-entry cap' % label,
+             '8 SCR-11 States (Stretch)',
+             'Illustrative search result; one current entry per distinct task, not a task-count default.')
+
     # SCR-12
     emit('SCR-12-source-venue-oct14-executive', p_source('venue', 'Oct 14', P14, True, 'weekly'), 'SCR-12',
          'Source Book the venue, recorded Oct 14, executive: origin row tappable', '8 SCR-12; 5.2 Passages')
@@ -2775,21 +2822,113 @@ def build_all():
          'Stand-in sheet opened over the Register a meeting sheet (lower sheet edge visible)', '8 SCR-20 Layout')
 
 
+    build_study_fixtures()
+
+
+def build_study_fixtures():
+    """Standalone data states required by the finalized task library."""
+    emit('SCR-05-details-ready-general-nonregistrant', p_details_page('general', 'ready', diagnostics=False),
+         'SCR-05', 'Sam or Jordan: shared General report, 4 created, 2 left out, no diagnostic Not applied row', '8 SCR-05 Roles; E-TA V-29')
+    saved = dict(MT['general']), dict(SUMMARY['general']), FROM['general']
+    for date, decision in [('Oct 7', 'Hold an open house on October 20'), ('Oct 14', 'Recruit volunteers for the open house')]:
+        MT['general'].update(title='Committee review', date=date)
+        SUMMARY['general'] = dict(topics=['Open house'], decisions=[decision], people=['Alex Kim'])
+        FROM['general'] = []
+        emit('SCR-04-committee-review-' + date.replace(' ', '-').lower(), p_meeting('general', 'ready', True),
+             'SCR-04', 'Recurring Committee review occurrence: ' + date, '8 SCR-02; E-TA T-109/110')
+    MT['general'].update(title='Planning update', date='Oct 16')
+    SUMMARY['general'] = dict(topics=['Fundraiser'], decisions=['Keep the existing fundraiser plan; no new work assigned'], people=[])
+    for role, executive in [('executive', True), ('member', False)]:
+        emit('SCR-04-planning-update-no-tasks-' + role, p_meeting('general', 'ready', executive),
+             'SCR-04', 'Genuinely task-free Ready meeting, ' + role, '8 SCR-04; E-TA T-111')
+    blocks = p_details('general', 'processing', diagnostics=False)
+    blocks[1:] = [kv_row('Transcript', 'Stored'), kv_row('Summary', 'Done'), kv_row('Tasks found', '0 created, 0 changed', status='neutral'), kv_row('Registered by', 'Alex Kim', status='plain')]
+    emit('SCR-05-planning-update-no-tasks', dict(nav=dict(kind='inline', title='Processing details', back='Meeting'), tab=tabs(0), blocks=blocks),
+         'SCR-05', 'Genuine zero-output report: no omissions, no processing errors', '8 SCR-05; E-TA T-111')
+    MT['general'], SUMMARY['general'], FROM['general'] = saved
+    blocks = [heading('Meetings')]
+    for date in ['Oct 14', 'Oct 7']:
+        blocks.append(row([[T('Committee review', 17, 600, INK)], mstatus_segs('ready'), [T(date + ', 6:00 PM', 13, 400, SEC)]], chev='right', label='committee-' + date))
+    emit('SCR-02-committee-review-occurrences', dict(nav=dict(kind='large', title='Meetings'), tab=tabs(0), blocks=blocks[1:]),
+         'SCR-02', 'Two recurring occurrences, one series, distinct dated rows', '8 SCR-02; E-TA T-109/110')
+    old = TK['venue']['due']
+    old_origins = TK['venue']['origins']
+    TK['venue']['due'] = 'Oct 25'
+    MT['current'] = dict(title='General meeting', date='Oct 16', time='6:00 PM', execonly=False, by='alex')
+    TK['venue']['origins'] = [('current', 'Oct 16'), *old_origins]
+    emit('SCR-07-venue-current-oct25', p_task('venue', True), 'SCR-07', 'Stretch fixture: current due Oct 25; older source says Oct 23', 'E-TA V-26')
+    emit('SCR-08-venue-current-oct25', p_history('venue', [hist_entry('Due: Oct 23 → Oct 25', 'General meeting · Oct 16', True), hist_entry('State: Open → In progress; Overview updated', 'Weekly exec meeting · Oct 14'), hist_entry('Created: Open · Due: Oct 23 · People: Alex', 'General meeting · Oct 7')]),
+         'SCR-08', 'Stretch V-26: current Oct 25 deadline and dated change', 'E-TA V-26')
+    TK['venue']['due'] = old
+    TK['venue']['origins'] = old_origins
+    del MT['current']
+    emit('SCR-11-right-now-current-oct25', p_ask([ask_card('When is the venue due?', 'answered', 'The October 7 record gives October 23.', [('Book the venue', 'Oct 7', 'Alex agreed to look into booking…')], ['Right now: Book the venue is In progress, due Oct 25, Alex'])], stretch=True),
+         'SCR-11', 'Stretch V-26: historical answer Oct 23 and current entry Oct 25', 'E-TA V-26')
+    names = ['Casey Morgan', 'Drew Chen', 'Emery Patel', 'Harper Singh', 'Jules Martin', 'Jordan Patel']
+    for i, name in enumerate(names):
+        USERS['extra' + str(i)] = dict(name=name, first=name.split()[0], role='Member')
+        ROLE_LABEL['extra' + str(i)] = 'Member'
+    for suffix, selected in [('empty', ()), ('selected', ('jordan',))]:
+        emit('SCR-10-assign-ten-people-' + suffix, p_assign('Book the venue', ['alex'], ticked=selected),
+             'SCR-10', 'Ten-person assignment fixture, search available, Jordan Lee and Jordan Patel; ' + suffix, '8 SCR-10; E-TA V-23')
+    for i in range(len(names)):
+        del USERS['extra' + str(i)]
+        del ROLE_LABEL['extra' + str(i)]
+    for title in ['Club review', 'Fall planning']:
+        emit('SCR-03-register-' + title.replace(' ', '-').lower(), p_register('executive', number='987 654 321', title=title),
+             'SCR-03', 'Prepared registration title ' + title + ', Everyone selected', '8 SCR-03; E-TA T-010/084')
+    with large_text():
+        emit('SCR-03-register-error-large-text', p_register('executive', number='111 111 111', error="Zoom doesn't know this meeting for your account."),
+             'SCR-03', 'Consistent 1.5× registration error form; system keyboard excluded', '3 rule 5; E-TA V-24')
+        page = p_person('Jordan Lee', 'Jordan', 'Member', stretch=True)
+        emit('SCR-15-transfer-alert-large-text', alert_over(page, 'Transfer leadership to Jordan Lee?', 'Jordan becomes the leader and an executive, and you stay an executive. Only the new leader can hand it back.', [('Cancel', BLUE, 400), ('Transfer', RED, 600)]),
+             'SCR-15', 'Stretch: consistent 1.5× transfer alert', '3 rule 5; E-TA V-25')
+
+
 INTRO = """# Exhibit E-DB: Screen Mockups for Usability Testing (index)
 
-**Source:** E-DA version 9 (UX interactions specification). **Files:** %(n)d SVG files in `docs/ux/screens/svg/`, one per screen state, iPhone portrait 390 by 844 points; PNG previews of every file are in `docs/ux/screens/png/`; everything is produced by `docs/ux/screens/gen_screens.py`.
+**Source:** E-DA version 11, including confirmed audience and all-entry display policies. **Files:** %(n)d SVG files in `docs/ux/screens/svg/`, one per screen state, iPhone portrait 390 by 844 points; PNG previews of every file are in `docs/ux/screens/png/`; everything is produced by `docs/ux/screens/gen_screens.py`.
 
-**Conventions.** Each file is a standalone, minimal, low-fidelity screen with no arrows, callouts or annotations. Tab roots use a large title; pushed screens use a short inline title that names the kind of screen ("Meeting", "Task", "Source", "History", "People", "Processing details", "Zoom connection") with the item's full name as the first line of content, and a short Back label naming the screen or tab it came from (it falls back to "Back" when the full label would crowd the centered title). Sheets show a grabber, Cancel at top left and the confirming action at top right (plain secondary-label text when disabled) over a dimmed strip of the screen behind; the Register form is an inset grouped form with the label at the left of each row. Blue is used only on tappable things, red only for problems, overdue and destructive actions (plus the Meetings tab badge, which counts Problem meetings), and orange only for the banner fill and the warning symbol. The Tasks tab badge is dark gray because E-DA allows red only for those three meanings; switches are green when on (system color). Empty, error and Not found states share one pattern: a centered symbol, one sentence and, where it helps, one blue button. Rows that push show a right chevron; rows that expand in place show a down chevron that turns up when open. Symbols are simple line stand-ins for the SF Symbols named in E-DA rule 14; in SCR-05, "Not applied" and the zero-count "Tasks found" row use a neutral gray circle with a dash as a stand-in, because E-DA names symbols only for good, failed and waiting rows, and "Registered by" has no symbol. Rows are at least 60 points tall and every tappable control at least 44 points (segmented controls are drawn 44 points tall; the Ask button is a 64 by 44 pill); text wraps instead of truncating, and tag text is in the primary label color. A full-width pink line under the navigation bar is the failure line with its Dismiss button; a disabled button keeps secondary-label text with a thin outline. A screen that is longer than the phone is drawn in full and the viewport clips it at the tab bar; a thin scroll indicator sits at the right edge and a second file with the suffix `-scrolled` shows the same screen scrolled to its end, with content running up under a navigation bar that is a 92 percent white fill with a hairline. Ask threads are shown scrolled so the newest card is visible. Four screens (Tasks, a Ready meeting, a task and an answered question) are also drawn at an accessibility text size, about 1.5 times larger. Dates show month and day only, "today" is Oct 16, and meetings whose time E-DA does not give are shown at 6:00 PM, the General meeting's time. States marked Stretch are not part of the baseline build. Interactions are not described here; E-DA does that.
+**Policy update, October 13, 2026:** E-DA version 11 confirms task audience inheritance, Everyone as the registration default with audience chosen during registration, shared processing reports and registrant-only diagnostics. Non-registrant Problem/recovery/report images omit processing error reasons and diagnostic Not applied entries; permitted outcomes and recovery controls remain visible. Separate General-meeting report states show registrant and non-registrant access. The enrichment display decision is confirmed: show one Right now entry for every distinct task used by the answer. The three-, four- and five-task examples illustrate search outcomes, not defaults or display limits.
+
+**Conventions.** Each file is a standalone, minimal, low-fidelity screen with no arrows, callouts or annotations. Tab roots use a large title; pushed screens use a short inline title that names the kind of screen ("Meeting", "Task", "Source", "History", "People", "Processing details", "Zoom connection") with the item's full name as the first line of content, and a short Back label naming the screen or tab it came from (it falls back to "Back" when the full label would crowd the centered title). Sheets show a grabber, Cancel at top left and the confirming action at top right (plain secondary-label text when disabled) over a dimmed strip of the screen behind; the Register form is an inset grouped form with the label at the left of each row. Blue is used only on tappable things, red only for problems, overdue and destructive actions (plus the Meetings tab badge, which counts Problem meetings), and orange only for the banner fill and the warning symbol. The Tasks tab badge is dark gray because E-DA allows red only for those three meanings; switches are green when on (system color). Empty, error and Not found states share one pattern: a centered symbol, one sentence and, where it helps, one blue button. Rows that push show a right chevron; rows that expand in place show a down chevron that turns up when open. Symbols are simple line stand-ins for the SF Symbols named in E-DA rule 14; in SCR-05, "Not applied" and the zero-count "Tasks found" row use a neutral gray circle with a dash as a stand-in, because E-DA names symbols only for good, failed and waiting rows, and "Registered by" has no symbol. Rows are at least 60 points tall and every app-owned tappable control is at least 44 by 44 points (toggle switches are drawn 72 by 44 points; segmented controls are drawn 44 points tall; the Ask button is a 64 by 44 pill at the default text size and grows with its label). The system keyboard retains its standard layout and is outside this sizing requirement; text wraps instead of truncating, and tag text is in the primary label color. A full-width pink line under the navigation bar is the failure line with its Dismiss button; a disabled button keeps secondary-label text with a thin outline. A screen that is longer than the phone is drawn in full and the viewport clips it at the tab bar; a thin scroll indicator sits at the right edge and a second file with the suffix `-scrolled` shows the same screen scrolled to its end, with content running up under a navigation bar that is a 92 percent white fill with a hairline. Ask threads are shown scrolled so the newest card is visible. The four core screen families (Tasks, a Ready meeting, a task and an answered question), plus registration/error forms and transfer alerts, are also drawn with all app text consistently enlarged to 1.5 times its default size, including navigation titles, tab labels, input text and button labels; the system status bar and keyboard retain their standard sizes. Rows and input fields grow and wrap to fit the enlarged text. Dates show month and day only, "today" is Oct 16, and meetings whose time E-DA does not give are shown at 6:00 PM, the General meeting's time. States marked Stretch are not part of the baseline build. Interactions are not described here; E-DA does that.
 """
 
 
 def write_index():
-    lines = [INTRO % dict(n=len(REG)), '| File | Screen | State or role | E-DA section |\n', '| --- | --- | --- | --- |\n']
+    figma_path = os.path.join(os.path.dirname(HERE), 'figma.json')
+    figma_meta = {}
+    if os.path.isfile(figma_path):
+        with open(figma_path, encoding='utf-8') as fh:
+            figma_meta = json.load(fh)
+    figma_frames = figma_meta.get('frames', {}) if figma_meta.get('status') == 'ready' else {}
+    intro = INTRO % dict(n=len(REG))
+    if figma_frames:
+        figma_note = ('**Figma mockups:** [Editable design file](' + figma_meta['fileUrl'] +
+                      ') · [Single-screen presentation](' + figma_meta['prototypeUrl'] +
+                      '). All ' + str(figma_meta['frameCount']) + ' states are separate 390×844 frames with ' +
+                      format(figma_meta['textLayers'], ',') + ' editable text layers and vector shapes; '
+                      'no complete-screen raster images are used in Figma. Inter is the Figma font fallback because SF Pro '
+                      'is unavailable to its renderer; the defined sizes, weights, 1.5× enlargement and system-keyboard '
+                      'exclusion are preserved. The app specification still calls for the iOS system font. The design '
+                      'and direct presentation links are viewable without sign-in, including by eecsreactive@umich.edu; '
+                      'no individual email invitation was added. Use the presentation links below for participants, '
+                      'never the multi-screen editor canvas.\n\n')
+        intro = intro.replace('**Policy update', figma_note + '**Policy update', 1)
+    lines = [intro, '| File | Screen | State or role | E-DA section |' + (' Figma presentation |' if figma_frames else '') + '\n',
+             '| --- | --- | --- | --- |' + (' --- |' if figma_frames else '') + '\n']
     for r in sorted(REG, key=lambda r: r['file'][:-4]):
         st = r['state'].replace('|', '/')
         if r['note'] and r['note'] != 'Stretch only.':
             st += ' (' + r['note'].rstrip('.') + ')'
-        lines.append('| `%s` | %s | %s | %s |\n' % (r['file'], r['scr'], st, '§' + r['sec'].replace('; ', '; §')))
+        line = '| `%s` | %s | %s | %s |' % (r['file'], r['scr'], st, '§' + r['sec'].replace('; ', '; §'))
+        if figma_frames:
+            node = figma_frames.get(r['file'])
+            url = ('https://www.figma.com/proto/' + figma_meta['fileKey'] + '/Ingenious-Meetings?node-id=' +
+                   node.replace(':', '-') + '&starting-point-node-id=' + quote(node, safe='') +
+                   '&scaling=scale-down&hide-ui=1') if node else None
+            line += ' [Present one screen](' + url + ') |' if url else ' Not yet synced to Figma |'
+        lines.append(line + '\n')
     os.makedirs(os.path.dirname(INDEX_MD), exist_ok=True)
     with open(INDEX_MD, 'w', encoding='utf-8') as fh:
         fh.write(''.join(lines))

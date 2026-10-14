@@ -29,8 +29,8 @@
 <text x="16" y="245" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#000000">Also apply to tasks created from</text>
 <text x="16" y="267" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#000000">this meeting</text>
 <g id="switch-on">
-<rect x="323" y="237.5" width="51" height="31" rx="15.5" fill="#34c759"/>
-<circle cx="356.5" cy="253" r="13.5" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
+<rect x="302" y="231" width="72" height="44" rx="22" fill="#34c759"/>
+<circle cx="352" cy="253" r="19" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
 </g>
 <line x1="16" y1="283" x2="390" y2="283" stroke="#d1d1d6" stroke-width="1"/>
 </g>

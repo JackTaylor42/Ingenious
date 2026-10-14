@@ -46,16 +46,16 @@
 <g id="row-next-question-fails">
 <text x="16" y="630.95" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#000000">Next question fails</text>
 <g id="switch-off">
-<rect x="323" y="609.5" width="51" height="31" rx="15.5" fill="#e5e5ea"/>
-<circle cx="340.5" cy="625" r="13.5" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
+<rect x="302" y="603" width="72" height="44" rx="22" fill="#e5e5ea"/>
+<circle cx="324" cy="625" r="19" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
 </g>
 <line x1="16" y1="655" x2="390" y2="655" stroke="#d1d1d6" stroke-width="1"/>
 </g>
 <g id="row-next-process-again-fails">
 <text x="16" y="690.95" font-family="'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#000000">Next Process again fails</text>
 <g id="switch-off-1">
-<rect x="323" y="669.5" width="51" height="31" rx="15.5" fill="#e5e5ea"/>
-<circle cx="340.5" cy="685" r="13.5" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
+<rect x="302" y="663" width="72" height="44" rx="22" fill="#e5e5ea"/>
+<circle cx="324" cy="685" r="19" fill="#ffffff" stroke="#d9d9de" stroke-width="0.5"/>
 </g>
 <line x1="16" y1="715" x2="390" y2="715" stroke="#d1d1d6" stroke-width="1"/>
 </g>

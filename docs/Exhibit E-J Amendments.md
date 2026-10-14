@@ -54,19 +54,20 @@ E-J's "Then" clauses name outcomes such as "available", "reported" or "retained"
 | D-1 | **An attempt lost because its worker was lost counts toward the three-attempt limit.** "Lost" means killed without warning or its host lost; a graceful stop (a deploy) is not a loss and gives the attempt back. | F78-S05 |
 | D-2 | **Evidence time is one value per meeting transcript** (the transcript's own recorded start). Two changes to one task from the same transcript therefore tie, and the later-processed one wins. | F81-S04 |
 | D-3 | **One registration covers a whole recurring series; each instance (identified by its UUID) is its own transcript, job and summary. Registering a meeting that is already registered anywhere is rejected and ownership is unchanged.** | F08/F23 reading; F80-S04; F92-S01 |
+| D-4 | **Confirmed by the user October 13, 2026: a new task inherits the audience of its creating meeting.** Later task and meeting audiences remain independent. Resolves O-1. | F67; F19/F20/F77 remain in force. |
+| D-5 | **Confirmed by the user October 13, 2026: processing reports are readable by anyone with current access to the meeting; processing errors and source-error details are readable only by its registrant, who must still have current meeting access.** Shared reports omit error text/details, including diagnostic detail about failed assignments. Generic processing status and permitted outcome counts remain shared. Resolves O-2 and O-8; former membership/registration does not confer access. | F45; F86-S01–S05 below. Own-action Save/Register/Ask feedback still goes to the actor. |
+| D-6 | **Confirmed by the user October 13, 2026: a new meeting defaults to Everyone, with the audience chosen during registration.** Executives may retain Everyone or select Executives only; members register Everyone. The existing preselected control is a valid choice and does not require a redundant tap. | F08–10; E-DA SCR-03. |
+| D-7 | **Confirmed by the user October 13, 2026: display all current-state entries for the distinct permitted tasks used by an answer.** Search selects the tasks; there is no fixed/default task count or separate three-entry display cap. One current entry per distinct task; repeated evidence does not duplicate it. Long collections wrap/scroll. | F68–70; E-DA SCR-11; E-TA V-27. |
 
 **Still open — not decided; the amendments assert only the invariant that is safe under every choice:**
 
 | # | Open question | Safe invariant asserted meanwhile |
 | --- | --- | --- |
-| O-1 | Initial visibility of a *new* task (F67 is Proposed). | **Gate: no acceptance sign-off while this is undecided.** Whatever the default, F19, F20 and F77 must hold. |
-| O-2 | Audience of final errors, source-error entries and processing reports beyond "the person who created or added the meeting". | F86-S01 (nobody who cannot see the meeting sees its metadata). |
 | O-3 | Whether embedding failures consume the summarization job's three attempts or have their own limit. | F52-S02 plus: an embedding failure never regenerates the summary or repeats completed steps. |
 | O-4 | The outcome for a change with a missing or unusable evidence timestamp. | F81-S05 (no invented timestamp). |
 | O-5 | Behavior for a future-dated evidence timestamp. | None — recorded as open. |
 | O-6 | The tie-break among equally distant chunks at the candidate cut-off. | F82-S05 (deterministic: same input, same result; the team documents its rule). |
 | O-7 | What happens when instructions, question and evidence alone exceed the model's input limit. | None — recorded as open. |
-| O-8 | Whether the registrant of a failed meeting receives the error after leaving the organization. | F86-S03 (no exposure to non-members). |
 
 ## 4. Rules for AI-dependent scenarios and for Proposed features
 
@@ -106,7 +107,7 @@ E-J's "Then" clauses name outcomes such as "available", "reported" or "retained"
 | --- | --- |
 | F25-S01 "eventually published" | Published within the team-declared bound (§2) after the queue becomes available; the saved instruction is visible (OP2/OP1) until then. |
 | F24-S01 "within the applicable Zoom requirement" | The notice is acknowledged while a stalled download and a stalled LLM call are still pending (OP3). |
-| F31-S02, F33-S02 "available to the person who created or added" | The job record's final error is returned (OP1) when that person reads it; audience beyond them is open (O-2). |
+| F31-S02, F33-S02 "available to the person who created or added" | The job record's final error is returned (OP1) only to that person while they retain current meeting access (D-5); it is not included in other viewers' processing reports. |
 | F06-S02, F37-S01 "identifiable" | The record carries a stable error code or kind distinguishing it from every other failure kind, readable through OP1. |
 | F26-S02 "recoverable" | After the worker and the queue service are restarted with storage intact, every message that was pending is still listed (OP2) and is processed. |
 | F03-S01, F05-S01 "retained securely / protected" | No response to a member, no queue message body (OP2), and no diagnostic (OP5) contains a credential or secret value. |
@@ -488,7 +489,7 @@ When they try to change visibility or assign someone in A
 Then each is rejected.
 
 ### Feature F86: Who sees errors, source-error entries and reports
-Source: E-I — Process 1; Process 2. *Closes G6-C14 (audience beyond this is open, O-2 and O-8).*
+Source: E-I — Process 1; Process 2; user decision D-5 dated October 13, 2026. *Closes G6-C14 and former open questions O-2/O-8.*
 
 #### Scenario F86-S01: A restricted meeting's failure stays inside the meeting's audience
 Given a final failure on an executive-only meeting and an ordinary member who is not its registrant  
@@ -496,7 +497,7 @@ When the member reads meetings, job records, source-error entries and processing
 Then none of that meeting's title, people, departments, error text or counts is exposed to them.
 
 #### Scenario F86-S02: The registrant sees the final error
-Given a final failure on a meeting and its registrant  
+Given a final failure on a meeting and its registrant who still has current access to the meeting  
 When the registrant reads the meeting's job record  
 Then the final error is returned.
 
@@ -504,6 +505,18 @@ Then the final error is returned.
 Given a final failure on a meeting whose registrant has left the organization  
 When that person and a non-member each try to read the meeting's records  
 Then neither can read the meeting's content or metadata through the organization's operations.
+
+#### Scenario F86-S04: A permitted non-registrant reads a report without error details
+Given a meeting with a processing report, including recorded errors, and a person who can currently see the meeting but did not register it  
+When that person reads the processing report  
+Then permitted processing status and outcome counts are returned  
+And final error text, source-error details and diagnostic details of failed assignments are absent.
+
+#### Scenario F86-S05: Error reads are registrant-only
+Given a processing error or source-error entry for a meeting  
+When any person other than the registrant requests its error details  
+Then those details are not returned, even if the person is an executive or can read the meeting  
+And a registrant without current access is denied under F86-S01/S03.
 
 ### Feature F87: Identity — only a signed-in member can act, and only as themselves
 Source: E-I — Structure; Accounts, Zoom connection, and registered meetings. *Closes G6-C15.*
@@ -663,7 +676,7 @@ The E-I statements Goldfish 6 found uncovered or weak, with the scenario that no
 | Leadership and membership operations must exist | §5.1 (F72-S02) |
 | No transcript content in routine logs | §5.1 (F71-S01) |
 | Recurring meetings; duplicate registration | F80-S04, F92-S01 |
-| Audience of errors and reports | F86-S01–S03 (rest open: O-2, O-8) |
+| Audience of errors and reports | F86-S01–S05; settled by D-5 (O-2/O-8 resolved) |
 
 **Not covered, by decision:** O-1 (default visibility of new tasks — a *gate*), O-3 (embedding retry bound), O-5 (future-dated timestamps), O-7 (overflow by mandatory input alone).
 

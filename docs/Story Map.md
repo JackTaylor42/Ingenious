@@ -71,6 +71,7 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 - **Given** a member of the selected organization **When** a valid registration is accepted **Then** the meeting has exactly one owning organization, its Zoom identity, its visibility, and available metadata — and later content is routed by this registration, not by all the member's organizations. (F08-S01)
 - **Given** a person who is not a member of the selected organization **When** they try to register a meeting there **Then** registration is rejected and nothing is created. (F08-S02)
 - **Given** an ordinary member **When** they request executive-only visibility **Then** the request is rejected without creating a registration and without silently downgrading to everyone-visible; executives can register either visibility. (F09-S01, F10-S01, F10-S02)
+- **Confirmed October 13, 2026:** the registration UI starts with Everyone selected; audience is chosen while registering. Executives may retain Everyone or choose Executives only; members register Everyone. (E-J Amendments D-6; E-DA SCR-03)
 
 **Implementation steps**
 1. Schema: `organizations`, `memberships` (user, org, role = executive | ordinary), `meetings` (org, Zoom meeting identity, visibility, title/time/department/people metadata, created-by).
@@ -325,7 +326,7 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 #### SM-15 · Current-task enrichment for answers
 **Labels:** Stretch Goals · **E-J:** F68, F69, F70 (all *proposed* in E-I) · `[Assignee: ___]`
 
-**Acceptance criteria (summary)** — one current snapshot per distinct selected task (≤ 5) appended to context (F68); historical chunks and snapshots read from one consistent view (F69); for present-state questions the identified current record outranks older chunks (F70).
+**Acceptance criteria (summary)** — retrieval determines the tasks used: append one current snapshot per distinct task represented by selected historical chunks (F68), with no fixed/default number of tasks and no padding when fewer tasks are found. The existing five-context-chunk ceiling bounds the possible distinct task count; it is a maximum, not a target. Historical chunks and snapshots come from one consistent view (F69); for present-state questions the identified current record outranks older chunks (F70). Confirmed October 13, 2026: the UI displays a current-state entry for every distinct permitted task used by the answer, with no separate three-entry cap. Long collections wrap/scroll; repeated task evidence is deduplicated.
 
 **Implementation steps:** fetch current version by task ID → append deduplicated snapshots → single consistent read → prompt rule preferring current record. Requires SM-10.
 
@@ -365,7 +366,7 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 | F32, F38–F41 | SM-05 | | | |
 | F37 | SM-04 (S01), SM-07 (S02) | | | |
 
-**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Its §9 maps each new feature to a card (for example F76 → SM-06, F81 → SM-10, F82 → SM-12, F92 → SM-02). When a card is posted to Trello, copy the amendment scenarios for its features into the acceptance criteria. Two open decisions in the amendments (O-1 default visibility of new tasks, O-2 audience of final errors) gate full sign-off.
+**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Its §9 maps each new feature to a card (for example F76 → SM-06, F81 → SM-10, F82 → SM-12, F92 → SM-02). When a card is posted to Trello, copy the amendment scenarios for its features into the acceptance criteria. User decisions of October 13, 2026 resolve O-1/O-2: new tasks inherit their creating meeting's audience; processing reports are available to people with current meeting access, while processing errors/source-error and failed-assignment diagnostic details are registrant-only subject to current access (D-4/D-5, F86-S01–S05). New registrations default to Everyone, with audience chosen during registration (D-6). Later task/meeting audiences remain independent. Product acceptance still requires the applicable technical and usability evidence.
 
 ---
 
