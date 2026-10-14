@@ -3781,9 +3781,7 @@ This focused script contains five research questions and five single-goal tests,
 
 “Thank you for helping us study Ingenious Meetings. It helps a student organization keep track of meeting decisions and assigned work. We are testing the app’s design, not you. Any difficulty helps us improve it.
 
-“You can stop, skip a task or take a break at any time. Please think out loud about what you are looking for and what you expect. You are encouraged to ask questions; I may ask what you would normally try before explaining a control.
-
-“The mockups represent a test account already signed in as Jordan Lee, a member of Demo Student Club. You do not need to create an account or sign in. This is a linked prototype. Tap the controls on your phone to move between the prepared screens. The question field uses a preset question; tell me what you intended to ask before selecting it. I will give you one goal at a time. Tell me when you think you have completed it.”
+“You can stop, skip a task or take a break at any time. Please think out loud about what you are looking for and what you expect. You can ask for help if you don't see yourself finishing the task. Tell me when you think you've finished the task.”
 
 Ask for agreement to proceed. If recording is proposed, separately ask permission; declining recording does not prevent participation. Use a participant code and sample data.
 
