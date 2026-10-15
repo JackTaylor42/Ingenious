@@ -14,6 +14,7 @@ This file consolidates the full final E-DA, E-DB and E-TA, the review audit, eig
 4. [UI/UX Flow Map](#4-uiux-flow-map)
 5. [Individual screen mockups and presentation protocol](#5-individual-ui-screen-mockups)
 6. [Usability Test Script](#6-usability-test-script)
+7. [Usability Test Pilot Run Video](#7-usability-test-pilot-run-video)
 
 **Pagination convention for export.** Use US Letter portrait, 0.65-inch margins, Arial 9-point audit/11-point summary text, with 1.15/1.2 line spacing respectively. Keep the audit within two pages and place each summary on its own page in the exported document. Plain Markdown has no fixed pagination; the page limits apply to the audit and summaries, not the full exhibits or test bank.
 
