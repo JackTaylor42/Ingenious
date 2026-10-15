@@ -3933,3 +3933,7 @@ Each link opens its own starting frame with Figma controls hidden. Prepare only 
 10. Is there anything else you want us to know, or anything you want removed from your study record?
 
 Thank the participant. Report findings only for these five tasks and the observed mockup conditions. Separate participant errors from inactive prototype routes and moderator assistance; report control taps as prototype observations, rather than finished-app measurements.
+
+## 7. Usability Test Pilot Run Video
+
+link: [https://youtu.be/d919dMoN_Qw](https://youtu.be/d919dMoN_Qw)
