@@ -4,7 +4,7 @@
 
 This file consolidates the full final E-DA, E-DB and E-TA, the review audit, eight chronological one-page summaries, the full feature flow map, standalone mockup access and the usability-test script. The research is planned; no participant results or release acceptance are claimed.
 
-**Figma mockups:** [Editable design file](https://www.figma.com/design/lZgId19xmFJ3PXgLBLcVNG) · [Present one screen](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=2-2&starting-point-node-id=2%3A2&scaling=scale-down&hide-ui=1). The file contains 265 separate frames with editable text and vector layers. Its design and direct presentation links are viewable without sign-in, including by **eecsreactive@umich.edu**; no email-specific invitation was created. Figma uses Inter as a fallback for unavailable SF Pro, preserving sizes, weights and enlargement. These are presentation mockups; timing, saving, validation, permission transitions and VoiceOver trials require the interactive build specified by E-TA.
+**Figma mockups:** [Editable design file](https://www.figma.com/design/lZgId19xmFJ3PXgLBLcVNG) · [Present one screen](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=2-2&starting-point-node-id=2%3A2&scaling=scale-down&hide-ui=1). The original screen catalog contains 265 separate frames with editable text and vector layers; a separate usability-workflow page adds 67 task-specific mockup states. Its design and direct presentation links are viewable without sign-in, including by **eecsreactive@umich.edu**; no email-specific invitation was created. Figma uses Inter as a fallback for unavailable SF Pro, preserving sizes, weights and enlargement. These are presentation mockups; timing, saving, validation, permission transitions and VoiceOver trials require the interactive build specified by E-TA.
 
 **Contents**
 
@@ -3773,16 +3773,19 @@ Organization creation/choice, account creation/sign-in, feedback and reviews are
 
 ## 6. Usability Test Script
 
-**Mobile test workflows:** [Start F1, F2, F3 or F5](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-462&starting-point-node-id=5%3A462&scaling=scale-down&hide-ui=1) · [Start F4: new assignment](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-678&starting-point-node-id=5%3A678&scaling=scale-down&hide-ui=1). Open the appropriate link in your phone browser before each independent task; reopen that original start link to reset. Use the single-screen presentation rather than the design editor. The existing frame artwork is unchanged; prototype interactions connect the intended routes. F2 uses a swipe/drag to switch to its existing scrolled viewport. F5 fills a preset venue question and shows the prepared answer after a simulated three-second Working state; it does not accept arbitrary typed questions or query a live service. Only the selected routes are connected; other app controls may remain inactive.
+This session uses the 13 selected tasks: **1–13**, numbered consecutively in their selected order. Task 13 is Stretch; the other twelve are baseline. Part 1 retains the complete E-TA reference bank; only this selected suite is administered here.
 
+**Figma workflow canvas:** [Usability tests — 13 task workflows](https://www.figma.com/design/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1248). Each task has its own labelled row, left-to-right screen sequence and prototype starting point. Original E-DB catalog screens are retained on their original page. **P01–P67 are mockup page identifiers, not PDF page numbers**; the same identifiers appear in the Figma frame names and the routes below.
 
-This focused script contains five research questions and five single-goal tests, one for each value-proposition area supported by the current E-DB mockup pages. The value-proposition references are Exhibit E-B priorities 1–5, informed by Project Proposal slides 6–8. Meeting tracking tests the existing dated meeting records; new-assignment awareness tests the in-app badge and For you indicator. Availability scheduling, calendar posting/cancellation, due-date reminder delivery and communication-channel delivery are outside this script because the required pages are not provided. Part 1 retains the full E-TA reference bank; only the five tests below are administered in this session.
+**Mobile setup:** Open the task’s first-page link in a phone browser or Figma presentation. Reopen that start link for each independent trial. Show only the current screen; keep this document, canvas overview, intended routes and answers private. Trials are isolated fixtures, so a promotion or restriction in one task does not change another task’s starting data. Today in the demo remains October 16.
 
 ### a. Greetings and introduction — read aloud
 
 “Thank you for helping us study Ingenious Meetings. It helps a student organization keep track of meeting decisions and assigned work. We are testing the app’s design, not you. Any difficulty helps us improve it.
 
 “You can stop, skip a task or take a break at any time. Please think out loud about what you are looking for and what you expect. You can ask for help if you don't see yourself finishing the task. Tell me when you think you've finished the task.”
+
+A prepared test identity is already selected for every task. Task 1 tests Zoom transcript consent, not account sign-in.
 
 Ask for agreement to proceed. If recording is proposed, separately ask permission; declining recording does not prevent participation. Use a participant code and sample data.
 
@@ -3797,129 +3800,281 @@ Do not explain tabs, filters, badges, answer sources or task routes during class
 
 ### b. Research questions — moderator framework
 
-Do not read these questions to participants. Observe the corresponding task to answer each question.
+These questions guide observation; do not read them to participants.
 
-| ID | Value proposition and reference | Selected research question | Test |
-| --- | --- | --- | --- |
-| RQ-F1 | Delegated-task tracking — E-B priority 1; proposal slide 6 | Can members find their assigned work? | F1 |
-| RQ-F2 | Accessible, structured meeting summaries — E-B priority 2; proposal slides 6 and 8 | Can members find a decision from a meeting they missed? | F2 |
-| RQ-F3 | Meeting tracking — supported part of E-B priority 3; proposal slide 6 | Can members find an upcoming meeting’s scheduled date? | F3 |
-| RQ-F4 | New-assignment awareness — supported part of E-B priority 4; proposal slide 7 | Can members discover newly assigned work? | F4 |
-| RQ-F5 | Searchable organizational memory — E-B priority 5; proposal slide 6 | Can members find who is responsible for a task using Ask? | F5 |
+| Task | Research question | StoryMap / E-DA coverage |
+| --- | --- | --- |
+| 1 | Can users enable the Zoom transcript connection? | SM-01; E-DA Flow 1 |
+| 2 | Can executives register a meeting with the intended audience? | SM-02, SM-06; E-DA Flow 2 |
+| 3 | Can users distinguish transcript storage from summary processing? | SM-03, SM-04, SM-05; E-DA Flow 3 |
+| 4 | Can members find a decision from a meeting they missed? | SM-05; E-DA Flow 3 |
+| 5 | Can members isolate their own assigned work? | SM-05, SM-10; E-DA Flow 5 |
+| 6 | Can users locate completed work? | SM-10; E-DA Flow 5 |
+| 7 | Can members discover newly assigned work from the notification indicators? | SM-05, SM-10; E-DA Flow 5 |
+| 8 | Can users understand changes to one continuing task across meetings? | SM-08, SM-10; E-DA Flows 3 and 5 |
+| 9 | Can executives apply an audience change to a meeting and all tasks it created? | SM-06, SM-09; E-DA Flow 7 |
+| 10 | Can executives add an assignee without removing an existing assignee? | SM-09; E-DA Flow 7 |
+| 11 | Can the leader promote a member deliberately? | SM-09; E-DA Flow 8 |
+| 12 | Can members find a supported answer and inspect its evidence? | SM-06, SM-11, SM-12, SM-13; E-DA Flow 6 |
+| 13 | Can the leader hand over leadership with an explicit confirmation? | SM-16, Stretch; E-DA Flow 8 |
 
-### Moderator execution and evaluation rules
+### c–d. Participant tasks, intended routes and evaluation matrix
 
-Show only one Figma presentation frame at a time. Open the appropriate start link before handing over the phone; reopen that original link for each independent trial, particularly F4’s assignment indicators and F1’s All/My filter. Keep this script, expected answers and screen sequence private. Read only the Participant task. Let the participant tap the linked controls and swipe the General meeting summary. Do not advance to the correct screen after a wrong selection without recording the error or assistance. Record an unsupported requested route as a prototype limitation, rather than assuming participant failure. Accept a correct date read directly from the list in F3.
+**Counting rule:** The minimum is the least number of deliberate control taps on the stated successful route from the stated start. Count a tab, row, segment, switch, field focus, example, Save or confirmation once. Count reading and automatic transitions as 0 taps; record scrolling/swipes and intended text entry separately. Keyboard operation is excluded. These are design benchmarks, not measured team averages. A successful trial reaches the stated result without moderator help; completing it with more taps is still a completion, with lower route efficiency.
 
-The selected prototype controls now navigate between existing frames. Free-form input, live retrieval, saving and backend behavior remain simulated. For Ask, record the intended question before the participant selects the example or field; both fill the prepared venue question. Accept a suitable spoken paraphrase. The answer is a controlled fixture and provides no evidence about live retrieval quality. The three-second Working delay is a prototype timer, not measured service performance; exclude it from active-time comparisons.
+Record task ID, exposure, first action, correct/incorrect result, actual taps, extra taps above the minimum, scrolling, input, help and active/wait time. For a successful route, tap efficiency = minimum / actual taps. After each task ask ease and satisfaction (1–7); after Task 12 also ask confidence (1–7). Do not invent pass thresholds for ratings or elapsed time. A delayed repeat is required to study memorability; a single session does not establish it.
 
-For each test record prior exposure, first tap, unassisted/assisted/unsuccessful completion, prototype control taps, wrong selections, help, swipes, intended text entry and observation time. Exclude reset/setup actions, automatic transitions and moderator assistance from the successful-route tap count; record assistance separately. The reference counts below are designed prototype tap benchmarks, not measurements of the finished app or maximum permitted effort. Reading an already-visible fact costs zero control taps. Stop on abandonment or three minutes without meaningful progress. Repeat with at least six distinct participants as a formative target and report n/N; this is not a statistical guarantee.
+**Prototype scope:** Inputs use prepared values, saving and consent navigate to prepared result states, and Ask uses a prepared answer. Task 3 freezes its processing state. Task 12 simulates a three-second wait. These fixtures test navigation and understanding, not real OAuth, persistence, intake, retrieval or model quality. Only the documented task routes and listed optional branches are implemented; record an unimplemented route as a prototype limitation, not participant failure.
 
-Score observable completion against the expected result. After every test, including failure, ask ease (1 very difficult–7 very easy), satisfaction (1 very dissatisfied–7 very satisfied), and the reason for each rating. After F5 also ask answer confidence (1 low–7 high). Record these as participant ratings, without treating a chosen score as a predetermined pass threshold. These trials support first-use learnability, prototype-route efficiency, selection errors and satisfaction. Memorability requires a separately scheduled delayed repeat of the same five tests; it is not established by this single session. The linked mockups do not establish finished-app timing, error recovery, saving or accessibility performance.
+| Task | Minimum taps | Counted successful route | Required result |
+| --- | ---: | --- | --- |
+| 1 — Connect Zoom | **2** | Connect Zoom (1) + Allow (1) | Meetings opens for Jordan after consent. |
+| 2 — Register an executive meeting | **4** | + (1) + number field (1) + Executives only (1) + Register (1) | One Ingenious planning session registration appears, Waiting for transcript, with the Executives only label. |
+| 3 — Check transcript storage | **2** | Fundraiser planning (1) + Processing details (1) | Participant locates Transcript: Stored; Summary remains In progress. |
+| 4 — Find a meeting decision | **1** | General meeting (1); scrolling is separate | Participant identifies October 23 in Decisions. |
+| 5 — Find personally assigned tasks | **2** | Tasks tab (1) + My tasks (1) | My tasks is selected and only Order T-shirts appears; work assigned only to other people is absent. |
+| 6 — Find completed work | **3** | Tasks tab (1) + Done group (1) + email task (1) | Send the follow-up email detail opens with State: Done. |
+| 7 — Discover a new assignment | **2** | Tasks tab (1) + Recruit volunteers (1) | Recruit volunteers detail opens. The Tasks badge clears on tab entry; For you clears after the task is opened. |
+| 8 — Compare task history | **3** | History (1) + Oct 14 row (1) + Oct 7 row (1) | Participant identifies Open → In progress and the changed overview; the due date remains Oct 23 and the assignee remains Alex. |
+| 9 — Restrict meeting and created tasks | **4** | Who can see this (1) + Executives only (1) + apply switch (1) + Save (1) | The meeting and all four created tasks become Executives only, including the completed email task. Jordan is removed from Order T-shirts. |
+| 10 — Add a task assignee | **3** | Assign (1) + Jordan Lee (1) + Save (1) | The task lists Alex and Jordan; task state and audience remain unchanged. |
+| 11 — Promote a member | **4** | People (1) + Jordan’s Manage row (1) + Executive (1) + Save (1) | Jordan appears under Executives; Alex remains Leader. |
+| 12 — Ask and inspect supporting evidence | **4** | Ask tab (1) + venue example or question field (1) + Ask button (1) + Oct 14 source (1) | Participant identifies Alex Kim and inspects the Oct 14 supporting passage. The restricted meeting’s title is absent; its origin reads Update on Oct 14 without a link. |
+| 13 — Transfer leadership — Stretch | **3** | Jordan’s Manage row (1) + Transfer leadership (1) + Transfer (1) | Jordan becomes Leader and Executive; Alex remains Executive. Only the new leader can edit executive roles. |
 
-### c–d. Selected tasks, expected results and evaluation metrics
+#### Task 1 — Connect Zoom
 
-The expected values below are **best-route design benchmarks**, derived from the prepared starting pages and visible controls; they are not team averages or measured participant results. One tap on a tab, row, filter, example, field or submission control counts once. Reading, swipes and intended text entry are recorded separately; automatic Working-to-answer navigation costs zero taps. A task meets its benchmark only when the participant also reaches the correct result without help. Extra selections indicate an efficiency issue rather than automatically making an otherwise correct completion a failure. Record observation time, but set no seconds-based target until a timed pilot establishes one.
+**Start:** Jordan; Zoom not connected; Connect Zoom gate. The app identity is already prepared.
 
-| Task | Evaluation metric | Expected value | Required correct result |
-| --- | --- | --- | --- |
-| F1 — Find assigned work | Prototype control taps to reach My tasks | **≤ 2 taps** | My tasks selected; Jordan’s Order T-shirts displayed |
-| F2 — Find a meeting decision | Prototype control taps to locate the fundraiser decision | **≤ 1 tap**, with scrolling recorded separately | October 23 identified in Decisions |
-| F3 — Find an upcoming meeting’s date | Prototype control taps to locate the scheduled date | **0 taps** for the best list-reading route; **≤ 1 tap** for the accepted detail route | October 20 identified |
-| F4 — Discover a new assignment | Prototype control taps to open the newly assigned task | **≤ 2 taps** | Recruit volunteers detail opened |
-| F5 — Find task responsibility through Ask | Prototype control taps along the Ask route to the prepared answer | **≤ 3 taps**, with intended text entry recorded separately | Alex Kim identified from the Ask answer |
+**Participant prompt:** “Enable the app to read transcripts from your Zoom meetings.”
 
-For every task, the expected assistance and wrong-selection counts are **0**. Report these separately from completion and control effort. Ease, satisfaction and answer-confidence ratings are exploratory participant responses, with no unvalidated target score.
+**Intended workflow:** Connect Zoom, allow transcript access, and reach Meetings.
 
-#### F1 — Find assigned work
+**Intended page flow:** [P01](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1251&starting-point-node-id=136%3A1251&scaling=scale-down&hide-ui=1) → [P02](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1283&starting-point-node-id=136%3A1283&scaling=scale-down&hide-ui=1) → [P03](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1317&starting-point-node-id=136%3A1317&scaling=scale-down&hide-ui=1).
 
-**Research question:** RQ-F1. **Source:** E-TA T-024.
+**Evaluation:** Minimum **2 control taps**. Connect Zoom (1) + Allow (1). Success: Meetings opens for Jordan after consent.
 
-**Prepared start:** P01; Jordan signed in; baseline records, All/My filter reset; no new Recruit volunteers assignment.
+**Moderator setup/branches:** P04 is the cancellation branch; Cancel returns to the gate with the connection unchanged.
 
-**Participant task:** “Display only the tasks assigned to you.”
+**Pages needed:** [P01](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1251&starting-point-node-id=136%3A1251&scaling=scale-down&hide-ui=1) — Connect Zoom gate; [P02](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1283&starting-point-node-id=136%3A1283&scaling=scale-down&hide-ui=1) — Zoom consent; [P03](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1317&starting-point-node-id=136%3A1317&scaling=scale-down&hide-ui=1) — Meetings — connected; [P04](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1422&starting-point-node-id=136%3A1422&scaling=scale-down&hide-ui=1) — Consent cancelled.
 
-**Expected result:** P03 shows My tasks selected; Order T-shirts belongs to Jordan; other people’s tasks are excluded.
+**Reference:** T-002, adapted to start after demo-user selection; SM-01; E-DA Flow 1.
 
-**Evaluation metric and expected value:** Correct filtered view reached unassisted with **≤ 2 prototype control taps**, **0 wrong selections** and **0 moderator hints**. Record scrolling and ease/satisfaction separately.
+#### Task 2 — Register an executive meeting
 
-**Mockup sequence — moderator only:** P01 → Tasks tab → P02 → My tasks → P03.
+**Start:** Sam, an executive; Meetings. Scheduled meeting 987 654 321 belongs to Sam and is not registered.
 
-#### F2 — Find a meeting decision
+**Participant prompt:** “Register your scheduled Zoom meeting, number 987 654 321, so only the club’s executives can see it.”
 
-**Research question:** RQ-F2. **Source:** E-TA T-021.
+**Intended workflow:** Open registration, enter the meeting number, choose Executives only, and register.
 
-**Prepared start:** P01; Jordan signed in; General meeting Ready.
+**Intended page flow:** [P05](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1468&starting-point-node-id=136%3A1468&scaling=scale-down&hide-ui=1) → [P06](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1592&starting-point-node-id=136%3A1592&scaling=scale-down&hide-ui=1) → [P07](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1641&starting-point-node-id=136%3A1641&scaling=scale-down&hide-ui=1) → [P08](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1690&starting-point-node-id=136%3A1690&scaling=scale-down&hide-ui=1) → [P09](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1739&starting-point-node-id=136%3A1739&scaling=scale-down&hide-ui=1).
 
-**Participant task:** “Find the decided date in the General meeting for the fundraiser event.” 
+**Evaluation:** Minimum **4 control taps**. + (1) + number field (1) + Executives only (1) + Register (1). Success: One Ingenious planning session registration appears, Waiting for transcript, with the Executives only label.
 
-**Expected result:** Participant identifies October 23 in the General meeting’s Decisions.
+**Moderator setup/branches:** The number-field tap supplies the prepared number. Record the participant’s intended number separately; this prototype does not test arbitrary typing. Audience can also be chosen before the number: P05 → P06 → P66 → P08 → P09, still 4 taps. P64 preserves a filled Everyone draft; P10 preserves a filled Executives-only draft; P67 preserves a blank Executives-only draft. Keep Editing returns to the matching form. Every unedited Title field reads “Use Zoom's title”.
 
-**Evaluation metric and expected value:** October 23 correctly located without coaching with **≤ 1 prototype control tap**, **0 wrong selections** and **0 moderator hints**. Record any scroll separately; reading and scroll time are not zero effort.
+**Pages needed:** [P05](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1468&starting-point-node-id=136%3A1468&scaling=scale-down&hide-ui=1) — Meetings — Sam; [P06](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1592&starting-point-node-id=136%3A1592&scaling=scale-down&hide-ui=1) — Register — empty; [P07](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1641&starting-point-node-id=136%3A1641&scaling=scale-down&hide-ui=1) — Register — number entered; [P08](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1690&starting-point-node-id=136%3A1690&scaling=scale-down&hide-ui=1) — Register — executives selected; [P09](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1739&starting-point-node-id=136%3A1739&scaling=scale-down&hide-ui=1) — Meetings — private registration saved; [P10](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1874&starting-point-node-id=136%3A1874&scaling=scale-down&hide-ui=1) — Discard changes confirmation; [P64](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=142-2&starting-point-node-id=142%3A2&scaling=scale-down&hide-ui=1) — discard confirmation preserving the earlier draft; [P66](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=152-2&starting-point-node-id=152%3A2&scaling=scale-down&hide-ui=1) — blank number, Executives only selected; [P67](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=152-67&starting-point-node-id=152%3A67&scaling=scale-down&hide-ui=1) — discard confirmation preserving the blank Executives-only draft.
 
-**Mockup sequence — moderator only:** P01 → General meeting → P04; use P05 only if the participant scrolls to the lower content.
+**Reference:** T-009; SM-02, SM-06; E-DA Flow 2.
 
-#### F3 — Find an upcoming meeting’s date
+#### Task 3 — Check transcript storage
 
-**Research question:** RQ-F3. **Source:** existing E-DA/E-DB Open house planning fixture; focused lookup selected for this script.
+**Start:** Alex; Meetings; Fundraiser planning is Processing.
 
-**Prepared start:** P01; Jordan signed in; Open house planning appears in the dated list.
+**Participant prompt:** “Find whether the transcript for the Fundraiser planning meeting has been stored.”
 
-**Participant task:** “Find the scheduled date of Open house planning.”
+**Intended workflow:** Open Fundraiser planning and read its processing report.
 
-**Expected result:** Participant identifies October 20 from the meeting row or its detail.
+**Intended page flow:** [P11](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1950&starting-point-node-id=136%3A1950&scaling=scale-down&hide-ui=1) → [P12](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2074&starting-point-node-id=136%3A2074&scaling=scale-down&hide-ui=1) → [P13](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2160&starting-point-node-id=136%3A2160&scaling=scale-down&hide-ui=1).
 
-**Evaluation metric and expected value:** October 20 correctly located without coaching with **0 prototype control taps** on the best route, **0 wrong selections** and **0 moderator hints**, because the list already displays the date. The accepted detail route has a target of **≤ 1 tap**; do not require opening the record after a correct list lookup.
+**Evaluation:** Minimum **2 control taps**. Fundraiser planning (1) + Processing details (1). Success: Participant locates Transcript: Stored; Summary remains In progress.
 
-**Mockup sequence — moderator only:** P01 supports completion directly; if the participant opens Open house planning, show P06.
+**Moderator setup/branches:** This trial freezes the Processing fixture so the target cannot disappear before observation. It does not measure the real intake or processing service.
 
-#### F4 — Discover a new assignment
+**Pages needed:** [P11](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-1950&starting-point-node-id=136%3A1950&scaling=scale-down&hide-ui=1) — Meetings — Alex; [P12](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2074&starting-point-node-id=136%3A2074&scaling=scale-down&hide-ui=1) — Fundraiser — Processing; [P13](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2160&starting-point-node-id=136%3A2160&scaling=scale-down&hide-ui=1) — Processing report — Stored.
 
-**Research question:** RQ-F4. **Source:** E-TA T-027.
+**Reference:** T-018; SM-03, SM-04, SM-05; E-DA Flow 3.
 
-**Prepared start:** P07; Jordan signed in; Volunteer social Ready; only Recruit volunteers assigned to Jordan in this independent fixture; My tasks retained from the prior visit; task newly assigned; Tasks badge 1; Tasks not yet visited since assignment.
+#### Task 4 — Find a meeting decision
 
-**Participant task:** “Open the task just assigned to you.”
+**Start:** Jordan; Meetings; General meeting on Oct 7 is Ready.
 
-**Expected result:** Participant identifies the new assignment through the Tasks badge/For you indicator and opens Recruit volunteers at P09. P08 has My tasks selected and shows only Recruit volunteers with Jordan, Open, Due Oct 25 and For you; Done count 0. The Tasks badge is absent after tab entry.
+**Participant prompt:** “Find the date agreed for the fundraiser event at the General meeting on October 7.”
 
-**Evaluation metric and expected value:** Recruit volunteers opened unassisted with **≤ 2 prototype control taps**, **0 wrong selections** and **0 moderator hints**. Record whether the participant notices the badge or For you indicator spontaneously, as well as ratings. This task does not measure notification delivery.
+**Intended workflow:** Open the General meeting and scroll to its Decisions.
 
-**Mockup sequence — moderator only:** P07 → Tasks tab → P08 → Recruit volunteers → P09.
+**Intended page flow:** [P14](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2250&starting-point-node-id=136%3A2250&scaling=scale-down&hide-ui=1) → [P15](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2355&starting-point-node-id=136%3A2355&scaling=scale-down&hide-ui=1).
 
-#### F5 — Find task responsibility through Ask
+**Evaluation:** Minimum **1 control taps**. General meeting (1); scrolling is separate. Success: Participant identifies October 23 in Decisions.
 
-**Research question:** RQ-F5. **Source:** E-TA T-043, adapted to moderator-driven mockup presentation.
+**Moderator setup/branches:** P15 is a genuinely scrollable screen with the tab bar kept outside the scrolling content; no extra tap changes to a scrolled picture.
 
-**Prepared start:** P01; Jordan signed in; Ask empty; baseline venue records loaded.
+**Pages needed:** [P14](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2250&starting-point-node-id=136%3A2250&scaling=scale-down&hide-ui=1) — Meetings — Jordan; [P15](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-2355&starting-point-node-id=136%3A2355&scaling=scale-down&hide-ui=1) — General meeting — scroll to Decisions.
 
-**Participant task:** “Find out who is booking the venue using the app.”
+**Reference:** T-021; SM-05; E-DA Flow 3.
 
-**Expected result:** Participant uses Ask, chooses the relevant example or states a suitable question, indicates submission, and identifies Alex Kim in P13. The prepared answer includes two sources.
+#### Task 5 — Find personally assigned tasks
 
-**Evaluation metric and expected value:** Unassisted Ask route and correct identification of Alex Kim with **≤ 3 prototype control taps**, **0 wrong selections** and **0 moderator hints**: Ask tab, question field or venue example, Ask button. Record intended text entry separately; keyboard operation is not tested. The app design also permits Tasks → Book the venue in 2 taps, but that alternative is outside the connected test routes. If selected, record a prototype limitation and mark the Ask research question as not observed rather than blaming the participant. Record answer confidence and ease/satisfaction; do not report the fixture’s response as measured AI performance.
+**Start:** Jordan; Meetings; All/My choice reset; baseline assignments.
 
-**Mockup sequence — moderator only:** P10. Example route: venue example → P11. Field-entry route: participant states the intended question and taps the field; the prototype opens P11 with the preset question. Tapping Ask opens P12, then automatically P13 after the simulated three-second delay. The automatic transition adds zero taps; the delay is not a service-performance benchmark. The existing keyboard illustration contains a previous venue answer and a T-shirt follow-up, so exclude it to avoid revealing this test’s answer early.
+**Participant prompt:** “Display only the tasks assigned to you.”
 
-### Corresponding mockup pages — moderator catalog
+**Intended workflow:** Open Tasks and choose My tasks.
 
-Each link opens its own starting frame with Figma controls hidden. Prepare only the pages for the current test; never give participants this catalog or show multiple frames together. Scrolled P05 is another viewport of the same meeting screen.
+**Intended page flow:** [P16](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3596&starting-point-node-id=136%3A3596&scaling=scale-down&hide-ui=1) → [P17](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3701&starting-point-node-id=136%3A3701&scaling=scale-down&hide-ui=1) → [P18](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3795&starting-point-node-id=136%3A3795&scaling=scale-down&hide-ui=1).
 
-| Page | Standalone Figma mockup | State | Used by |
-| --- | --- | --- | --- |
-| P01 | [SCR-02-list-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-462&starting-point-node-id=5%3A462&scaling=scale-down&hide-ui=1) | Jordan’s baseline Meetings list | Tests 1, 2, 3 and 5 |
-| P02 | [SCR-06-tasks-all-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=7-1610&starting-point-node-id=7%3A1610&scaling=scale-down&hide-ui=1) | Tasks — All tasks, member | Test 1 |
-| P03 | [SCR-06-tasks-my-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=7-1702&starting-point-node-id=7%3A1702&scaling=scale-down&hide-ui=1) | Tasks — My tasks, Jordan | Test 1 result |
-| P04 | [SCR-04-detail-ready-general-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-2177&starting-point-node-id=5%3A2177&scaling=scale-down&hide-ui=1) | General meeting — member detail | Test 2 |
-| P05 | [SCR-04-detail-ready-general-member-scrolled.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-2310&starting-point-node-id=5%3A2310&scaling=scale-down&hide-ui=1) | General meeting — scrolled viewport | Test 2, if participant scrolls |
-| P06 | [SCR-04-detail-waiting-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-3108&starting-point-node-id=5%3A3108&scaling=scale-down&hide-ui=1) | Open house planning — scheduled date and Waiting status | Test 3 optional detail |
-| P07 | [SCR-02-list-member-no-badge.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=5-678&starting-point-node-id=5%3A678&scaling=scale-down&hide-ui=1) | Meetings — Volunteer social Ready, Tasks badge 1 | Test 4 start |
-| P08 | [SCR-06-tasks-my-member-volunteers.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=92-2&starting-point-node-id=92%3A2&scaling=scale-down&hide-ui=1) | Jordan My tasks — only Recruit volunteers, Open, Due Oct 25, For you; Done 0 | Test 4 |
-| P09 | [SCR-07-task-volunteers-member.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=7-4313&starting-point-node-id=7%3A4313&scaling=scale-down&hide-ui=1) | Recruit volunteers — member task detail | Test 4 result |
-| P10 | [SCR-11-ask-empty.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=9-1661&starting-point-node-id=9%3A1661&scaling=scale-down&hide-ui=1) | Ask — empty question and examples | Test 5 |
-| P11 | [SCR-11-ask-example-filled.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=9-1721&starting-point-node-id=9%3A1721&scaling=scale-down&hide-ui=1) | Ask — venue question filled | Test 5 example route |
-| P12 | [SCR-11-ask-working.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=9-2028&starting-point-node-id=9%3A2028&scaling=scale-down&hide-ui=1) | Ask — prepared Working state | Test 5 after submission selection |
-| P13 | [SCR-11-ask-answered-venue.svg](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=9-2158&starting-point-node-id=9%3A2158&scaling=scale-down&hide-ui=1) | Ask — Alex Kim answer with two sources | Test 5 result |
+**Evaluation:** Minimum **2 control taps**. Tasks tab (1) + My tasks (1). Success: My tasks is selected and only Order T-shirts appears; work assigned only to other people is absent.
+
+**Moderator setup/branches:** This is an independent baseline fixture, separate from Task 7’s new-volunteer-assignment fixture.
+
+**Pages needed:** [P16](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3596&starting-point-node-id=136%3A3596&scaling=scale-down&hide-ui=1) — Meetings — Jordan; [P17](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3701&starting-point-node-id=136%3A3701&scaling=scale-down&hide-ui=1) — Tasks — All tasks; [P18](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3795&starting-point-node-id=136%3A3795&scaling=scale-down&hide-ui=1) — Tasks — My tasks.
+
+**Reference:** T-024; SM-05, SM-10; E-DA Flow 5.
+
+#### Task 6 — Find completed work
+
+**Start:** Sam; Meetings; Done group collapsed.
+
+**Participant prompt:** “Open the completed task named “Send the follow-up email”.”
+
+**Intended workflow:** Open Tasks, expand Done, and open the email task.
+
+**Intended page flow:** [P19](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3878&starting-point-node-id=136%3A3878&scaling=scale-down&hide-ui=1) → [P20](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4002&starting-point-node-id=136%3A4002&scaling=scale-down&hide-ui=1) → [P21](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4115&starting-point-node-id=136%3A4115&scaling=scale-down&hide-ui=1) → [P22](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4239&starting-point-node-id=136%3A4239&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **3 control taps**. Tasks tab (1) + Done group (1) + email task (1). Success: Send the follow-up email detail opens with State: Done.
+
+**Moderator setup/branches:** Record any scrolling separately from the Done-group tap.
+
+**Pages needed:** [P19](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-3878&starting-point-node-id=136%3A3878&scaling=scale-down&hide-ui=1) — Meetings — Sam; [P20](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4002&starting-point-node-id=136%3A4002&scaling=scale-down&hide-ui=1) — Tasks — Done collapsed; [P21](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4115&starting-point-node-id=136%3A4115&scaling=scale-down&hide-ui=1) — Tasks — Done expanded; [P22](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4239&starting-point-node-id=136%3A4239&scaling=scale-down&hide-ui=1) — Completed email task — Sam.
+
+**Reference:** T-025; SM-10; E-DA Flow 5.
+
+#### Task 7 — Discover a new assignment
+
+**Start:** Jordan; Meetings; Tasks badge 1; My tasks was retained before this trial. Recruit volunteers is the only task assigned to Jordan in this isolated fixture.
+
+**Participant prompt:** “Open the task that was just assigned to you.”
+
+**Intended workflow:** Open Tasks and open Recruit volunteers, marked For you.
+
+**Intended page flow:** [P23](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4346&starting-point-node-id=136%3A4346&scaling=scale-down&hide-ui=1) → [P24](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4450&starting-point-node-id=136%3A4450&scaling=scale-down&hide-ui=1) → [P25](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4522&starting-point-node-id=136%3A4522&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **2 control taps**. Tasks tab (1) + Recruit volunteers (1). Success: Recruit volunteers detail opens. The Tasks badge clears on tab entry; For you clears after the task is opened.
+
+**Moderator setup/branches:** Back opens P26, where Recruit volunteers remains but For you is cleared. P24 shows only Recruit volunteers and Done 0; no filter-selection tap is required in this prepared start.
+
+**Pages needed:** [P23](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4346&starting-point-node-id=136%3A4346&scaling=scale-down&hide-ui=1) — Meetings — Tasks badge 1; [P24](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4450&starting-point-node-id=136%3A4450&scaling=scale-down&hide-ui=1) — My tasks — Recruit volunteers, For you; [P25](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4522&starting-point-node-id=136%3A4522&scaling=scale-down&hide-ui=1) — Recruit volunteers — opened; [P26](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4613&starting-point-node-id=136%3A4613&scaling=scale-down&hide-ui=1) — My tasks — For you cleared.
+
+**Reference:** T-027 with the existing volunteers-only My tasks test fixture; SM-05, SM-10; E-DA Flow 5.
+
+#### Task 8 — Compare task history
+
+**Start:** Alex; Book the venue detail; both history records collapsed.
+
+**Participant prompt:** “Tell me when was "Book the venue" task created.”
+
+**Intended workflow:** Open History and expand both dated records.
+
+**Intended page flow:** [P27](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4694&starting-point-node-id=136%3A4694&scaling=scale-down&hide-ui=1) → [P28](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4802&starting-point-node-id=136%3A4802&scaling=scale-down&hide-ui=1) → [P29](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4871&starting-point-node-id=136%3A4871&scaling=scale-down&hide-ui=1) → [P30](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4952&starting-point-node-id=136%3A4952&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **3 control taps**. History (1) + Oct 14 row (1) + Oct 7 row (1). Success: Both dated history records are expanded. Participant identifies Open → In progress and the changed overview; the due date remains Oct 23 and the assignee remains Alex.
+
+**Moderator setup/branches:** Expanding Oct 7 first is equally valid: P27 → P28 → P31 → P30, also 3 taps. Both records can remain open; scroll to read their complete contents.
+
+**Pages needed:** [P27](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4694&starting-point-node-id=136%3A4694&scaling=scale-down&hide-ui=1) — Book the venue — current task; [P28](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4802&starting-point-node-id=136%3A4802&scaling=scale-down&hide-ui=1) — History — both collapsed; [P29](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4871&starting-point-node-id=136%3A4871&scaling=scale-down&hide-ui=1) — History — Oct 14 expanded; [P30](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-4952&starting-point-node-id=136%3A4952&scaling=scale-down&hide-ui=1) — History — both expanded; [P31](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5044&starting-point-node-id=136%3A5044&scaling=scale-down&hide-ui=1) — History — Oct 7 expanded.
+
+**Reference:** T-088; SM-08, SM-10; E-DA Flows 3 and 5.
+
+#### Task 9 — Restrict meeting and created tasks
+
+**Start:** Alex; General meeting detail; meeting and all four created tasks are Everyone; Jordan holds Order T-shirts.
+
+**Participant prompt:** “Restrict the General meeting and every task it created to executives.”
+
+**Intended workflow:** Open audience settings, choose Executives only, enable applying the change to created tasks, and save.
+
+**Intended page flow:** [P32](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5152&starting-point-node-id=136%3A5152&scaling=scale-down&hide-ui=1) → [P33](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5293&starting-point-node-id=136%3A5293&scaling=scale-down&hide-ui=1) → [P34](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5334&starting-point-node-id=136%3A5334&scaling=scale-down&hide-ui=1) → [P35](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5377&starting-point-node-id=136%3A5377&scaling=scale-down&hide-ui=1) → [P36](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5423&starting-point-node-id=136%3A5423&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **4 control taps**. Who can see this (1) + Executives only (1) + apply switch (1) + Save (1). Success: The meeting and all four created tasks become Executives only, including the completed email task. Jordan is removed from Order T-shirts.
+
+**Moderator setup/branches:** Scroll to Executive controls on P32. P37–P40 are optional result-verification branches reached from the saved meeting; those extra taps are not required to commit the change. P41/P65 are the discard branches for the two editing states. Ask a neutral consequence prediction before Save and record its time separately.
+
+**Pages needed:** [P32](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5152&starting-point-node-id=136%3A5152&scaling=scale-down&hide-ui=1) — General meeting — Everyone; [P33](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5293&starting-point-node-id=136%3A5293&scaling=scale-down&hide-ui=1) — Audience — unchanged; [P34](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5334&starting-point-node-id=136%3A5334&scaling=scale-down&hide-ui=1) — Executives only — apply switch off; [P35](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5377&starting-point-node-id=136%3A5377&scaling=scale-down&hide-ui=1) — Executives only — apply switch on; [P36](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5423&starting-point-node-id=136%3A5423&scaling=scale-down&hide-ui=1) — General meeting — restriction saved; [P37](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5565&starting-point-node-id=136%3A5565&scaling=scale-down&hide-ui=1) — Book the venue — restricted; [P38](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5674&starting-point-node-id=136%3A5674&scaling=scale-down&hide-ui=1) — Order T-shirts — Jordan removed; [P39](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5776&starting-point-node-id=136%3A5776&scaling=scale-down&hide-ui=1) — AV rental — restricted; [P40](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5876&starting-point-node-id=136%3A5876&scaling=scale-down&hide-ui=1) — Completed email — restricted; [P41](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-5968&starting-point-node-id=136%3A5968&scaling=scale-down&hide-ui=1) — Discard changes confirmation; [P65](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=142-58&starting-point-node-id=142%3A58&scaling=scale-down&hide-ui=1) — discard confirmation preserving the earlier draft.
+
+**Reference:** T-035; SM-06, SM-09; E-DA Flow 7.
+
+#### Task 10 — Add a task assignee
+
+**Start:** Alex; Book the venue detail; Alex is the only assignee.
+
+**Participant prompt:** “Assign Jordan Lee to task named  “Book the venue” while keeping Alex assigned.”
+
+**Intended workflow:** Open Assign, select Jordan, and save.
+
+**Intended page flow:** [P42](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6061&starting-point-node-id=136%3A6061&scaling=scale-down&hide-ui=1) → [P43](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6169&starting-point-node-id=136%3A6169&scaling=scale-down&hide-ui=1) → [P44](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6220&starting-point-node-id=136%3A6220&scaling=scale-down&hide-ui=1) → [P45](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6273&starting-point-node-id=136%3A6273&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **3 control taps**. Assign (1) + Jordan Lee (1) + Save (1). Success: The task lists Alex and Jordan; task state and audience remain unchanged.
+
+**Moderator setup/branches:** Rows stay in place while editing. Selecting Jordan again undoes the draft selection. P46 is the discard branch.
+
+**Pages needed:** [P42](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6061&starting-point-node-id=136%3A6061&scaling=scale-down&hide-ui=1) — Book the venue — Alex assigned; [P43](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6169&starting-point-node-id=136%3A6169&scaling=scale-down&hide-ui=1) — Assign people — unchanged; [P44](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6220&starting-point-node-id=136%3A6220&scaling=scale-down&hide-ui=1) — Assign people — Jordan selected; [P45](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6273&starting-point-node-id=136%3A6273&scaling=scale-down&hide-ui=1) — Book the venue — Alex and Jordan; [P46](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6382&starting-point-node-id=136%3A6382&scaling=scale-down&hide-ui=1) — Discard changes confirmation.
+
+**Reference:** T-037; SM-09; E-DA Flow 7.
+
+#### Task 11 — Promote a member
+
+**Start:** Alex, the leader; Organization; Jordan is a Member.
+
+**Participant prompt:** “Make Jordan Lee an executive.”
+
+**Intended workflow:** Open People, manage Jordan, choose Executive, and save.
+
+**Intended page flow:** [P47](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6460&starting-point-node-id=136%3A6460&scaling=scale-down&hide-ui=1) → [P48](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6550&starting-point-node-id=136%3A6550&scaling=scale-down&hide-ui=1) → [P49](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6622&starting-point-node-id=136%3A6622&scaling=scale-down&hide-ui=1) → [P50](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6656&starting-point-node-id=136%3A6656&scaling=scale-down&hide-ui=1) → [P51](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6692&starting-point-node-id=136%3A6692&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **4 control taps**. People (1) + Jordan’s Manage row (1) + Executive (1) + Save (1). Success: Jordan appears under Executives; Alex remains Leader.
+
+**Moderator setup/branches:** P50 shows the access consequence before Save. P52 is the discard branch.
+
+**Pages needed:** [P47](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6460&starting-point-node-id=136%3A6460&scaling=scale-down&hide-ui=1) — Organization — Alex leader; [P48](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6550&starting-point-node-id=136%3A6550&scaling=scale-down&hide-ui=1) — People — Jordan Member; [P49](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6622&starting-point-node-id=136%3A6622&scaling=scale-down&hide-ui=1) — Jordan role — unchanged; [P50](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6656&starting-point-node-id=136%3A6656&scaling=scale-down&hide-ui=1) — Jordan role — Executive selected; [P51](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6692&starting-point-node-id=136%3A6692&scaling=scale-down&hide-ui=1) — People — promotion saved; [P52](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6764&starting-point-node-id=136%3A6764&scaling=scale-down&hide-ui=1) — Discard changes confirmation.
+
+**Reference:** T-040; SM-09; E-DA Flow 8.
+
+#### Task 12 — Ask and inspect supporting evidence
+
+**Start:** Jordan; Meetings; Ask is empty.
+
+**Participant prompt:** “Ask the app who is booking the venue and check the evidence supporting its answer.”
+
+**Intended workflow:** Open Ask, ask who is booking the venue, and open the October 14 supporting source.
+
+**Intended page flow:** [P53](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6829&starting-point-node-id=136%3A6829&scaling=scale-down&hide-ui=1) → [P54](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6934&starting-point-node-id=136%3A6934&scaling=scale-down&hide-ui=1) → [P55](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6995&starting-point-node-id=136%3A6995&scaling=scale-down&hide-ui=1) → [P56](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7055&starting-point-node-id=136%3A7055&scaling=scale-down&hide-ui=1) → [P57](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7128&starting-point-node-id=136%3A7128&scaling=scale-down&hide-ui=1) → [P58](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7200&starting-point-node-id=136%3A7200&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **4 control taps**. Ask tab (1) + venue example or question field (1) + Ask button (1) + Oct 14 source (1). Success: Participant identifies Alex Kim and inspects the Oct 14 supporting passage. The restricted meeting’s title is absent; its origin reads Update on Oct 14 without a link.
+
+**Moderator setup/branches:** P56 → P57 is automatic after a simulated 3 seconds and adds 0 taps. The field/example supplies the prepared question; record intended wording separately. Opening the current task on P59 is optional and makes that extended route 5 taps. Back returns Source → same answer on the Ask stack.
+
+**Pages needed:** [P53](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6829&starting-point-node-id=136%3A6829&scaling=scale-down&hide-ui=1) — Meetings — Jordan; [P54](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6934&starting-point-node-id=136%3A6934&scaling=scale-down&hide-ui=1) — Ask — empty; [P55](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-6995&starting-point-node-id=136%3A6995&scaling=scale-down&hide-ui=1) — Ask — venue question entered; [P56](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7055&starting-point-node-id=136%3A7055&scaling=scale-down&hide-ui=1) — Ask — Working; [P57](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7128&starting-point-node-id=136%3A7128&scaling=scale-down&hide-ui=1) — Ask — venue answer; [P58](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7200&starting-point-node-id=136%3A7200&scaling=scale-down&hide-ui=1) — Source — Oct 14, member; [P59](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7266&starting-point-node-id=136%3A7266&scaling=scale-down&hide-ui=1) — Current venue task — Ask stack.
+
+**Reference:** T-043 + T-046; optional continuation T-047; SM-06, SM-11, SM-12, SM-13; E-DA Flow 6.
+
+#### Task 13 — Transfer leadership — Stretch
+
+**Start:** Alex, the leader; People; Jordan is a Member; Stretch controls enabled.
+
+**Participant prompt:** “Hand leadership of Demo Student Club to Jordan Lee.”
+
+**Intended workflow:** Manage Jordan, choose Transfer leadership, and confirm Transfer.
+
+**Intended page flow:** [P60](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7412&starting-point-node-id=136%3A7412&scaling=scale-down&hide-ui=1) → [P61](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7484&starting-point-node-id=136%3A7484&scaling=scale-down&hide-ui=1) → [P62](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7525&starting-point-node-id=136%3A7525&scaling=scale-down&hide-ui=1) → [P63](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7577&starting-point-node-id=136%3A7577&scaling=scale-down&hide-ui=1).
+
+**Evaluation:** Minimum **3 control taps**. Jordan’s Manage row (1) + Transfer leadership (1) + Transfer (1). Success: Jordan becomes Leader and Executive; Alex remains Executive. Only the new leader can edit executive roles.
+
+**Moderator setup/branches:** Cancel on P62 returns to P61 without changing roles. Before confirmation, ask a neutral consequence prediction and score it separately.
+
+**Pages needed:** [P60](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7412&starting-point-node-id=136%3A7412&scaling=scale-down&hide-ui=1) — People — Alex leader; [P61](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7484&starting-point-node-id=136%3A7484&scaling=scale-down&hide-ui=1) — Manage Jordan — Stretch; [P62](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7525&starting-point-node-id=136%3A7525&scaling=scale-down&hide-ui=1) — Transfer leadership confirmation; [P63](https://www.figma.com/proto/lZgId19xmFJ3PXgLBLcVNG/Ingenious-Meetings?node-id=136-7577&starting-point-node-id=136%3A7577&scaling=scale-down&hide-ui=1) — People — Jordan leader.
+
+**Reference:** T-079; SM-16, Stretch; E-DA Flow 8.
 
 ### e2. Post-test debriefing questionnaire
 
@@ -3928,12 +4083,13 @@ Each link opens its own starting frame with Figma controls hidden. Prepare only 
 3. Were any labels, controls or locations different from what you expected?
 4. When were you unsure what to select?
 5. How confident are you that you could repeat these activities without help? 1 not confident–7 very confident.
-7. Compared with your current way of remembering meeting decisions and tracking work, what would this app help you do? What is missing?
-8. Would you want to use it for your organization? What single change would help most?
-9. Was any text or control hard to read or identify on the test device?
-10. Is there anything else you want us to know, or anything you want removed from your study record?
+6. Compared with your current way of remembering meeting decisions and tracking work, what would this app help you do? What is missing?
+7. Would you want to use it for your organization? What single change would help most?
+8. Was any text or control hard to read or identify on the test device?
+9. Is there anything else you want us to know, or anything you want removed from your study record?
 
-Thank the participant. Report findings only for these five tasks and the observed mockup conditions. Separate participant errors from inactive prototype routes and moderator assistance; report control taps as prototype observations, rather than finished-app measurements.
+Thank the participant. Report findings only for these 13 tasks and the observed mockup conditions. Separate participant errors from inactive prototype routes and moderator assistance; report control taps as prototype observations, rather than finished-app measurements.
+
 
 ## 7. Usability Test Pilot Run Video
 
