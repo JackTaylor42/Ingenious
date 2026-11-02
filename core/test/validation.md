@@ -1,0 +1,70 @@
+# Validation record
+
+Updated 2026-11-02.
+
+- PyPI DNS and HTTPS access now succeed. uv successfully synchronized the implementation and test dependencies into core/.venv using core/pyproject.toml and core/uv.lock.
+- Runtime imports succeeded for FastAPI, Uvicorn, httpx, LangChain, all five native provider integrations, psycopg/pool, and sse-starlette. No provider/model clients were constructed and no credential files were read.
+- pytest, pytest-asyncio, and pytest-cov are development dependencies in the same core project. Verified that runtime packages and pytest import from the interpreter whose sys.prefix is core/.venv.
+- Removed the obsolete core/test/.venv and core/test/uv.lock. core/test/pyproject.toml now holds pytest/coverage configuration only. Both implementation and tests use the same resolved runtime packages.
+- `uv run --project core --no-sync pytest -c core/test/pyproject.toml core/test --collect-only -q` succeeded: 320 test cases collected. This verifies collection, not test execution or backend behavior.
+- The earlier static check compiled all 15 Python source files and mapped the test plan to all 24 documented backend functions.
+- Full test execution, native provider calls, real PostgreSQL behavior, and measured branch coverage remain unverified. The planned backend implementation and SQL scripts are not present yet. PostgreSQL tests require the explicit --database option and dedicated TEST_DATABASE_DSN.
+
+Use the shared-environment commands in plan.md. Adapt only the documented provisional bindings if implementation chooses equivalent signatures or containers; retain the behavioral assertions.
+
+## SQL implementation checkpoint — 2026-11-02
+
+- Added db/create.sql and db/delete.sql. The creation script defines the eight documented tables, three enums, shared Executive-leader constraint function, two constraint triggers, and three history indexes. Neither script has been executed.
+- Static review checked the schema against both database documents and verified comment spacing. This does not validate PostgreSQL parsing or behavior.
+- The shared interpreter is Python 3.14.3 with psycopg 3.3.6, psycopg-pool 3.3.3, and pytest 9.2.0. The psql client is available, but TEST_DATABASE_DSN is not exported to the coding-agent session. No credential file or connection value was read.
+- Native schema tests and Python implementation are paused for the user's manual test-database setup and instruction to continue. No backend test execution or schema-test success is claimed at this checkpoint; no packages were added.
+
+## Environment-enabled schema test attempt — 2026-11-02
+
+- Following the user's instruction to proceed, sourced core/bin/source.sh only for test execution and a database readiness check; no credential values were displayed.
+- Selected eight native schema cases in test_postgres.py and stopped at the first setup error: 1 error, 5 deselected, with the remaining selected cases unexecuted. No schema assertion passed.
+- A separate read-only check connected successfully through TEST_DATABASE_DSN. The server reports PostgreSQL 18, and all eight required tables are absent from the connection's search path. The plans specify PostgreSQL 16.
+- Implementation remains paused pending approval of database setup and the local PostgreSQL version. No schema creation, database deletion, package changes, or Python implementation followed the failure.
+
+## PostgreSQL 18 setup attempt — 2026-11-02
+
+- The user approved PostgreSQL 18 and initialization of the database targeted by TEST_DATABASE_DSN. A read-only check confirmed that the existing target is a non-maintenance database with no user relations or public functions/types.
+- Attempted to apply the schema transaction from db/create.sql through psql without recreating or dropping the existing database. The psql connection failed with exit status 2 before SQL execution; no objects were created and schema tests were not rerun.
+- The attempted connection supplied the full DSN through PGDATABASE. Proposed correction: use psql's documented --dbname connection-string argument while suppressing credential-bearing output. Awaiting approval to retry, as required by the user's stop-on-failure instruction.
+
+## Schema syntax checkpoint — 2026-11-02
+
+- After the user approved retrying, psql connected using --dbname but rejected the schema with SQLSTATE 42601. The schema transaction rolled back.
+- A read-only diagnostic located the syntax error at `position position NOT NULL` in Belongs. PostgreSQL rejects the unquoted type name in that declaration. The public schema still has zero relations.
+- Proposed fix: rename the enum type to membership_position and update its column declaration, trigger variable, and cast, preserving the position column and Member/Executive values. Schema tests and further implementation await approval of this correction.
+
+## Initialized schema and enum naming revision — 2026-11-02
+
+- The user first requested inline allowed-value declarations. Applied text columns with CHECK constraints to the existing empty PostgreSQL 18 test database; all eight selected schema tests passed.
+- Implemented check_user, load_user_messages, tool_error_description, and db_message. Their targeted checks passed in groups of 2, 5, 9, and 14 cases respectively. Remaining Python functions are pending.
+- The user then requested native enums with enum_ prefixes. create.sql now defines enum_position, shared enum_visibility, and enum_status.
+- Converting the initialized test database rolled back with SQLSTATE 0A000. The leadership trigger explicitly depends on the position column. Proposed correction: drop and recreate that trigger around the column conversion within the same transaction. Approval is pending; the database still uses the previously tested text/CHECK schema.
+
+## Native enums and runtime implementation checkpoint — 2026-11-02
+
+- After approval, converted the test database to enum_position, shared enum_visibility, and enum_status in one transaction, recreating the dependent leadership trigger. The eight schema checks passed. After implementing database writers and history helpers, all 12 available PostgreSQL cases passed; the whole-chat case remains pending.
+- New function checks passed: save_request (15), save_messages (20), restore_history (4), terminal invalid-call repair (8), current-message selection (3), load_runners (42), order_runners (2), get_weather (21), build_tools (1), and build_agent (39).
+- HTTP/request helpers passed targeted checks: parsing (21), lock (1), release (4), controlled HTTP errors (10), cleanup (5), final response saving (5), and SSE sender (4). These counts describe separate targeted runs, not a complete-suite run.
+- Implemented run_agent and stopped at its first integration-test failure. The real v3 SDK returns final AIMessage.content as native blocks, while test_streaming.py expects the string ab. Text queueing, terminal completion, and one final save passed the preceding assertions. Proposed test correction: use the public message.text accessor for plain-text assertions while preserving canonical content blocks in production storage.
+- Remaining work: approve and correct native-message text expectations, finish producer validation, implement handle_chat and main.lifespan, and run complete/integration suites. No packages or real provider calls were added.
+
+## Completed implementation validation — 2026-11-02
+
+- The user approved public .text access for text assertions. Updated the four affected v3 integration assertions; canonical message serialization assertions continue to compare full native payloads.
+- Completed all 24 planned Python functions and both SQL scripts. Added handle_chat and main.lifespan after the earlier checkpoint. Targeted tests passed for streaming/native tools (36), handle_chat (20), lifespan/registration (8), and whole-backend behavior (14).
+- Final command: `source ./core/bin/source.sh && python -m pytest -c core/test/pyproject.toml core/test --database -x --tb=no --show-capture=no --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing -q`. Result: 320 passed in 9.19 seconds, including all 13 native PostgreSQL cases and the real PostgreSQL-backed POST /chat.
+- Production-only coverage with branch measurement enabled: 96% combined, 369 statements, 10 missed statements, 114 branches, and 6 partially covered branches. Coverage is not complete. Reviewed uncovered paths: rejection of unsupported message kinds, invalid internal queue items, replay-error/cancellation alternatives, synchronous producer transport closing, numeric provider-status alternatives, and preparation cleanup failures.
+- Compiled all seven production Python modules and verified every production Python/SQL file has at most four consecutive lines without a comment, counting blank lines. Git diff whitespace checks passed.
+- The final run reported 16 upstream warnings covering LangSmith asyncio deprecation, LangChain's Pydantic v1 compatibility import, and the experimental v3 protocol. They did not fail tests. No packages were installed, no live provider requests were made, and no database was dropped. The initialized test database uses PostgreSQL 18 and the three approved enum_ type names.
+
+## Simplified lifecycle scripts checkpoint
+
+- Added db_create.sh, db_delete.sh, and stop.sh; start.sh records its exec-preserved PID. Each script first loads source.sh. Database wrappers now contain their own short inline DSN-to-psql invocation; the user rejected the extra setup.py helper and test_setup_scripts.py, and both files were removed.
+- Reduced README.md to the configured-PostgreSQL workflow. Per the latest user instruction, create.sql seeds ingenious admin, organization Ingenious, and its Executive leader membership within the schema transaction.
+- Bash syntax checks passed for all four executable lifecycle scripts. The first new setup test failed because the imported module's SQL path contains core/test/../db, while the assertion expects a canonical core/db path. No database or backend was launched by this check.
+- The earlier helper-path mismatch is superseded by removal of that helper. Inline script checks passed for both wrappers: maintenance-connection derivation, configured host/port/user retention, direct SQL-file delegation, native failure propagation, and rejection of a maintenance-database deletion target (six cases). No real database was created or deleted in those checks; the revised seed has not yet been exercised against PostgreSQL.

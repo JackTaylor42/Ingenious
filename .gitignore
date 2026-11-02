@@ -1,2 +1,14 @@
 __pycache__/
 *.py[cod]
+
+# Local hidden files include credentials, caches, virtual environments, and OS metadata.
+.*
+!.gitignore
+!.gitattributes
+!.gitkeep
+!.python-version
+
+# videos
+Ingenious_Usability_Test_1.mov
+Ingenious_Usability_Test_2.mov
+Ingenious_Usability_Test_Best_Moments.mov

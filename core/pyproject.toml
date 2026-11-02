@@ -1,0 +1,17 @@
+[project]
+name = "ingenious-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi", "uvicorn", "httpx", "sse-starlette", "pydantic>=2,<3",
+  "langchain", "langchain-core", "langgraph",
+  "langchain-cerebras", "langchain-groq", "langchain-mistralai",
+  "langchain-nvidia-ai-endpoints", "langchain-openrouter", "openrouter",
+  "psycopg[binary]", "psycopg-pool",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "pytest-cov"]
+
+[tool.uv]
+package = false

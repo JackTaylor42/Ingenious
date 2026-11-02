@@ -1,0 +1,67 @@
+import asyncio
+import copy
+import inspect
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from support import assert_controlled
+
+
+@pytest.mark.parametrize('body', [None, [], '', 7, {}, {'user_id':7},
+    {'user_id':True,'args':{'prompt':'x'}}, {'user_id':'7','args':{'prompt':'x'}},
+    {'user_id':7.0,'args':{'prompt':'x'}}, {'user_id':None,'args':{'prompt':'x'}},
+    {'user_id':7,'args':None}, {'user_id':7,'args':[]}, {'user_id':7,'args':{}},
+    *[{'user_id':7,'args':{'prompt':x}} for x in [None,1,False,[],{},'', ' \n\t']]])
+def test_parse_rejects_invalid_envelope(chat, body):
+    with pytest.raises(Exception):
+        chat.parse_chat_input(body)
+
+
+def test_parse_preserves_prompt_ignores_frontend_overrides(chat):
+    body = {'user_id':7,'request_id':999,'model':'ignored','apiKey':'ignored',
+            'args':{'prompt':'  hello 世界\n','provider':'ignored','systemPrompt':'ignored'}}
+    before = copy.deepcopy(body)
+    assert chat.parse_chat_input(body) == {'user_id':7,'args':{'prompt':'  hello 世界\n'}}
+    assert body == before
+
+
+def test_lock_is_synchronous_and_does_not_replace_owner(chat):
+    guards = {}
+    assert not inspect.iscoroutinefunction(chat.lock_user)
+    assert chat.lock_user(guards,7,41) is True
+    assert chat.lock_user(guards,7,42) is False
+    assert chat.lock_user(guards,8,43) is True
+    assert guards == {7:41,8:43}
+
+
+@pytest.mark.parametrize('guards,user,owner,expected', [({7:41},7,41,True),
+    ({7:41},7,42,False), ({7:41},7,None,False), ({},7,41,False)])
+def test_release_only_matching_owner(chat, guards, user, owner, expected):
+    before = dict(guards)
+    assert not inspect.iscoroutinefunction(chat.release_user)
+    assert chat.release_user(guards,user,owner) is expected
+    assert guards == ({} if expected else before)
+
+
+@pytest.mark.parametrize('status', [404,405,409,422,500])
+@pytest.mark.parametrize('recorded', [False,True])
+async def test_http_errors_are_controlled(chat, canary, caplog, status, recorded):
+    from starlette.exceptions import HTTPException
+    from starlette.requests import Request
+    from fastapi.exceptions import RequestValidationError
+    request = Request({'type':'http','method':'POST','path':'/chat','headers':[], 'state':{}})
+    if recorded:
+        request.state.request_id = 41
+    error = (RequestValidationError([{'type':'missing','loc':('body',),'input':canary}])
+             if status==422 else RuntimeError(canary) if status==500
+             else HTTPException(status,detail=canary))
+    with caplog.at_level('DEBUG'):
+        response = await chat.process_api_http_error(request,error)
+    assert response.status_code == status
+    assert 'detail' in json.loads(response.body)
+    assert_controlled(response.body,canary)
+    assert_controlled(caplog.text,canary)
+    assert all(record.exc_info is None for record in caplog.records)
+    assert caplog.records
