@@ -142,6 +142,17 @@ async def test_database_unavailability_is_controlled_503(item,boundary,failure,m
 
 
 @pytest.mark.parametrize('item',ALL)
+async def test_non_connection_database_error_propagates(item,monkeypatch):
+    from psycopg.errors import SerializationFailure
+    endpoint=Endpoint(monkeypatch,item)
+    error=SerializationFailure('synthetic database operation failure')
+    async def failed(*args):raise error
+    patch_dependency(monkeypatch,endpoint.module,'parse_api_input',failed)
+    with pytest.raises(SerializationFailure) as caught:await endpoint.invoke()
+    assert caught.value is error and endpoint.db.events==[]
+
+
+@pytest.mark.parametrize('item',ALL)
 @pytest.mark.parametrize('boundary',['query','commit'])
 async def test_cancellation_inside_action_is_not_http_error(item,boundary,monkeypatch):
     endpoint=Endpoint(monkeypatch,item)

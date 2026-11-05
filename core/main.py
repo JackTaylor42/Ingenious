@@ -9,6 +9,18 @@ from starlette.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool  # Native async pool lifetime and defaults.
 from handlers.chat import handle_chat
+from handlers.organizations import (handle_read_organization, handle_list_organizations,
+                                     handle_search_organizations, handle_register_organization,
+                                     handle_delete_organization)
+from handlers.members import (handle_add_member, handle_preview_member_role, handle_change_member_role,
+                             handle_transfer_leadership, handle_remove_member, handle_leave_organization)
+from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_task, handle_read_task_history,
+                           handle_change_task_overview, handle_change_task_to_dos, handle_change_task_due_date,
+                           handle_change_task_status, handle_change_task_visibility, handle_change_task_assignees,
+                           handle_delete_task)
+from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility,
+                              handle_change_meeting_visibility, handle_delete_meeting)
+from handlers.users import handle_delete_user
 from utils.harness.runners import load_runners
 
 # Shared diagnostics remain independent of any particular API's error details.
@@ -62,6 +74,34 @@ async def handle_unexpected_error(request, call_next):
 
 
 app.add_api_route('/chat', handle_chat, methods=['POST'])
+app.add_api_route('/organizations/read', handle_read_organization, methods=['POST'], status_code=200)
+app.add_api_route('/organizations/list', handle_list_organizations, methods=['POST'], status_code=200)
+app.add_api_route('/organizations/search', handle_search_organizations, methods=['POST'], status_code=200)
+app.add_api_route('/organizations/register', handle_register_organization, methods=['POST'], status_code=201)
+app.add_api_route('/organizations/delete', handle_delete_organization, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/add-member', handle_add_member, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/member-role-preview', handle_preview_member_role, methods=['POST'], status_code=200)
+app.add_api_route('/organizations/member-role', handle_change_member_role, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/transfer-leadership', handle_transfer_leadership, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/remove-member', handle_remove_member, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/leave', handle_leave_organization, methods=['POST'], status_code=204)
+app.add_api_route('/users/delete', handle_delete_user, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/list', handle_list_tasks, methods=['POST'], status_code=200)
+app.add_api_route('/tasks/create', handle_create_task, methods=['POST'], status_code=201)
+app.add_api_route('/tasks/read', handle_read_task, methods=['POST'], status_code=200)
+app.add_api_route('/tasks/history', handle_read_task_history, methods=['POST'], status_code=200)
+app.add_api_route('/tasks/overview', handle_change_task_overview, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/to-dos', handle_change_task_to_dos, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/due-date', handle_change_task_due_date, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/status', handle_change_task_status, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/visibility', handle_change_task_visibility, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/assignees', handle_change_task_assignees, methods=['POST'], status_code=204)
+app.add_api_route('/tasks/delete', handle_delete_task, methods=['POST'], status_code=204)
+app.add_api_route('/meetings/list', handle_list_meetings, methods=['POST'], status_code=200)
+app.add_api_route('/meetings/read', handle_read_meeting, methods=['POST'], status_code=200)
+app.add_api_route('/meetings/visibility-preview', handle_preview_meeting_visibility, methods=['POST'], status_code=200)
+app.add_api_route('/meetings/visibility', handle_change_meeting_visibility, methods=['POST'], status_code=204)
+app.add_api_route('/meetings/delete', handle_delete_meeting, methods=['POST'], status_code=204)
 app.add_exception_handler(HTTPException, process_api_http_error)
 # Streaming functions own errors after the handler returns its response.
 app.add_exception_handler(Exception, process_api_http_error)

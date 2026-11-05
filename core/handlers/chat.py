@@ -12,6 +12,7 @@ from sse_starlette.sse import EventSourceResponse  # The response owns sibling t
 from langchain_core.messages import HumanMessage
 from utils.verify.verify import parse_api_input
 from utils.db.harness_db import load_user_messages, save_messages
+from utils.db.users import check_user
 # Pure history helpers and native construction retain their one-way import boundary.
 from utils.harness.agent import build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
 from utils.harness.runners import order_runners
@@ -223,6 +224,9 @@ async def handle_chat(request: Request):
         # Every message insertion is protected by the same user's guard.
         row = db_message(human, datetime.now(UTC))
         async with pool.connection() as connection:
+            # Account deletion may finish after recording and before guard admission.
+            if not await check_user(connection, state['user_id']):
+                raise HTTPException(422, detail='User not found.')
             await save_messages(connection, state['request_id'], [row])
         # The initial input must commit before history is read or generation starts.
         async with pool.connection() as connection:

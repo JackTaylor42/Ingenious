@@ -1,0 +1,72 @@
+async def load_organization_tasks(connection, org_id, task_ids=None, meeting_id=None, assignee_id=None, task_visibility=None):
+    cursor = await connection.execute(
+        'SELECT tasks.task_id, tasks.org_id, current.task_history_id, current.task_name, current.status, '
+        'current.task_visibility, current.overview, current.due_date, current.to_dos, current.assignees, '
+        'current.meeting_id, current.editor, current.task_history_ts FROM tasks '
+        # Current state must be selected before testing visibility or assignments.
+        'JOIN LATERAL (SELECT task_history_id, task_name, status, task_visibility, overview, due_date, '
+        'to_dos, assignees, meeting_id, editor, task_history_ts FROM tasks_history '
+        'WHERE tasks_history.task_id = tasks.task_id ORDER BY task_history_id DESC LIMIT 1) AS current ON true '
+        'WHERE tasks.org_id = %s AND (%s::integer[] IS NULL OR tasks.task_id = ANY(%s::integer[])) '
+        'AND (%s::integer IS NULL OR EXISTS (SELECT 1 FROM tasks_history AS source '
+        'WHERE source.task_id = tasks.task_id AND source.meeting_id = %s)) '
+        'AND (%s::integer IS NULL OR %s = ANY(current.assignees)) '
+        'AND (%s::enum_visibility IS NULL OR current.task_visibility = %s::enum_visibility) '
+        'ORDER BY tasks.task_id',
+        (org_id, task_ids, task_ids, meeting_id, meeting_id, assignee_id, assignee_id, task_visibility, task_visibility),
+    )
+    return await cursor.fetchall()
+
+
+async def load_task_history(connection, task_id):
+    cursor = await connection.execute(
+        'SELECT tasks.task_id, tasks.org_id, history.task_history_id, history.task_name, history.status, '
+        'history.task_visibility, history.overview, history.due_date, history.to_dos, history.assignees, '
+        'history.meeting_id, history.editor, history.task_history_ts, meetings.org_id AS source_meeting_org_id, '
+        'meetings.meeting_visibility AS source_meeting_visibility, meetings.meeting_title AS source_meeting_title '
+        'FROM tasks_history AS history JOIN tasks ON tasks.task_id = history.task_id '
+        'LEFT JOIN meetings ON meetings.meeting_id = history.meeting_id '
+        'WHERE history.task_id = %s ORDER BY history.task_history_id DESC',
+        (task_id,),
+    )
+    return await cursor.fetchall()
+
+
+async def count_task_history(connection, task_id):
+    cursor = await connection.execute(
+        'SELECT count(*) AS count FROM tasks_history WHERE task_id = %s', (task_id,),
+    )
+    return (await cursor.fetchone())['count']
+
+
+async def load_meeting_outcomes(connection, org_id, meeting_id):
+    cursor = await connection.execute(
+        'SELECT tasks.task_id, min(history.task_history_id) AS earliest_task_history_id, '
+        'min(history.task_history_id) FILTER (WHERE history.meeting_id = %s) AS meeting_task_history_id '
+        'FROM tasks JOIN tasks_history AS history ON history.task_id = tasks.task_id '
+        'WHERE tasks.org_id = %s GROUP BY tasks.task_id HAVING bool_or(history.meeting_id = %s) '
+        'ORDER BY tasks.task_id',
+        (meeting_id, org_id, meeting_id),
+    )
+    return await cursor.fetchall()
+
+
+async def insert_task(connection, org_id):
+    cursor = await connection.execute('INSERT INTO tasks (org_id) VALUES (%s) RETURNING task_id', (org_id,))
+    return (await cursor.fetchone())['task_id']
+
+
+async def insert_snapshot(connection, task_id, editor, snapshot):
+    cursor = await connection.execute(
+        'INSERT INTO tasks_history (task_id, editor, meeting_id, task_name, status, task_visibility, '
+        'overview, due_date, to_dos, assignees) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s, %s) '
+        'RETURNING task_history_id',
+        (task_id, editor, snapshot['task_name'], snapshot['status'], snapshot['task_visibility'],
+         snapshot['overview'], snapshot['due_date'], snapshot['to_dos'], snapshot['assignees']),
+    )
+    return (await cursor.fetchone())['task_history_id']
+
+
+async def delete_task(connection, task_id):
+    cursor = await connection.execute('DELETE FROM tasks WHERE task_id = %s', (task_id,))
+    return cursor.rowcount

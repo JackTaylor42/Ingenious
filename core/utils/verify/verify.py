@@ -4,7 +4,8 @@ from fastapi import HTTPException, Request
 from psycopg.errors import InvalidTextRepresentation, UntranslatableCharacter
 
 # Shared database operations keep SQL outside input parsing.
-from utils.db.common import check_user, save_request
+from utils.db.common import save_request
+from utils.db.users import check_user
 
 
 # Record a valid envelope before the API performs its specific action.

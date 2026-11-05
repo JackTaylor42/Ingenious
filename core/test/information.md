@@ -2,11 +2,11 @@
 
 This stage implements the 28 APIs in [information_description.md](../implementation/information_description.md), following the exact function order in [information.md](../implementation/information.md). The preceding stage is **Server and Chat**, mapped in [plan.md](plan.md). The shared input verifier, audit writer, error formatter, middleware, and lifespan keep their Server and Chat tests; Information adds composition and regression coverage.
 
-Information runtime modules are currently absent. These are executable contracts, not a claim that the missing implementation passes. Selecting a milestone imports its real modules and fails on missing implementation. Collection itself does not prove correctness. Actual branch coverage must be reviewed after implementation exists.
+All 12 Information implementation steps are complete. Selecting a milestone imports its real modules and fails on missing implementation. Collection itself does not prove correctness. The completed native database run and branch-coverage review are recorded in [validation.md](validation.md).
 
 ## Running in implementation order
 
-Use the existing environment from the repository root. `--information-step N` includes all Information milestones through N, alongside Server and Chat. Omitted/zero selects Server and Chat only. Later milestones are reported as deselected, not passed or skipped. Add `-m information` to select only Information. Database cases require `--database` and a user-supplied dedicated `TEST_DATABASE_DSN`, already initialized with the real schema. No credential file is read, database created, or schema replaced by these tests.
+Use the existing environment from the repository root. `--information-step N` includes all Information milestones through N, alongside Server and Chat. Omitted/zero selects Server and Chat only. Later milestones are reported as deselected, not passed or skipped. Add `-m information` to select only Information. Database cases require `--database` and a user-supplied dedicated `TEST_DATABASE_DSN`. Use [the test database workflow](README.md#test-database-workflow) to load the environment, prepare the current schema, and clean it up; pass `--information-step N` through that wrapper when the selected implementation exists. The direct commands below require an already-initialized test schema. Fixtures do not read credential files, apply setup SQL, create databases, or replace schemas; the external wrapper owns its temporary schema.
 
 - `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test -q`
 - `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 1 -q`
@@ -35,7 +35,7 @@ A selected step expects every earlier dependency to exist. Helpers and handlers 
 
 `test_information_sql.py` applies `test_sql_result_and_caller_ownership` and `test_sql_execute_errors_propagate_without_http_translation` to **every** SQL function, including cancellation. Read/ID-producing functions also use `test_sql_fetch_failure_is_not_swallowed`; applicable queries/writes use `test_sql_missing_record_result`. Native tests are in `test_information_postgres.py`.
 
-`test_information_handlers.py` applies `test_each_handler_success_shape_and_connection_boundary`, `test_shared_verifier_error_stops_each_handler`, `test_action_exception_rolls_back_and_propagates`, `test_database_unavailability_is_controlled_503`, and `test_cancellation_inside_action_is_not_http_error` to **all 28 handlers**. Required arguments get missing/type/range cases. All applicable actors get None/Member/Executive/Leader permission cases. Error responses contain only string detail, updates have no body, read/preview operations do not lock, and mutations lock before final permission/current-state reads.
+`test_information_handlers.py` applies `test_each_handler_success_shape_and_connection_boundary`, `test_shared_verifier_error_stops_each_handler`, `test_action_exception_rolls_back_and_propagates`, `test_database_unavailability_is_controlled_503`, `test_non_connection_database_error_propagates`, and `test_cancellation_inside_action_is_not_http_error` to **all 28 handlers**. Required arguments get missing/type/range cases. All applicable actors get None/Member/Executive/Leader permission cases. Error responses contain only string detail, updates have no body, read/preview operations do not lock, and mutations lock before final permission/current-state reads.
 
 Unavailability cases inject native PoolTimeout and SQLSTATE ConnectionFailure at verification, pool acquisition, query, and commit. Both are database-connection availability failures; generic RuntimeError must propagate to the existing 500 formatter. These tests do not classify every psycopg error as 503. Unexpected errors, cancellation, and known business conflicts remain distinct.
 
@@ -130,11 +130,11 @@ No tests require Repeatable Read, preview reservations, retries, distributed gua
 
 The current plan fixes names, keyword filters, plain dictionary fields, and positional input order; bindings follow those contracts. SQL aliases for scalar counts are not specified, so the count boundary double provides common count aliases. Adjust a binding for an equivalent implementation without weakening response, transaction, access, or ordering assertions. Native tests are the final check on SQL semantics.
 
-Run both stages after each milestone. When all functions exist, run the full database suite with branch coverage and inspect every uncovered source branch. Add a case for a required branch or document an unreachable/excluded branch before claiming full coverage. The pending implementation cannot presently support a 100% branch-coverage claim.
+Run both stages after each milestone. When all functions exist, run the full database suite with branch coverage and inspect every uncovered source branch. Add a case for a required branch or document an unreachable/excluded branch before claiming full coverage. The completed run covers all 1,456 runtime statements and 500 branches; this measures Python control flow, while native PostgreSQL tests verify SQL behavior.
 
 ## Collected inventory
 
-The current inventory contains 1,226 Information cases: 1,207 unit/architecture cases and 19 integration cases, including 16 native PostgreSQL cases. Two additional catalog/documentation checks run by default. The per-step counts below include cases introduced at that step; --information-step selects the cumulative total.
+The current inventory contains 1,256 Information cases: 1,237 unit/architecture cases and 19 integration cases, including 16 native PostgreSQL cases. Two additional catalog/documentation checks run by default. The per-step counts below include cases introduced at that step; --information-step selects the cumulative total.
 
 | Information step | New cases |
 | --- | --- |
@@ -145,10 +145,10 @@ The current inventory contains 1,226 Information cases: 1,207 unit/architecture 
 | 5 | 44 |
 | 6 | 4 |
 | 7 | 31 |
-| 8 | 117 |
-| 9 | 250 |
-| 10 | 441 |
-| 11 | 190 |
+| 8 | 122 |
+| 9 | 257 |
+| 10 | 454 |
+| 11 | 195 |
 | 12 | 3 |
 
 ## API-specific test names

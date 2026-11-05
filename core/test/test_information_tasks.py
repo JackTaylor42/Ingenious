@@ -25,14 +25,15 @@ async def test_task_list_group_visibility_and_due_order(role,scope,monkeypatch):
     assert all(set(row)==TASK_KEYS for group in body.values() for row in group)
     call=next(call for call in endpoint.calls if call[0]=='load_organization_tasks')
     assert call[2].get('assignee_id')==(7 if scope=='mine' else None)
-    visible=7 if role=='Member' else 8
+    visible=8 if role=='Member' else 9
     assert len(endpoint.named('load_people'))==visible
 
 
 @pytest.mark.parametrize('route,field,value',[
  ('tasks/list','scope','other'),('tasks/create','task_visibility','other'),('tasks/visibility','task_visibility','other'),
  ('tasks/status','status','completed'),('tasks/create','task_name','   '),
- ('tasks/create','overview',None),('tasks/create','due_date','2026-02-30'),('tasks/create','to_dos',[1]),
+ ('tasks/create','overview',None),('tasks/create','due_date','2026-02-30'),
+ ('tasks/create','due_date',True),('tasks/create','due_date','20261120'),('tasks/create','to_dos',[1]),
  ('tasks/create','assignee_ids',[True]),('tasks/create','assignee_ids',[2**31]),
  ('tasks/create','task_visibility',None)])
 async def test_task_endpoint_value_validation(route,field,value,monkeypatch):

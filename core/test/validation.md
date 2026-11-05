@@ -1,5 +1,16 @@
 # Validation record
 
+For current database setup, execution commands, and temporary-schema cleanup, use [the test database workflow](README.md#test-database-workflow). The dated entries below are historical results, not instructions for preparing today's schema.
+
+## Completed Information implementation — 2026-11-04
+
+- Implemented all 12 steps: 29 SQL functions, nine reusable helpers, 28 Information handlers, explicit POST registrations, and the required chat admission recheck after acquiring the user guard. Existing shared verification and HTTP formatting remain the entry and error boundaries.
+- Added `core/test/run_database.py` for the README's dedicated test database workflow. It applies the current `create.sql` transaction in a unique schema, selects it only for the pytest child, and drops that schema afterward. Existing public schemas and the application database were not changed.
+- Ran both stages cumulatively after every milestone against native PostgreSQL 18: steps 1–9 passed with 435, 504, 552, 561, 605, 609, 640, 757, and 1,007 tests. Step 10 initially exposed an off-by-one test expectation: its fixture contains eight visible tasks for Members and nine for Executive/Leader, requiring eight/nine person lookups. Corrected that count; step 10 passed 1,448 tests, step 11 passed 1,638, and step 12 passed 1,641.
+- Reviewed every uncovered branch in the first full coverage run. Added 28 cases ensuring non-connection operational database errors propagate rather than become 503, plus two task-creation cases for invalid date types and noncanonical dates.
+- Final command: `source core/bin/source.sh`, then `python core/test/run_database.py --information-step 12 --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing`. Result: **1,671 passed**, no skips or deselections, in 47.23 seconds. All **22 runtime modules reached 100% statement and branch coverage: 1,456 statements and 500 branches**. Python control-flow coverage complements the native SQL and transaction checks; no live provider calls were made.
+- Every temporary schema was removed, including after the failed step-10 run. The same 16 upstream dependency warnings remain. No dependencies were installed or credential values displayed. Static review and `git diff --check` passed.
+
 Updated 2026-11-02.
 
 - PyPI DNS and HTTPS access now succeed. uv successfully synchronized the implementation and test dependencies into core/.venv using core/pyproject.toml and core/uv.lock.
