@@ -2,35 +2,32 @@
 import asyncio
 import json
 import logging
-# Arrival time is captured before reading or validating the request body.
-from datetime import UTC, datetime
+# DEPRECATED: Arrival time is captured before reading or validating the request body.
 from functools import partial
+from datetime import UTC, datetime
 from fastapi import Request
-# Framework validation uses controlled explanations rather than raw error details.
-from fastapi.exceptions import RequestValidationError
+# DEPRECATED: Framework validation uses controlled explanations rather than raw error details.
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse  # The response owns sibling tasks.
 from langchain_core.messages import HumanMessage
-from db.common import check_user
-from db.harness_db import load_user_messages, save_messages, save_request
+from utils.verify.verify import parse_api_input
+from utils.db.harness_db import load_user_messages, save_messages
 # Pure history helpers and native construction retain their one-way import boundary.
-from harness.agent import build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages
-from harness.runners import order_runners
+from utils.harness.agent import build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
+from utils.harness.runners import order_runners
 
 # Diagnostics are emitted directly where failures are owned.
 logger = logging.getLogger(__name__)
 
 
 # Parse only the chat contract; provider and history overrides never reach routing.
-def parse_chat_input(body):
-    if not isinstance(body, dict) or type(body.get('user_id')) is not int:
-        raise HTTPException(422)
+async def parse_chat_input(request: Request) -> dict:
+    body = await parse_api_input(request, 'chat')
     # The prompt remains unchanged after the nonblank check.
-    args = body.get('args')
-    prompt = args.get('prompt') if isinstance(args, dict) else None
+    prompt = body['args'].get('prompt')
     if not isinstance(prompt, str) or not prompt.strip():
-        raise HTTPException(422)  # Invalid input must not create database records.
+        # DEPRECATED: Invalid input must not create database records.
+        raise HTTPException(422, detail='args.prompt must be a nonblank string.')
     return dict(user_id=body['user_id'], args=dict(prompt=prompt))
 
 
@@ -48,23 +45,6 @@ def release_user(guards, user_id, request_id):
         return False
     del guards[user_id]  # Matching ownership is the sole release condition.
     return True
-
-
-# Framework and backend errors expose only code-authored HTTP explanations.
-async def process_api_http_error(request, error):
-    status = (422 if isinstance(error, RequestValidationError) else
-              error.status_code if isinstance(error, HTTPException) else 500)
-    # Provider text, validation inputs, and traceback detail cannot enter replies.
-    explanation = {404: 'User or resource not found.', 405: 'Method not allowed.',
-                   409: 'A chat request is already active.', 422: 'Invalid request input.',
-                   500: 'Backend request failed.'}.get(status, 'Request failed.')
-    # Request identity is available only after API recording has succeeded.
-    metadata = dict(operation='http_request', status_code=status, error_type=type(error).__name__)
-    request_id = getattr(request.state, 'request_id', None)
-    if request_id is not None:
-        metadata['request_id'] = request_id
-    logger.error(explanation, extra=metadata)  # Never append raw exception text.
-    return JSONResponse({'detail': explanation}, status_code=status)
 
 
 # Producer teardown must complete before another chat can acquire this user's guard.
@@ -89,8 +69,12 @@ async def cleanup_request(state, guards):
 async def save_model_response(messages, state, pool):
     repaired = repair_terminal_invalid_calls(messages)
     current = select_current_messages(repaired, state['human_message_id'])
-    # The writer owns serialization and one atomic transaction for the entire batch.
-    await save_messages(pool, state['request_id'], current)
+    # DEPRECATED: The writer owns serialization and one atomic transaction for the entire batch.
+    message_ts = datetime.now(UTC)
+    # A conversion failure must occur before a connection is borrowed.
+    rows = [db_message(message, message_ts) for message in current]
+    async with pool.connection() as connection:
+        await save_messages(connection, state['request_id'], rows)
 
 
 # The sender reports completion only after the producer's final save succeeded.
@@ -221,32 +205,26 @@ async def run_agent(runners, messages, queue, state, pool):
 
 # Preparation commits accepted input before exposing request-attached generation.
 async def handle_chat(request: Request):
-    request_ts = datetime.now(UTC)
     pool, guards = request.app.state.pool, request.app.state.guards
     # A partial preparation has no guard ownership until request recording succeeds.
     state = dict(user_id=None, request_id=None, producer_task=None)
     try:
-        # Parse failures precede user validation and all database mutations.
-        try:
-            body = await request.json()
-        except json.JSONDecodeError:
-            raise HTTPException(422) from None  # Malformed bodies leave no API record.
-        parsed = parse_chat_input(body)
+        # DEPRECATED: Parse failures precede user validation and all database mutations.
+        # Malformed bodies leave no API record.
+        parsed = await parse_chat_input(request)
         state['user_id'] = parsed['user_id']
-        async with pool.connection() as connection:
-            if not await check_user(connection, state['user_id']):
-                raise HTTPException(404)  # This prototype checks existence only.
-        state['request_id'] = await save_request(
-            pool, state['user_id'], 'chat', parsed['args'], request_ts,
-        )
-        request.state.request_id = state['request_id']
+        # This prototype checks existence only.
+        state['request_id'] = request.state.request_id
         # Busy requests retain the API record but never save a conversation message.
         if not lock_user(guards, state['user_id'], state['request_id']):
-            raise HTTPException(409)
+            raise HTTPException(409, detail='A chat request is already active.')
         state['human_message_id'] = str(state['request_id'])
         human = HumanMessage(content=parsed['args']['prompt'], id=state['human_message_id'])
         # Every message insertion is protected by the same user's guard.
-        await save_messages(pool, state['request_id'], human)
+        row = db_message(human, datetime.now(UTC))
+        async with pool.connection() as connection:
+            await save_messages(connection, state['request_id'], [row])
+        # The initial input must commit before history is read or generation starts.
         async with pool.connection() as connection:
             rows = await load_user_messages(connection, state['user_id'])
         history = restore_history(rows)  # The saved prompt is already present once.

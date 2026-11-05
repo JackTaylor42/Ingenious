@@ -12,7 +12,7 @@ pytestmark=pytest.mark.integration
 
 @pytest.fixture
 def backend(modules,messages,candidate,monkeypatch):
-    main=modules('main');chat=modules('chat');db=modules('db')
+    main=modules('main');chat=modules('chat')
     trace=[];requests=[];rows=[];pool=Database()
     controls=SimpleNamespace(build_error=None,save_error=None,build_gate=None,save_gate=None,
                              entered=asyncio.Event(),saving=asyncio.Event(),builds=0,models=[])
@@ -27,24 +27,23 @@ def backend(modules,messages,candidate,monkeypatch):
     async def record(pool,user,api,args,ts):
         rid=len(requests)+1;requests.append(dict(request_id=rid,user_id=user,args=args,api=api));trace.append('request');return rid
     async def save(pool,rid,values):
-        values=values if isinstance(values,list) else [values]
-        generated=not values or not isinstance(values[0],messages.HumanMessage)
+        generated=not values or values[0]['message_type']!='human'
         if generated:
             controls.saving.set()
             if controls.save_gate:await controls.save_gate.wait()
             if controls.save_error:raise controls.save_error
         trace.append('final' if generated else 'human')
         ids=[]
-        from datetime import UTC,datetime
         for value in values:
-            row=db.db_message(value,datetime.now(UTC));row.update(request_id=rid,message_id=len(rows)+1)
+            row=dict(value,request_id=rid,message_id=len(rows)+1)
             rows.append(row);ids.append(row['message_id'])
         return ids
     async def history(connection,user):
         trace.append('history');ids={r['request_id'] for r in requests if r['user_id']==user}
         return [r for r in rows if r['request_id'] in ids]
     for name,value in [('check_user',exists),('save_request',record),('save_messages',save),('load_user_messages',history)]:
-        bind(monkeypatch,chat,name,value)
+        module=modules('verify') if name in ('check_user','save_request') else chat
+        bind(monkeypatch,module,name,value)
     async def build(*args):
         trace.append('build');controls.builds+=1;controls.entered.set()
         if controls.build_gate and controls.builds==1:await controls.build_gate.wait()
@@ -72,18 +71,75 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
             assert b.app.state.guards=={}
         assert [r['message_type'] for r in b.rows]==['human','ai','human','ai']
         assert [m.text for m in b.controls.models[1].inputs[0]]==['prompt','hello\n世界','prompt']
-        assert b.trace[:10]==['startup','request','human','history','sse','build','close','final','done','request']
+        # Middleware may forward headers after the response-owned producer starts.
+        assert [event for event in b.trace if event!='sse'][:9]==[
+            'startup','request','human','history','build','close','final','done','request']
     assert b.trace[-1]=='shutdown'
 
 
 @pytest.mark.parametrize('body,status',[({},422),({'user_id':True,'args':{'prompt':'x'}},422),
-    ({'user_id':7,'args':{'prompt':' '}},422),({'user_id':99,'args':{'prompt':'x'}},404),
-    (b'{',422)])
+    ({'user_id':99,'args':{'prompt':'x'}},422),
+    # Valid JSON with the wrong shape is distinct from undecodable body content.
+    (None,422),([],422),(7,422),('prompt',422),
+    (b'{',400),(b'',400),(b'{"user_id":',400),(b'\xff',400)])
 async def test_preparation_errors_are_http_without_persistence(backend,body,status):
     async with backend.app.router.lifespan_context(backend.app):
         frames=await asgi_call(backend.app,body)
         assert frames[0]['status']==status and not backend.requests and not backend.rows
+        reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
+        # Malformed JSON must use a fixed explanation without parser input or detail.
+        if status==400:assert reply=={'detail':'Malformed JSON body.'}
+        else:assert reply['detail'] in ('Request body must be a JSON object.',
+                                       'user_id must be an integer.','args must be a JSON object.','User not found.')
         assert backend.controls.builds==0 and backend.app.state.guards=={}
+
+
+@pytest.mark.parametrize('recorded',[False,True])
+async def test_unexpected_http_failure_logs_once_without_reraising(backend,modules,monkeypatch,caplog,canary,recorded):
+    main=modules('main');chat=modules('chat');verify=modules('verify')
+    target,name=(chat,'load_user_messages') if recorded else (verify,'check_user')
+    monkeypatch.setattr(target,name,AsyncMock(side_effect=RuntimeError(canary)))
+    async with backend.app.router.lifespan_context(backend.app):
+        with caplog.at_level('ERROR'):
+            frames=await asgi_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
+    assert frames[0]['status']==500
+    reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
+    assert reply=={'detail':'Internal server error.'} and canary not in str(reply)
+    records=[record for record in caplog.records if record.name==main.logger.name]
+    assert len(records)==1
+    record=records[0]
+    assert record.status_code==500 and record.exc_info[0] is RuntimeError
+    assert record.exc_info[2] is not None and canary in caplog.text
+    assert getattr(record,'request_id',None)==(1 if recorded else None)
+    assert backend.app.state.guards=={}
+
+
+# Routing errors must reach the shared formatter before any API/database work.
+@pytest.mark.parametrize('path,method,status,detail',[
+    ('/unknown-api','POST',404,'Not Found'),('/chat','GET',405,'Method Not Allowed')])
+async def test_framework_routing_errors_preserve_details(backend,path,method,status,detail):
+    async with backend.app.router.lifespan_context(backend.app):
+        frames=await asgi_call(backend.app,{},path=path,method=method)
+        assert frames[0]['status']==status
+        reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
+        assert reply=={'detail':detail}
+        # Framework headers survive JSON response formatting too.
+        if status==405:assert dict(frames[0]['headers'])[b'allow']==b'POST'
+        assert not backend.requests and not backend.rows and backend.controls.builds==0
+
+
+# A valid envelope is recorded before chat rejects API-specific arguments.
+@pytest.mark.parametrize('args',[{}, *[{'prompt':value} for value in [None,1,False,[],{},'', ' \n\t']]])
+async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog):
+    async with backend.app.router.lifespan_context(backend.app):
+        frames=await asgi_call(backend.app,{'user_id':7,'args':args})
+        assert frames[0]['status']==422 and len(backend.requests)==1
+        reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
+        # The shared request ID is available to logging even when chat parsing fails.
+        assert reply=={'detail':'args.prompt must be a nonblank string.'}
+        assert any(getattr(record,'request_id',None)==1 for record in caplog.records)
+        assert backend.requests[0]['args']==args and not backend.rows
+        assert not backend.app.state.guards and backend.controls.builds==0
 
 
 @pytest.mark.parametrize('phase',['build','save'])

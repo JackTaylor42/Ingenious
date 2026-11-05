@@ -68,3 +68,73 @@ Use the shared-environment commands in plan.md. Adapt only the documented provis
 - Reduced README.md to the configured-PostgreSQL workflow. Per the latest user instruction, create.sql seeds ingenious admin, organization Ingenious, and its Executive leader membership within the schema transaction.
 - Bash syntax checks passed for all four executable lifecycle scripts. The first new setup test failed because the imported module's SQL path contains core/test/../db, while the assertion expects a canonical core/db path. No database or backend was launched by this check.
 - The earlier helper-path mismatch is superseded by removal of that helper. Inline script checks passed for both wrappers: maintenance-connection derivation, configured host/port/user retention, direct SQL-file delegation, native failure propagation, and rejection of a maintenance-database deletion target (six cases). No real database was created or deleted in those checks; the revised seed has not yet been exercised against PostgreSQL.
+
+## Meeting schema validation — 2026-11-03
+
+- Built the current create.sql schema and dev seed in a temporary PostgreSQL schema inside a rolled-back transaction. Verified both pending defaults, independent transcript/summary states, required fields, the 30-character title limit, rejection of invalid file-status values, and enum_task_status with incomplete/complete values. The verification schema was removed by rollback.
+- Full suite against the existing public test schema: 320 passed in 5.62 seconds. Inspection showed that schema predates user_name and the new meeting columns, so this result does not establish compatibility with the latest schema.
+- Ran native integration tests against a separate temporary schema created from the current create.sql. Stopped on the first fixture setup error: users.user_name was omitted, SQLSTATE 23502. Proposed fix: supply unique lowercase usernames of at most 30 characters in both user fixtures and distinct organization names in organization fixtures.
+- Removed the temporary integration schema after testing. Existing public schemas and application code were not altered. Awaiting approval before changing fixtures and rerunning latest-schema integration tests.
+
+## Updated fixtures and latest-schema suite — 2026-11-03
+
+- With user approval, updated both user-insertion helpers in test_postgres.py to supply unique lowercase usernames of 30 characters. Organization fixtures now generate distinct lowercase names. Test assertions and application code were unchanged.
+- Built a temporary PostgreSQL schema from the current create.sql, including the dev seed, meeting_title, both file-status columns, and enum_task_status. Pointed TEST_DATABASE_DSN at that schema through its connection search_path for the full suite.
+- Result: 320 passed, including all 13 native PostgreSQL cases, in 5.69 seconds. The run reported the same 16 upstream compatibility/deprecation/experimental-protocol warnings.
+- Dropped the temporary schema after testing. Existing public schemas were unchanged. Git diff whitespace checks passed; implementation-plan fixture warnings were updated to reflect the successful run.
+
+## Unrestricted meeting title — 2026-11-03
+
+- Changed meeting_title to text NOT NULL, with no declared length limit. Updated the database description and both implementation plans.
+- Added four native PostgreSQL cases covering a 31-character title, a long Unicode title, an empty title, and rejection of NULL. Successful inserts also verify pending artifact-status defaults. All four targeted cases passed.
+- Full suite against a temporary schema built from the updated create.sql: 324 passed, including all 17 native PostgreSQL cases, in 6.75 seconds. The same 16 upstream warnings remain.
+- Removed the temporary schema afterward; existing public schemas were not altered. Python compilation and Git diff whitespace checks passed.
+
+## Task-history editor checkpoint — 2026-11-03
+
+- Added nullable historical integer editor to tasks_history, without a user foreign key, and a check requiring meeting_id or editor to be non-NULL. Both may be present. Updated the schema documents and implementation plans.
+- Added five native PostgreSQL cases: four source-field combinations and one editor-retention case covering account deletion and repeated manual snapshots.
+- Python compilation and Git diff whitespace checks passed. Native execution stopped before creating a verification schema: the TEST_DATABASE_DSN connection raised OperationalError, and pg_isready reported no response. The five new cases and the full updated suite have not run. No existing database schema was altered.
+
+## Exclusive task-history source refinement — 2026-11-03
+
+- Tightened the source check to num_nonnulls(meeting_id, editor) = 1. Updated the schema documents and four-combination test so both NULL and both non-NULL are rejected.
+- Python compilation and Git diff whitespace checks passed. PostgreSQL still reports no response; native execution of the five new cases and the full updated suite remains pending. Existing databases were not altered.
+
+## Exclusive task-history source verification — 2026-11-03
+
+- Built the current create.sql schema and dev seed in a temporary PostgreSQL schema. All five targeted task-history cases passed: meeting-only, editor-only, rejection of both/neither, and editor retention after account deletion with repeated manual snapshots.
+- Full suite: 329 passed, including all 22 native PostgreSQL cases, in 7.42 seconds. The same 16 upstream warnings remain.
+- Removed the temporary schema after testing. Existing public schemas were unchanged.
+
+## Snapshot-stored task visibility — 2026-11-03
+
+- Moved task_visibility from Tasks to Tasks_history as enum_visibility NOT NULL without a default. The latest task_history_id supplies effective visibility for the entire task, all history, and related chunks. Tasks without history have no effective visibility.
+- Updated existing task-history fixtures and added six cases covering accepted/invalid visibility values, both directions of visibility change, selection by history ID despite reversed timestamps, exclusion of tasks without history, and filtering by the latest rule before reading older snapshots. All six targeted cases passed.
+- Full suite against a temporary schema created from the updated create.sql: 335 passed, including all 28 native PostgreSQL cases, in 7.66 seconds. The same 16 upstream warnings remain.
+- Removed the temporary schema afterward. Existing public schemas and application runtime were unchanged; Python compilation and Git diff whitespace checks passed.
+
+## Shared API request recording — 2026-11-03
+
+- Moved save_request unchanged from db/harness_db.py to db/common.py. Updated the chat import, direct test callers, module-contract assertions, and implementation-plan ownership; no compatibility wrapper was added.
+- Targeted persistence, preparation, and contract tests: 70 passed. Full suite against a temporary schema built from the current create.sql: 335 passed, including all 28 native PostgreSQL cases, in 5.72 seconds.
+- Removed the temporary schema afterward; existing public schemas were unchanged. The same 16 upstream warnings remain, and Git diff whitespace checks passed.
+
+## HTTP error middleware and approved input changes — 2026-11-04
+
+- Added handle_unexpected_error HTTP middleware. Unexpected failures before response start produce one application error record with the original exception and traceback, and return only the generic 500 JSON body without escaping to the server for duplicate logging. Expected HTTPException responses and controlled tool/SSE logging remain unchanged.
+- Added caller integer-range checks and controlled 422 handling for unsupported request-audit JSON values. Tests verify range boundaries, rejection before database work, rollback, and no published request ID after an unrecordable input.
+- Updated the task snapshot timestamp default to clock_timestamp(). The SQL setup was not applied to an existing database in this run.
+- Ran `core/.venv/bin/python -m pytest core/test -q`: 370 passed, 28 database cases skipped, 16 dependency warnings. Coverage includes unexpected failures before/after recording, original exception logging, generic frontend responses, HTTP routing, streaming completion, disconnect/transport cleanup, and guard reuse. No credential files were loaded and no dependencies were installed.
+- The middleware may forward response headers after the response-owned producer starts. The backend integration assertion now checks required preparation/persistence/completion ordering without assuming a scheduling order between producer startup and outer header forwarding.
+- Native PostgreSQL behavior remains outside this run; the skipped cases require --database and TEST_DATABASE_DSN.
+
+## Information contract suite — 2026-11-04
+
+- Added 1,226 Information cases in implementation order: 1,207 unit/architecture cases and 19 integration cases, including 16 opt-in native PostgreSQL cases. The catalog covers 29 SQL functions, nine reusable helpers, and all 28 handlers. Shared verifier, audit, middleware, formatter, and lifespan contracts retain their Server and Chat regressions.
+- Added core/test/README.md and information.md with stage commands, all function/file/test mappings, required dependencies, per-step case counts, native database requirements, and explicit scope exclusions. Two catalog checks verify that the map matches the implementation document and references real tests.
+- Added --information-step 1–12. Default execution retains Server and Chat plus the two catalog checks; later Information milestones are explicitly deselected. Selected missing implementations fail, never xfail or silently skip. Legacy check_user test bindings follow its planned relocation to users.py without changing runtime code.
+- Added 14 Server and Chat cases for remaining branches: non-final message rejection, SSE notices/invalid queue items, cleanup failure preservation, synchronous client cleanup, numeric error statuses, progress replay, and replay cancellation. Replaced the existing timeout test's machine-speed-dependent 30 ms deadline with expiry triggered after observed first text (or immediately for the pre-output case).
+- Full current-runtime run with branch coverage: **386 passed, 28 database cases skipped, 1,226 Information cases deselected**, with 16 upstream warnings. All eight existing runtime Python modules reached **100% statement and branch coverage: 399 statements and 120 branches**. The command used --cov-config=core/test/pyproject.toml so test files are excluded. This measures Python control flow, not native SQL correctness.
+- The existing Information audit writer's four selected boundary cases passed. A deliberately selected users.check_user case failed with the documented missing-module explanation because utils/db/users.py does not exist yet. No pending Information implementation was fabricated to obtain passing results.
+- All **1,640** cases collect successfully when Information step 12 is enabled. Information runtime assertions remain pending implementation, and native database cases were not run. No credential files were loaded, external services called, dependencies installed, runtime files changed, or database schema modified.

@@ -17,7 +17,7 @@ def config(tmp_path, candidate, text=None):
     return path
 
 
-@pytest.mark.parametrize('provider',['cerebras','groq','mistralai','nvidia','openrouter'])
+@pytest.mark.parametrize('provider',['cerebras','groq','mistralai','nvidia','openrouter','custom_provider'])
 def test_load_active_native_configuration(modules, candidate, tmp_path, monkeypatch, provider, caplog):
     module = modules('runners')
     candidate['model_provider'] = provider
@@ -25,15 +25,16 @@ def test_load_active_native_configuration(modules, candidate, tmp_path, monkeypa
         candidate.pop('max_retries'); candidate['max_completion_tokens']=candidate.pop('max_tokens')
     monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
     result = module.load_runners(config(tmp_path,candidate))
-    assert isinstance(result,tuple) and len(result)==1
+    assert isinstance(result,list) and len(result)==1
     assert result[0] == candidate
     assert candidate['api_key'] not in caplog.text
 
 
 @pytest.mark.parametrize('field,value',[('weight',True),('weight',-0.1),('weight',1.1),
     ('weight','0.1'),('weight',float('inf')),('weight',float('nan')),
-    ('model',''),('model',9),('model_provider',''),('model_provider','google_genai'),
-    ('api_key_env',''),('max_tokens',4096),('max_retries',1),('max_retries',False),
+    ('model',''),('model',9),('model_provider',''),
+    ('api_key_env',''),('max_tokens',0),('max_tokens',-1),('max_tokens',True),('max_tokens',1.5),
+    ('max_retries',-1),('max_retries',False),('max_retries',1.5),
     ('base_url','https://invalid.test'),('client','x'),('unexpected','x'),('api_key','raw')])
 def test_load_rejects_bad_fields(modules,candidate,tmp_path,monkeypatch,field,value):
     monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
@@ -45,6 +46,18 @@ def test_load_rejects_bad_fields(modules,candidate,tmp_path,monkeypatch,field,va
     text='[[runners]]\n'+'\n'.join(f'{k} = {literal(v)}' for k,v in values.items())
     with pytest.raises(Exception):
         modules('runners').load_runners(config(tmp_path,candidate,text))
+
+
+# Administrators may change token budgets and native retries without a code change.
+@pytest.mark.parametrize('provider',['groq','nvidia','custom_provider'])
+@pytest.mark.parametrize('tokens',[1,4096,8192])
+def test_load_preserves_configured_limits(modules,candidate,tmp_path,monkeypatch,provider,tokens):
+    candidate.update(model_provider=provider,max_tokens=tokens,max_retries=3)
+    if provider=='nvidia':
+        candidate.pop('max_retries');candidate['max_completion_tokens']=candidate.pop('max_tokens')
+    # Loading verifies configuration shape without constructing a provider.
+    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
+    assert modules('runners').load_runners(config(tmp_path,candidate))==[candidate]
 
 
 @pytest.mark.parametrize('text',['', 'runners = []','runners = 3','runners = [3]',

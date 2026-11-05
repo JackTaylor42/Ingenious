@@ -4,7 +4,7 @@ asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["..", "."]
 testpaths = ["."]
 addopts = "-ra --tb=short"
-markers = ["database: requires --database and dedicated native PostgreSQL", "integration: multiple real backend functions or native SDK/ASGI"]
+markers = ["database: requires --database and dedicated native PostgreSQL", "integration: multiple real backend functions or native SDK/ASGI", "information(step): Information contract enabled through --information-step"]
 
 [tool.coverage.run]
 branch = true

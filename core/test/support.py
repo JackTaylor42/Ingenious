@@ -131,13 +131,17 @@ class Lease:
         return self.db
 
     async def __aexit__(self, kind, error, traceback):
-        if self.kind == 'transaction':
-            self.db.events.append('rollback' if error else 'commit')
-            if error is None:
+        # Pool connection contexts commit or roll back just like native psycopg.
+        try:
+            if error is not None:
+                self.db.events.append('rollback')
+            else:
                 self.db.boundary('commit')
                 self.db.committed = True
-        else:
-            self.db.released = True
+        finally:
+            # Commit failure still returns ownership to the pool's cleanup path.
+            if self.kind == 'lease':
+                self.db.released = True
         self.db.boundary(self.kind + '_exit')
 
 

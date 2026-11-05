@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock,Mock
 
 import pytest
 
-from support import bind,built,error_notice,native_graph,assert_controlled
+from support import Database,bind,built,error_notice,native_graph,assert_controlled
 
 
 @pytest.mark.parametrize('ending',['completed','error'])
@@ -176,19 +176,25 @@ async def test_post_generation_failure_never_falls_back(chat,messages,candidate,
 
 @pytest.mark.parametrize('started',[False,True])
 async def test_timeout_scopes_are_per_invocation_not_build_or_save(chat,messages,candidate,run_setup,monkeypatch,started):
-    r=run_setup;scopes=[];inside=False
+    r=run_setup;scopes=[];inside=False;active=None
     real=asyncio.timeout
     @asynccontextmanager
     async def deadline(seconds):
-        nonlocal inside
+        nonlocal inside,active
         if seconds!=120:
             async with real(seconds):yield
             return
         scopes.append(seconds);inside=True
         try:
-            async with real(0.03):yield
+            async with real(0 if not started and len(scopes)==1 else None) as active:yield
         finally:inside=False
     monkeypatch.setattr(chat.asyncio,'timeout',deadline)
+    enqueue=r.queue.put_nowait
+    def observed(item):
+        enqueue(item)
+        if started and item[0]=='text' and len(scopes)==1:
+            active.reschedule(asyncio.get_running_loop().time())
+    monkeypatch.setattr(r.queue,'put_nowait',observed)
     stuck,_=native_graph([([messages.AIMessageChunk(content='started')] if started else [])+[asyncio.Event()]])
     good,_=native_graph([[messages.AIMessageChunk(content='ok')]])
     calls=[]
@@ -196,7 +202,8 @@ async def test_timeout_scopes_are_per_invocation_not_build_or_save(chat,messages
         assert not inside;calls.append(1);return built(stuck if len(calls)==1 else good)
     async def save(*args):assert not inside;r.saved.append(args[0])
     bind(monkeypatch,chat,'build_agent',build);bind(monkeypatch,chat,'save_model_response',save)
-    await chat.run_agent([candidate,candidate],[messages.HumanMessage(content='x',id='41')],r.queue,r.state,r.pool)
+    async with real(2):
+        await chat.run_agent([candidate,candidate],[messages.HumanMessage(content='x',id='41')],r.queue,r.state,r.pool)
     assert scopes==([120] if started else [120,120])
     assert len(r.saved)==(0 if started else 1)
 
@@ -212,23 +219,30 @@ async def test_cancellation_propagates_and_closes_without_save(chat,messages,can
     assert r.queue.empty() and not r.saved
 
 
-@pytest.mark.parametrize('failure',[None,'repair','select','save','cancel'])
+@pytest.mark.parametrize('failure',[None,'repair','select','convert','save','cancel'])
 async def test_save_model_response_owns_one_generated_batch(chat,modules,messages,request_state,monkeypatch,failure):
     agent=modules('agent');save=AsyncMock(return_value=[1])
     bind(monkeypatch,chat,'save_messages',save)
     if failure in {'repair','select'}:
         name='repair_terminal_invalid_calls' if failure=='repair' else 'select_current_messages'
         bind(monkeypatch,chat,name,Mock(side_effect=ValueError('preparation')))
+    pool=Database()
+    if failure=='convert':bind(monkeypatch,chat,'db_message',Mock(side_effect=TypeError('conversion')))
     if failure in {'save','cancel'}:save.side_effect=asyncio.CancelledError() if failure=='cancel' else RuntimeError('save')
     final=[messages.HumanMessage(content='old',id='1'),messages.AIMessage(content='old'),
            messages.HumanMessage(content='new',id='41'),messages.AIMessage(content='new')]
     if failure:
         with pytest.raises(asyncio.CancelledError if failure=='cancel' else Exception):
-            await chat.save_model_response(final,request_state,'pool')
+            await chat.save_model_response(final,request_state,pool)
     else:
-        await chat.save_model_response(final,request_state,'pool')
-        save.assert_awaited_once_with('pool',41,[final[-1]])
-    if failure in {'repair','select'}:save.assert_not_called()
+        await chat.save_model_response(final,request_state,pool)
+        save.assert_awaited_once()
+        connection,rid,rows=save.await_args.args
+        assert connection is pool and rid==41 and pool.committed and pool.released
+        assert rows[0]['message_data']==messages.message_to_dict(final[-1])
+    if failure in {'repair','select','convert'}:
+        save.assert_not_called()
+        assert not pool.events
     else:assert save.await_count==1
 
 

@@ -6,7 +6,7 @@ The milestone-specific exceptions in [AGENTS.md](../../AGENTS.md) govern the app
 
 This document records the agreed database schema, storage rules, ruled-out designs, and remaining database concerns. It contains no SQL or implementation code. Request execution, streaming, tools, limits, and error delivery are described in [the harness design](../harness/description.md).
 
-The workbook **DB Schema (1).xlsx**, reviewed on October 13, 2026, supplied the initial structure. Later decisions removed stored API keys. The latest confirmed design replaces Replies and ToolCalls with one Messages table and removes Request_Context from Requests. Messages stores the canonical conversation data in LangChain's serialized representation. Do not keep the previous text/tool payloads or a second message snapshot alongside it.
+The workbook **DB Schema (1).xlsx** (already deleted), reviewed on October 13, 2026, supplied the initial structure. Later decisions removed stored API keys. The latest confirmed design replaces Replies and ToolCalls with one Messages table and removes Request_Context from Requests. Messages stores the canonical conversation data in LangChain's serialized representation. Do not keep the previous text/tool payloads or a second message snapshot alongside it.
 
 There are eight tables: Requests, Messages, Users, Organizations, Belongs, Meetings, Tasks, and Tasks_history. Users owns Requests, Requests owns Messages, and Belongs associates Users with Organizations. Each organization has a required leader who is a current member. Organizations owns Meetings and Tasks; Tasks owns its complete history snapshots.
 
@@ -125,11 +125,14 @@ One row represents one actual Zoom meeting instance. A reused room or recurring 
 | Attribute | Type | Required and relational rules | Meaning |
 | --- | --- | --- | --- |
 | meeting_id | integer | Database-generated identity; primary key | Internal meeting identifier. |
+| meeting_title | text | Required; no default | Meeting title without a declared length limit. |
 | meeting_zoom_uuid | text | Required; globally unique | Zoom meeting-instance identifier, including across organizations; not PostgreSQL's native UUID type. |
 | meeting_zoom_number | bigint | Required; not unique | Zoom's numeric meeting ID. |
 | meeting_zoom_link | text | Required | Zoom join URL. |
 | scheduled_time | timestamptz | Required | Scheduled meeting start, replacing meeting_time. |
 | actual_time | timestamptz | Nullable | Actual meeting start obtained from Zoom transcript/source metadata. |
+| transcript_status | enum_meeting_file_status | Required; defaults to pending | Availability of the transcript file. |
+| summary_status | enum_meeting_file_status | Required; defaults to pending | Availability of the summary file, independent of transcript status. |
 | meeting_visibility | visibility enum | Required; executives or all; no default | Independent meeting visibility within its organization. |
 | org_id | integer | Required; references Organizations.org_id; deletion cascades | Owning organization, supplied explicitly at registration. |
 | user_id | integer | Required; no foreign key | Historical identifier of the user who registered the meeting. |
@@ -139,17 +142,18 @@ Return COALESCE(actual_time, scheduled_time) when a caller needs the meeting tim
 
 The registrant must be the Zoom host. Host identity and the supplied organization are validated during registration, outside these SQL constraints. The historical user_id remains unchanged after account deletion and may no longer identify a Users row.
 
+Both file-status columns share enum_meeting_file_status with exactly pending, ready, and error. pending means the file is not yet ready; ready means it was successfully saved and is available; error means downloading or generating it failed. No cross-column dependency is enforced: summary_status may be ready regardless of transcript_status. These fields describe file availability, not task completion. Meeting-processing runtime remains deferred. meeting_title is neither unique nor subject to an additional nonblank or lowercase constraint.
+
 ### Tasks
 
-One row represents one task's stable identity, organization, and current visibility. Its changing name and state belong to Tasks_history.
+One row represents one task's stable identity and organization. Its changing name, state, and visibility belong to Tasks_history.
 
 | Attribute | Type | Required and relational rules | Meaning |
 | --- | --- | --- | --- |
 | task_id | integer | Database-generated identity; primary key | Stable internal task identifier. |
 | org_id | integer | Required; references Organizations.org_id; deletion cascades | Owning organization. |
-| task_visibility | visibility enum | Required; executives or all; no default | Current visibility governing the task and all its snapshots and related chunks. |
 
-Meetings and Tasks use the same two visibility values. all means approved members of the owning organization; executives means only its current executives. Task visibility is independent of source-meeting visibility. Access to a task grants access to all its history and related task chunks, but not the full source meeting. Do not add task_history_visibility. Current membership, role, and assignment eligibility checks remain runtime responsibilities; an assignee identifier alone does not grant access.
+Meetings.meeting_visibility and Tasks_history.task_visibility share enum_visibility with the same two values. all means approved members of the owning organization; executives means only its current executives. Task visibility is independent of source-meeting visibility. Access to a task grants access to all its history and related task chunks, but not the full source meeting. The latest history row supplies effective visibility for the entire task; older rows do not have independent access rules. A task without history has no effective visibility and is excluded from visibility-filtered reads. Current membership, role, and assignment eligibility checks remain runtime responsibilities; an assignee identifier alone does not grant access.
 
 ### Tasks_history
 
@@ -160,8 +164,10 @@ Each row stores a complete task snapshot, including the full assignee set and to
 | task_history_id | integer | Database-generated identity; primary key | Snapshot identifier and current-state ordering key. |
 | task_id | integer | Required; references Tasks.task_id; deletion cascades | Task represented by this snapshot. |
 | meeting_id | integer | Nullable; no foreign key | Historical source meeting identifier; null for a snapshot without a source meeting. |
+| editor | integer | Nullable historical user_id; no foreign key | User who created the history row; may be null for a meeting-created snapshot. |
 | task_name | text | Required; nonblank | Task name at this snapshot. |
-| status | task_status enum | Required; incomplete or complete; no default | Completion state supplied explicitly for this snapshot. |
+| status | enum_task_status enum | Required; incomplete or complete; no default | Completion state supplied explicitly for this snapshot. |
+| task_visibility | enum_visibility | Required; executives or all; no default | Visibility at this snapshot; the latest snapshot governs the whole task and all history. |
 | overview | text | Required; empty text allowed | Task overview at this snapshot. |
 | due_date | date | Nullable | Optional due date. |
 | to_dos | text[] | Required; defaults to an empty array | List of to-do descriptions; no per-item completion state. |
@@ -170,13 +176,15 @@ Each row stores a complete task snapshot, including the full assignee set and to
 
 Enforce UNIQUE (task_id, meeting_id), allowing at most one snapshot per task from a given meeting. Ordinary PostgreSQL unique semantics permit multiple snapshots with null meeting_id. Preserve meeting_id when a meeting is deleted, so the uniqueness constraint continues to identify that historical source.
 
+Require num_nonnulls(meeting_id, editor) = 1 on every snapshot. A manual snapshot supplies editor and no meeting_id; a meeting-created snapshot supplies meeting_id and no editor. Both NULL and both non-NULL are rejected. editor is a historical user identifier, retained after account deletion without a user foreign key, like historical meeting registrants and assignees. Processing code validates the current editor and authorization before writing; task-history runtime remains deferred.
+
 There is no Assignments table. Snapshot creation removes duplicate assignee IDs and validates current membership and eligibility. Account deletion preserves the assignee IDs in prior snapshots. Current assignment cleanup on departure, demotion, or visibility changes must not erase historical snapshots or treat historical assignments as current authorization.
 
 Tasks_history obtains its organization through task_id. SQL does not enforce that a historical meeting_id exists or belongs to the task's organization; the processing code must maintain the correct association. No composite meeting foreign key or additional history org_id is added.
 
 ### Current task state and automated updates
 
-Select a task's current snapshot using task_history_id DESC LIMIT 1, filtered by task_id. Do not use task_history_ts or meeting time to order current snapshots. A search for tasks currently assigned to a user must select the latest snapshot per task before testing membership in assignees; searching all snapshots also finds past assignments.
+Select a task's current snapshot using task_history_id DESC LIMIT 1, filtered by task_id. Do not use task_history_ts or meeting time to order current snapshots. Visibility-filtered reads must select the latest snapshot per task before checking task_visibility, including when reading older history or related chunks. Never search backward for an older visible snapshot. A search for tasks currently assigned to a user must select the latest snapshot per task before testing membership in assignees; searching all snapshots also finds past assignments.
 
 For an incoming transcript, compare the meeting's actual_time with the current snapshot's task_history_ts. If the snapshot timestamp is newer than actual_time, skip the task update. Otherwise, create a new complete snapshot, subject to the source uniqueness constraint. A task without a snapshot has no previous timestamp to compare. The scheduled-time display fallback is not a substitute for actual_time in this comparison. No separate task evidence timestamp is stored.
 
@@ -232,7 +240,7 @@ No separate call-start/result-completion timestamp attributes remain. message_ts
 
 ## Constraints and indexes
 
-Keep all eight tables' primary keys, the specified foreign keys, globally unique Meetings.meeting_zoom_uuid, unique Tasks_history(task_id, meeting_id), and the required leader-membership relationship. Meetings.user_id, Tasks_history.meeting_id, and Tasks_history.assignees deliberately have no source foreign keys.
+Keep all eight tables' primary keys, the specified foreign keys, globally unique Meetings.meeting_zoom_uuid, unique Tasks_history(task_id, meeting_id), the task-history source check, and the required leader-membership relationship. Meetings.user_id, Tasks_history.meeting_id, Tasks_history.editor, and Tasks_history.assignees deliberately have no source foreign keys.
 
 Requests has no provider/model fields or related nonblank constraints. Messages.message_type is restricted to human, ai, or tool. message_data relies on JSONB for valid JSON; add no object-shape or embedded-type consistency check. The handler validates the args object and chat prompt before recording; request_args relies on ordinary JSONB validity without an additional object-shape constraint.
 
@@ -270,7 +278,7 @@ Treat identifiers as immutable and use NO ACTION for parent identifier updates. 
 
 Deleting a non-leading user cascades through Requests, Messages, and Belongs without a separate history purge. If that user leads an organization, reassign it to another current Executive or explicitly delete the organization first. Otherwise user deletion is rejected and its cascades roll back. User deletion does not implicitly delete organizations.
 
-Deleting a user preserves Meetings.user_id and the historical assignees arrays. Deleting a meeting preserves Tasks_history.meeting_id and task_history_ts unchanged. Deleting an organization removes its Meetings and Tasks; deleting its Tasks cascades to their Tasks_history rows. No separate assignment rows exist to cascade.
+Deleting a user preserves Meetings.user_id, Tasks_history.editor, and the historical assignees arrays. Deleting a meeting preserves Tasks_history.meeting_id and task_history_ts unchanged. Deleting an organization removes its Meetings and Tasks; deleting its Tasks cascades to their Tasks_history rows. No separate assignment rows exist to cascade.
 
 A conversation-only purge can delete that user's Requests as a unit and cascade through Messages. Do not expose arbitrary message deletion as a history-editing feature; removing a tool request or result can break the provider's message sequence.
 
@@ -278,7 +286,7 @@ A conversation-only purge can delete that user's Requests as a unit and cascade 
 
 The confirmed Requests and Messages attribute sets supersede the previous schema. Their serialized storage also preserves non-text message content when returned, without a second full-message copy. Cross-provider/model compatibility still depends on the relevant integration and is a harness concern, not a guarantee made by serialization.
 
-Database creation and complete deletion belong to the SQL files planned in implementation.md; runtime message conversion and persistence belong to ../harness/implementation.md. This document supplies their behavioral and storage contracts without creating tables, adding a migration framework, or executing deletions.
+Database creation and complete deletion are specified in [database implementation](../server&chat_implementation/database.md); runtime message conversion and persistence are specified in [server and chat implementation](../server&chat_implementation/server_chat.md). This document supplies their behavioral and storage contracts without creating tables, adding a migration framework, or executing deletions.
 
 ## Technical references
 
@@ -318,7 +326,7 @@ Identity columns and referential actions use [PostgreSQL 16 CREATE TABLE](https:
 | UUID user and organization IDs; a single user_name | Use generated integer IDs with first_name and last_name; all references follow those types. |
 | Separate Assignments table | Store the full assignee integer array in each snapshot; validate eligibility and remove duplicate IDs during snapshot creation. |
 | Task name stored only on Tasks or delta-only task history | Store the name and complete changing task state in every snapshot. |
-| Independent task-history visibility | The task's current visibility governs all snapshots and related chunks. |
+| Independent task-history visibility | Visibility is recorded in every snapshot, but only the latest snapshot's value governs all snapshots and related chunks. |
 | Cascading user or source-meeting deletion into task snapshots | Preserve historical assignee and meeting IDs without foreign keys; organization and task ownership deletions still cascade. |
 | Separate task evidence timestamp or evidence-based current-state ordering | Use the agreed creation-time cutoff for incoming meetings and highest task_history_id for current state, accepting the delayed-processing limitation. |
 | Persisting the frontend buffer, stream events, or runner errors | The in-memory producer/sender queue adds no table or outcome field. Save generated conversation only from successful final agent output. |

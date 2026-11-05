@@ -3,27 +3,29 @@ import copy
 import inspect
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from support import assert_controlled
 
 
-@pytest.mark.parametrize('body', [None, [], '', 7, {}, {'user_id':7},
-    {'user_id':True,'args':{'prompt':'x'}}, {'user_id':'7','args':{'prompt':'x'}},
-    {'user_id':7.0,'args':{'prompt':'x'}}, {'user_id':None,'args':{'prompt':'x'}},
-    {'user_id':7,'args':None}, {'user_id':7,'args':[]}, {'user_id':7,'args':{}},
-    *[{'user_id':7,'args':{'prompt':x}} for x in [None,1,False,[],{},'', ' \n\t']]])
-def test_parse_rejects_invalid_envelope(chat, body):
+@pytest.mark.parametrize('args', [{}, *[{'prompt':x} for x in [None,1,False,[],{},'', ' \n\t']]])
+async def test_parse_rejects_invalid_prompt(chat, args, monkeypatch):
+    # Prompt validation follows the shared parser's already-recorded envelope.
+    parser=AsyncMock(return_value={'user_id':7,'args':args})
+    monkeypatch.setattr(chat,'parse_api_input',parser)
     with pytest.raises(Exception):
-        chat.parse_chat_input(body)
+        await chat.parse_chat_input(None)
+    parser.assert_awaited_once_with(None,'chat')
 
 
-def test_parse_preserves_prompt_ignores_frontend_overrides(chat):
+async def test_parse_preserves_prompt_ignores_frontend_overrides(chat, monkeypatch):
     body = {'user_id':7,'request_id':999,'model':'ignored','apiKey':'ignored',
             'args':{'prompt':'  hello 世界\n','provider':'ignored','systemPrompt':'ignored'}}
     before = copy.deepcopy(body)
-    assert chat.parse_chat_input(body) == {'user_id':7,'args':{'prompt':'  hello 世界\n'}}
+    monkeypatch.setattr(chat,'parse_api_input',AsyncMock(return_value=body))
+    assert await chat.parse_chat_input(None) == {'user_id':7,'args':{'prompt':'  hello 世界\n'}}
     assert body == before
 
 
@@ -45,23 +47,42 @@ def test_release_only_matching_owner(chat, guards, user, owner, expected):
     assert guards == ({} if expected else before)
 
 
-@pytest.mark.parametrize('status', [404,405,409,422,500])
+@pytest.mark.parametrize('status', [400,404,405,409,422,500])
 @pytest.mark.parametrize('recorded', [False,True])
-async def test_http_errors_are_controlled(chat, canary, caplog, status, recorded):
+@pytest.mark.parametrize('detail', ['First controlled explanation.', 'Another controlled explanation.'])
+async def test_http_errors_preserve_status_detail_headers(modules, caplog, status, recorded, detail):
     from starlette.exceptions import HTTPException
     from starlette.requests import Request
-    from fastapi.exceptions import RequestValidationError
     request = Request({'type':'http','method':'POST','path':'/chat','headers':[], 'state':{}})
     if recorded:
         request.state.request_id = 41
-    error = (RequestValidationError([{'type':'missing','loc':('body',),'input':canary}])
-             if status==422 else RuntimeError(canary) if status==500
-             else HTTPException(status,detail=canary))
-    with caplog.at_level('DEBUG'):
-        response = await chat.process_api_http_error(request,error)
-    assert response.status_code == status
-    assert 'detail' in json.loads(response.body)
+    headers = {'Allow':'POST'} if status == 405 else None
+    # One status can describe different API failures without changing global routing.
+    error = HTTPException(status, detail=detail, headers=headers)
+    with caplog.at_level('ERROR'):
+        response = await modules('main').process_api_http_error(request,error)
+    assert response.status_code == status and json.loads(response.body) == {'detail':detail}
+    if headers:
+        assert response.headers['allow'] == 'POST'
+    # Diagnostics use fixed text rather than arbitrary HTTP detail content.
+    assert detail not in caplog.text and caplog.records
+    record = caplog.records[-1]
+    assert record.status_code == status and record.exc_info is None
+    assert getattr(record,'request_id',None) == (41 if recorded else None)
+
+
+@pytest.mark.parametrize('recorded', [False,True])
+async def test_unexpected_errors_are_controlled_500(modules, canary, caplog, recorded):
+    from starlette.requests import Request
+    request = Request({'type':'http','method':'POST','path':'/chat','headers':[], 'state':{}})
+    if recorded:
+        request.state.request_id = 41
+    with caplog.at_level('ERROR'):
+        response = await modules('main').process_api_http_error(request,RuntimeError(canary))
+    assert response.status_code == 500
+    assert json.loads(response.body) == {'detail':'Internal server error.'}
     assert_controlled(response.body,canary)
-    assert_controlled(caplog.text,canary)
-    assert all(record.exc_info is None for record in caplog.records)
-    assert caplog.records
+    assert canary in caplog.text
+    record = caplog.records[-1]
+    assert record.status_code == 500 and record.exc_info[0] is RuntimeError
+    assert getattr(record,'request_id',None) == (41 if recorded else None)

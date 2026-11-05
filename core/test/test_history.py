@@ -10,19 +10,19 @@ from support import bind
 
 @pytest.mark.parametrize('content',[None,'',' \n\t',[],{}])
 def test_empty_tool_error_explanation(modules,content):
-    assert modules('db').tool_error_description(content) is None
+    assert modules('agent').tool_error_description(content) is None
 
 
 @pytest.mark.parametrize('content',['  actual failure \n',[{'type':'text','text':'failed'}],{'reason':'bad arguments'}])
 def test_actual_tool_error_explanation(modules,content):
     before=copy.deepcopy(content)
-    result=modules('db').tool_error_description(content)
+    result=modules('agent').tool_error_description(content)
     assert (result==content if isinstance(content,str) else json.loads(result)==content)
     assert content==before
 
 
 def test_unserializable_tool_explanation_raises(modules):
-    with pytest.raises(TypeError):modules('db').tool_error_description({'bad':object()})
+    with pytest.raises(TypeError):modules('agent').tool_error_description({'bad':object()})
 
 
 @pytest.mark.parametrize('kind,status',[('human',None),('ai',None),('tool','success'),('tool','error')])
@@ -32,7 +32,7 @@ def test_db_message_complete_payload(modules,messages,kind,status,content):
         content=content,id='original',**({'tool_call_id':'call','status':status} if status else {}))
     before=messages.message_to_dict(msg)
     ts=datetime.now(UTC)
-    row=modules('db').db_message(msg,ts)
+    row=modules('agent').db_message(msg,ts)
     assert set(row)=={'message_type','message_data','message_ts','error','err_msg'}
     assert row['message_type']==kind and row['message_data']==before and row['message_ts']==ts
     assert row['error'] is (status=='error')
@@ -43,7 +43,7 @@ def test_db_message_complete_payload(modules,messages,kind,status,content):
 
 
 def test_db_message_does_not_describe_success(modules,messages,monkeypatch):
-    module=modules('db')
+    module=modules('agent')
     explanation=Mock(side_effect=AssertionError('Only tool errors have an explanation'))
     bind(monkeypatch,module,'tool_error_description',explanation)
     module.db_message(messages.AIMessage(content='ok'),datetime.now(UTC))
@@ -52,7 +52,7 @@ def test_db_message_does_not_describe_success(modules,messages,monkeypatch):
 
 def test_db_message_rejects_unserializable_metadata(modules,messages):
     msg=messages.AIMessage(content='text',additional_kwargs={'unsupported':object()})
-    with pytest.raises((TypeError,ValueError)):modules('db').db_message(msg,datetime.now(UTC))
+    with pytest.raises((TypeError,ValueError)):modules('agent').db_message(msg,datetime.now(UTC))
 
 
 @pytest.mark.integration
@@ -62,7 +62,7 @@ def test_conversion_history_roundtrip(modules,messages):
                            id='assistant',response_metadata={'opaque':'preserved'},
                            tool_calls=[{'name':'getWeather','args':{'lat':0,'lon':0},'id':'call','type':'tool_call'}]),
         messages.ToolMessage(content='failure',tool_call_id='call',status='error')]
-    rows=[modules('db').db_message(m,datetime.now(UTC)) for m in original]
+    rows=[modules('agent').db_message(m,datetime.now(UTC)) for m in original]
     restored=modules('agent').restore_history(rows)
     assert [messages.message_to_dict(m) for m in restored]==[messages.message_to_dict(m) for m in original]
     assert modules('agent').restore_history([])==[]

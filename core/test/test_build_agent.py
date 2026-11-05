@@ -64,9 +64,12 @@ def construction(modules,monkeypatch):
     return SimpleNamespace(module=module,made=made,calls=calls,controls=controls,graph=graph,sdk=sdk)
 
 
-@pytest.mark.parametrize('provider',['cerebras','groq','mistralai','nvidia','openrouter'])
-async def test_native_constructor_parameters_and_ownership(construction,candidate,provider):
+@pytest.mark.parametrize('provider,retries',[(provider,retries)
+    for provider in ['cerebras','groq','mistralai','nvidia','openrouter']
+    for retries in ([0] if provider=='nvidia' else [0,2])])
+async def test_native_constructor_parameters_and_ownership(construction,candidate,provider,retries):
     c=construction;candidate['model_provider']=provider
+    candidate.update(max_tokens=8192,max_retries=retries)
     if provider=='nvidia':
         candidate.pop('max_retries');candidate['max_completion_tokens']=candidate.pop('max_tokens')
     before=copy.deepcopy(candidate)
@@ -78,10 +81,15 @@ async def test_native_constructor_parameters_and_ownership(construction,candidat
     assert 'weight' not in kwargs and 'api_key_env' not in kwargs
     if provider=='cerebras':assert 'model_provider' not in kwargs
     else:assert kwargs['model_provider']==provider
-    if provider=='nvidia':assert kwargs['max_completion_tokens']==4192 and 'max_retries' not in kwargs
-    else:assert kwargs['max_tokens']==4192 and kwargs['max_retries']==0
+    if provider=='nvidia':assert kwargs['max_completion_tokens']==8192 and 'max_retries' not in kwargs
+    else:assert kwargs['max_tokens']==8192 and kwargs['max_retries']==retries
     if provider=='openrouter':
-        assert c.sdk.call_args.kwargs['retry_config'] is None
+        policy=c.sdk.call_args.kwargs['retry_config']
+        # Positive retries use the native SDK window; zero disables its default.
+        if retries:
+            assert policy.backoff.max_elapsed_time==retries*150_000
+        else:
+            assert policy is None
         assert kwargs['client'] is c.sdk.result
     assert all(x.closes==0 for x in clients)
     for client in c.made:

@@ -63,4 +63,4 @@ async def test_weather_errors_propagate_once_and_close(modules,monkeypatch,canar
     assert_controlled(caplog.text,canary)
     if isinstance(failure,int):
         assert str(failure) in caplog.text
-        assert all(r.exc_info is None for r in caplog.records if r.name.startswith(('harness','handlers')))
+        assert all(r.exc_info is None for r in caplog.records if r.name.startswith(('utils.harness','handlers')))

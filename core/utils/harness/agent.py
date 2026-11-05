@@ -1,10 +1,14 @@
+# Standard JSON conversion rejects unsupported content without inventing text.
+import json
 # Restoration uses native message payloads, including opaque provider metadata.
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messages_from_dict
+# Native message serialization is the sole persisted conversation representation.
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_to_dict, messages_from_dict
 # Definitions own their clients only when invoked, never during assembly.
-from harness.toolbox import get_weather
+from utils.harness.toolbox import get_weather
 # Native integrations retain provider-specific construction and tool binding.
 import httpx
 import openrouter
+from openrouter.utils import BackoffStrategy, RetryConfig
 from langchain.agents import create_agent
 # Cerebras is not a factory selector in the supported integration baseline.
 from langchain.chat_models import init_chat_model
@@ -24,6 +28,29 @@ SYSTEM_PROMPT = (
     'tool only if it can obtain the required information. Otherwise, finish with a concise '
     'explanation of the failure and what information could not be obtained. Do not invent a result.'
 )  # The fixed prompt is supplied separately rather than stored in each conversation.
+
+
+# Error explanations preserve the actual tool result rather than guessing a cause.
+def tool_error_description(content):
+    if content is None or content == [] or content == {}:
+        return None
+    # Formatting in a supplied explanation remains part of the stored result.
+    if isinstance(content, str):
+        return content if content.strip() else None
+    return json.dumps(content)  # Unsupported values must fail serialization.
+
+
+# Conversion finishes before borrowing a database connection for a message batch.
+def db_message(message, message_ts):
+    if type(message) not in (HumanMessage, AIMessage, ToolMessage):
+        raise ValueError('Only finalized conversation messages can be saved.')
+    # Validate JSON now; never stringify or discard unsupported native metadata.
+    data = message_to_dict(message)
+    json.dumps(data)
+    error = isinstance(message, ToolMessage) and message.status == 'error'
+    # Only tool errors may carry an explanation alongside their native payload.
+    return dict(message_type=data['type'], message_data=data, message_ts=message_ts,
+                error=error, err_msg=tool_error_description(message.content) if error else None)
 
 
 # Saved message_id order is already canonical; never sort or append another prompt.
@@ -83,8 +110,15 @@ async def build_agent(candidate, candidate_state):
             async_client = httpx.AsyncClient()
             clients.append(async_client)  # Retain each handle immediately after creation.
             if provider == 'openrouter':
+                # Match the native integration's retry window for configured retries.
+                retries = options['max_retries']
+                retry_config = RetryConfig(strategy='backoff', backoff=BackoffStrategy(
+                    initial_interval=500, max_interval=60000, exponent=1.5,
+                    max_elapsed_time=retries * 150_000,
+                ), retry_connection_errors=True) if retries else None
+                # Owned transports preserve teardown for both zero and positive retries.
                 options['client'] = openrouter.OpenRouter(
-                    api_key=options['api_key'], retry_config=None,
+                    api_key=options['api_key'], retry_config=retry_config,
                     client=client, async_client=async_client,
                 )  # Explicit None disables the SDK's default retries.
             else:

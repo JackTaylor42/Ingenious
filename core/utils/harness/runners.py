@@ -15,7 +15,7 @@ def load_runners(path=RUNNERS_CONFIG):
     with Path(path).open('rb') as source:
         definitions = tomllib.load(source).get('runners')
     # An empty or malformed deployment must fail before accepting requests.
-    if not isinstance(definitions, list) or not definitions:
+    if not definitions or not isinstance(definitions, list):
         raise ValueError('A nonempty runners array is required.')
     active = []
     for definition in definitions:  # Each configured model remains its own candidate.
@@ -23,26 +23,25 @@ def load_runners(path=RUNNERS_CONFIG):
             raise ValueError('Runner entries must be tables.')
         # These names select native integrations; arbitrary endpoint fields are forbidden.
         provider = definition.get('model_provider')
-        if provider not in ('cerebras', 'groq', 'mistralai', 'nvidia', 'openrouter'):
-            raise ValueError('Unsupported runner provider.')
         # Preserve provider-native token spelling and retry configuration.
-        options = {'max_completion_tokens': 4192} if provider == 'nvidia' else {
-            'max_tokens': 4192, 'max_retries': 0,
+        options = {'max_completion_tokens'} if provider == 'nvidia' else {
+            'max_tokens', 'max_retries'
         }
-        fields = {'model_provider', 'model', 'api_key_env', 'weight'} | options.keys()
+        fields = {'model_provider', 'model', 'api_key_env', 'weight'} | options
         # Unknown options must not be forwarded to a native provider as model kwargs.
         if definition.keys() != fields:
             raise ValueError('Runner fields do not match the native constructor contract.')
         if any(not isinstance(definition[name], str) or not definition[name].strip()
                for name in ('model_provider', 'model', 'api_key_env')):
             # Do not include malformed configuration content in the failure message.
-            raise ValueError('Runner names must be nonblank strings.')
+            raise ValueError('Provider names, models, and API-key environment-variable names must be nonblank strings.')
         weight = definition['weight']
-        if type(weight) not in (int, float) or not math.isfinite(weight) or not 0 <= weight <= 1:
+        if type(weight) not in (int, float) or not 0 <= weight <= 1:
             raise ValueError('Runner weight must be a finite number from zero to one.')
         # Boolean values must not silently satisfy integer token/retry settings.
-        if any(type(definition[name]) is not int or definition[name] != value
-               for name, value in options.items()):
+        if any(type(definition[name]) is not int or
+               definition[name] < (0 if name == 'max_retries' else 1)
+               for name in options):
             raise ValueError('Runner token or retry setting is invalid.')
         # Missing keys disable entries; resolved values stay in backend memory only.
         key = os.environ.get(definition['api_key_env'])
@@ -50,7 +49,7 @@ def load_runners(path=RUNNERS_CONFIG):
             active.append(dict(definition, api_key=key))
     if not active:  # Startup cannot proceed without an active hosted candidate.
         raise ValueError('No active runners are configured.')
-    return tuple(active)
+    return active
 
 
 # Exponential scores implement the tutorial's weighted ordering without mutation.

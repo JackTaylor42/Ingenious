@@ -63,8 +63,11 @@ async def test_lifespan_errors_and_cancellation(lifetime,phase):
 def test_application_registration_is_direct(modules):
     from starlette.exceptions import HTTPException
     from fastapi.exceptions import RequestValidationError
-    app=modules('main').app;chat=modules('chat')
+    main=modules('main');app=main.app;chat=modules('chat')
     route=next(r for r in app.routes if getattr(r,'path',None)=='/chat')
     assert route.endpoint is chat.handle_chat and 'POST' in route.methods
-    for error in [HTTPException,RequestValidationError,Exception]:
-        assert app.exception_handlers[error] is chat.process_api_http_error
+    for error in [HTTPException,Exception]:
+        assert app.exception_handlers[error] is main.process_api_http_error
+    # Only manually parsed inputs belong to the application's error contract.
+    from fastapi.exception_handlers import request_validation_exception_handler
+    assert app.exception_handlers[RequestValidationError] is request_validation_exception_handler

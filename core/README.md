@@ -46,7 +46,7 @@ curl --no-buffer --show-error \
   http://127.0.0.1:8000/chat
 ```
 
-Responses stream text through SSE, followed by `event: done` with `{"error": false}` after saving. Failures after streaming starts send `event: error`, then `done` with `{"error": true}`. Invalid input returns HTTP 422, unknown users 404, and an already-active user 409. Later calls with the same ID reuse saved history. Provider/model selection is configured by the backend.
+Responses stream text through SSE, followed by `event: done` with `{"error": false}` after saving. Failures after streaming starts send `event: error`, then `done` with `{"error": true}`. Malformed JSON returns HTTP 400; valid JSON with invalid chat fields returns 422, unknown users 422, and an already-active user 409. A valid envelope is recorded before prompt validation; an invalid prompt leaves a Request record without Messages. Later calls with the same ID reuse saved history. Provider/model selection is configured by the backend.
 
 This is the only application API. FastAPI documentation is available at `/docs`, `/redoc`, and `/openapi.json`.
 
