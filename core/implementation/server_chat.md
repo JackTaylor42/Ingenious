@@ -19,12 +19,12 @@ core/
 ├── .gitkeep
 ├── .env                         (local)
 ├── .venv/                       (local)
-├── .backend.pid                 (local, while launched)
+├── ingenious.service
 ├── main.py
 ├── bin/
 │   ├── source.sh
-│   ├── db_create.sh
-│   ├── db_delete.sh
+│   ├── create_db.sh
+│   ├── delete_db.sh
 │   ├── start.sh
 │   └── stop.sh
 ├── handlers/
@@ -78,10 +78,11 @@ core/
 | core/README.md | User environment configuration, database creation/deletion, backend start/stop, and API call instructions |
 | core/pyproject.toml, core/uv.lock | Declared dependencies/Python requirement and resolved compatible environment; both tracked |
 | core/.gitignore | Local backend artifacts excluded from version control |
-| core/.env, core/.venv, core/.backend.pid | User-maintained settings, shared Python environment, and launcher PID respectively |
+| core/.env, core/.venv | User-maintained settings and shared Python environment |
 | core/bin/source.sh | Activate core/.venv and export settings from core/.env or the supplied environment file |
-| core/bin/db_create.sh, core/bin/db_delete.sh | Explicit native psql database setup/removal using DATABASE_DSN; details in database.md |
-| core/bin/start.sh, core/bin/stop.sh | Launch one foreground API worker and gracefully stop its recorded process |
+| core/bin/create_db.sh, core/bin/delete_db.sh | Explicit native psql database setup/removal using DATABASE_DSN; details in database.md |
+| core/bin/start.sh, core/bin/stop.sh | Start and deliberately stop the systemd-managed backend |
+| core/ingenious.service | Boot startup, clean-exit restart policy, and the backend's port-binding capability |
 | core/main.py | Application resources, lifespan, POST /chat registration, and shared HTTP error formatting/logging |
 | core/utils/verify/verify.py | Shared JSON envelope parsing, user existence validation, request recording, and request identity on request.state |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
@@ -116,11 +117,11 @@ The application owns the active runner list, native async database pool with dic
 
 source.sh is sourced from Bash or Zsh. It resolves core/ independently of the working directory, activates core/.venv/bin/activate, exports settings, and preserves the caller's directory and allexport setting. Its optional environment-file argument is relative to the caller's directory unless absolute. Backend Python reads exported variables and does not open .env.
 
-start.sh and stop.sh source this environment first. start.sh records its PID in core/.backend.pid, changes to core/, and execs python -m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1. A live recorded PID prevents a second launch. stop.sh sends TERM to the recorded live process, waits for exit, then removes the PID file; an absent file is a normal already-stopped outcome. One worker is required by the process-local user guard.
+start.sh and stop.sh source this environment first. On Ubuntu, manual start.sh calls delegate to systemctl start ingenious.service. When invoked directly by systemd, identified by SYSTEMD_EXEC_PID matching its own PID, start.sh changes to core/ and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, HTTP auto negotiation, and access logging. HTTPS uses core.crt and core.key from the repository root. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. stop.sh calls systemctl stop, waits for the supervisor and worker to exit, and suppresses automatic restart. One worker is required by the process-local user guard.
 
-Known limitation: an unclean exit can leave a stale PID file, and OS PID reuse can identify another process. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
+Systemd owns process tracking; the launcher no longer creates core/.backend.pid. A manual stop lasts until a manual start or the next VM reboot; disabling the service also prevents boot startup. The managed environment defaults to core/.env, with an alternate path configurable through the unit's ExecStart argument. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
 
-The user supplies DATABASE_DSN, provider key variables, and a separate TEST_DATABASE_DSN for database integration tests. Credential files and resolved values are never inspected, printed, searched, diffed, or logged by tooling; authorized execution may load them through source.sh/start.sh. Runner configuration stores variable names only. pyproject.toml and uv.lock remain tracked; environments, credentials, caches, and runtime PID files remain local.
+The user supplies DATABASE_DSN, provider key variables, and a separate TEST_DATABASE_DSN for database integration tests. Credential files and resolved values are never inspected, printed, searched, diffed, or logged by tooling; authorized execution may load them through source.sh/start.sh. Runner configuration stores variable names only. pyproject.toml and uv.lock remain tracked; environments, credentials, and caches remain local.
 
 ## Runner configuration and selection
 

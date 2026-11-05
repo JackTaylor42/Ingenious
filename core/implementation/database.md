@@ -17,8 +17,8 @@ Paths are relative to the repository root. Runtime Python files live under core/
 | core/utils/db/common.py | Shared existing-user check and generic API request recording |
 | core/utils/db/harness_db.py | Conversation reads and ordered prepared-row writes using caller-owned connections |
 | core/archive/db_description.md | Database behavioral contracts |
-| core/bin/db_create.sh | Load source.sh, derive the maintenance connection from DATABASE_DSN, and execute create.sql through psql |
-| core/bin/db_delete.sh | Load source.sh, derive the maintenance connection from DATABASE_DSN, and execute delete.sql through psql |
+| core/bin/create_db.sh | Load source.sh, derive the maintenance connection from DATABASE_DSN, and execute create.sql through psql |
+| core/bin/delete_db.sh | Load source.sh, derive the maintenance connection from DATABASE_DSN, and execute delete.sql through psql |
 | core/implementation/database.md | Final database schema and design |
 | core/implementation/server_chat.md | Final runtime filesystem, function catalog, and server/chat design |
 
@@ -208,7 +208,7 @@ These contracts govern future consumers; meeting/task runtime code is outside th
 
 PostgreSQL 18 and psql are user-provisioned. A running instance and a login role such as ingenious with CREATEDB permission are prerequisites. The user supplies DATABASE_DSN with host, port, application dbname, user, and authentication; TEST_DATABASE_DSN identifies a separate initialized test database and is never replaced by the application DSN.
 
-Both database shell scripts first source core/bin/source.sh. Native psycopg connection parsing retains the configured connection settings and substitutes dbname=postgres for the maintenance connection. The scripts require an explicit application database name and reject postgres, template0, and template1 as targets. They execute the existing SQL through psql with ON_ERROR_STOP and SQLSTATE-only verbosity, capture output, and report fixed success/failure text without connection values or raw exceptions.
+Both database shell scripts first source core/bin/source.sh. Both use Bash to extract host, port, dbname, and user from the space-separated keyword-format DATABASE_DSN and pass explicit host, port, username, and database-name flags to psql. Their initial connection uses dbname=postgres. Extracted values must be unquoted and contain no spaces; an optional password setting is passed through PGPASSWORD, otherwise authentication comes from the environment. Neither invokes Python. Creation has no custom target blacklist; deletion retains the rejection of postgres, template0, and template1 as targets. Both execute the existing SQL through psql with ON_ERROR_STOP set by the SQL file, suppress raw output, and report fixed success/failure text without connection values or raw exceptions.
 
 CREATE DATABASE runs outside a transaction. After connecting to the new database, create.sql creates the schema and development identity in one transaction. The seed defers only organizations_leader_membership, inserts user_name admin, first_name ingenious, last_name admin, organization ingenious, and the user's Executive membership and leadership. Generated IDs link those records; a fresh database gives the dev user ID 1. Additional users are provisioned through explicit SQL.
 
