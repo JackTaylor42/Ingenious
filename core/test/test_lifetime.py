@@ -37,7 +37,10 @@ async def test_lifespan_loads_once_and_closes(lifetime,candidate):
         assert x.module.app.state.pool is x.pool
         assert x.module.app.state.runners==(candidate,)
         assert x.module.app.state.guards=={}
+        client=x.module.app.state.zoom_client
+        assert not client.is_closed
         assert 'close' not in x.events
+    assert client.is_closed
     assert x.events.count('runners')==1 and x.events.count('open')==1 and x.events[-1]=='close'
     args,kwargs=next(e[1:] for e in x.events if isinstance(e,tuple))
     assert 'dbname=ingenious_test_not_connected' in (*args,*kwargs.values())

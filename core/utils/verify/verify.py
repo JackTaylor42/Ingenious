@@ -1,15 +1,20 @@
 import json
+import logging
+import uuid
 from datetime import UTC, datetime
 from fastapi import HTTPException, Request
-from psycopg.errors import InvalidTextRepresentation, UntranslatableCharacter
 
 # Shared database operations keep SQL outside input parsing.
-from utils.db.common import save_request
 from utils.db.users import check_user
 
 
-# Record a valid envelope before the API performs its specific action.
-async def parse_api_input(request: Request, request_api_name: str) -> dict:
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+# DEPRECATED: Record a valid envelope before the API performs its specific action.
+async def parse_api_request(request: Request, request_api_name: str) -> dict:
+    request.state.request_id = str(uuid.uuid4())
     request_ts = datetime.now(UTC)  # Arrival time excludes body-loading latency.
     try:
         body = await request.json()
@@ -34,19 +39,16 @@ async def parse_api_input(request: Request, request_api_name: str) -> dict:
         raise HTTPException(422, detail='args must be a JSON object.')
 
     pool = request.app.state.pool
-    # Unknown users must fail before the request owner foreign key is written.
+    # DEPRECATED: Unknown users must fail before the request owner foreign key is written.
     async with pool.connection() as connection:
         if not await check_user(connection, user_id):
             raise HTTPException(422, detail='User not found.')
-        # Commit API recording before publishing the request identity or taking a guard.
-        try:
-            request_id = await save_request(
-                connection, user_id, request_api_name, args, request_ts,
-            )
-        except (InvalidTextRepresentation, UntranslatableCharacter, UnicodeEncodeError):
-            raise HTTPException(422, detail='args contains values that cannot be stored as JSON.') from None
 
+    # DEPRECATED: Commit API recording before publishing the request identity or taking a guard.
+    logger.info('API request accepted. request_id=%s operation=%s user_id=%s request_ts=%s',
+                request.state.request_id, request_api_name, user_id, request_ts.isoformat(),
+                extra=dict(operation=request_api_name, request_id=request.state.request_id,
+                           user_id=user_id, request_ts=request_ts))
     parsed = {'user_id': user_id, 'args': args}
-    # Retain the recorded identity for shared logging and chat guard ownership.
-    request.state.request_id = request_id
+    # DEPRECATED: Retain the recorded identity for shared logging and chat guard ownership.
     return parsed

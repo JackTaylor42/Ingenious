@@ -35,22 +35,12 @@ async def test_load_history_parameterized_order(modules,database):
     result=await modules('db').load_user_messages(database,7)
     assert result==database.rows
     sql,params=database.calls[0];sql=' '.join(sql.lower().split())
-    assert 'join' in sql and 'request_api_name' in sql and 7 in params
+    assert 'join' not in sql and 'requests' not in sql and params==(7,)
     order=sql.split('order by',1)[1]
     assert 'message_id' in order and 'request_id' not in order
     assert database.events==['execute','fetch'] and not database.released
 
 
-async def test_save_request_returns_id_without_committing(modules,database):
-    from psycopg.types.json import Jsonb
-    ts=datetime.now(UTC);args={'prompt':'new'}
-    result=await modules('common').save_request(database,7,'chat',args,ts)
-    assert result==41 and not database.committed and not database.released
-    assert len(database.calls)==1
-    sql,params=database.calls[0]
-    assert 'returning' in sql.lower() and 'requests' in sql.lower()
-    assert 7 in params and 'chat' in params and ts in params
-    assert any(isinstance(p,Jsonb) and p.obj==args for p in params)
 
 
 @pytest.mark.parametrize('kind',['single','batch','empty'])
@@ -84,16 +74,6 @@ async def test_save_failure_matrix(modules,messages,phase,cancel):
     assert len(db.calls)<=2
 
 
-@pytest.mark.parametrize('phase',['lease_enter','execute','fetch','commit','lease_exit'])
-@pytest.mark.parametrize('cancel',[False,True])
-async def test_request_failure_matrix(modules,phase,cancel):
-    error=asyncio.CancelledError() if cancel else RuntimeError('write boundary failed')
-    db=Database(fail=phase,error=error)
-    with pytest.raises(type(error)) as raised:
-        async with db.connection() as connection:
-            await modules('common').save_request(connection,7,'chat',{'prompt':'x'},datetime.now(UTC))
-    assert raised.value is error and len(db.calls)<=1
-    if phase!='lease_enter':assert db.released
 
 
 async def test_conversion_failure_precedes_any_database_work(modules,messages,database,monkeypatch):

@@ -39,7 +39,7 @@ async def test_task_list_group_visibility_and_due_order(role,scope,monkeypatch):
 async def test_task_endpoint_value_validation(route,field,value,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));args=deepcopy(endpoint.api[5]);args[field]=value
     status,body=await endpoint.invoke(args)
-    assert status==422 and set(body)=={'detail'} and endpoint.names()==['parse_api_input']
+    assert status==422 and set(body)=={'detail'} and endpoint.names()==['parse_api_request']
 
 
 @pytest.mark.parametrize('defaults',[False,True])

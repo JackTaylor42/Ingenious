@@ -43,7 +43,7 @@ async def test_account_busy_guard_rejects_after_recording_without_releasing_othe
     endpoint=Endpoint(monkeypatch,api('users/delete'));endpoint.app.state.guards[7]=99
     status,body=await endpoint.invoke()
     assert status==409 and set(body)=={'detail'}
-    assert endpoint.names()==['parse_api_input'] and endpoint.app.state.guards=={7:99}
+    assert endpoint.names()==['parse_api_request'] and endpoint.app.state.guards=={7:99}
 
 
 @pytest.mark.parametrize('failure',['list_user_led_organizations','lock_organization','list_member_positions','remove_membership','insert_snapshot','delete_user'])

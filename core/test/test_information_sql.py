@@ -13,7 +13,7 @@ MANY={'load_people','list_user_organizations','list_all_organizations','list_use
       'list_organization_members','list_member_positions','list_user_memberships','load_organization_tasks',
       'load_task_history','load_meeting_outcomes','load_organization_meetings'}
 ONE={'get_organization','find_organization'}
-IDS={'save_request':'request_id','insert_organization':'org_id','insert_task':'task_id','insert_snapshot':'task_history_id'}
+IDS={'insert_organization':'org_id','insert_task':'task_id','insert_snapshot':'task_history_id'}
 
 
 def arguments(name,args):return (*args[:-1],changing(snapshot())) if name=='insert_snapshot' else deepcopy(args)

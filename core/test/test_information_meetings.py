@@ -120,7 +120,7 @@ async def test_meeting_visibility_default_does_not_touch_tasks(monkeypatch):
 async def test_meeting_values_are_validated_before_action(route,key,bad,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));args=deepcopy(endpoint.api[5]);args[key]=bad
     status,_=await endpoint.invoke(args)
-    assert status==422 and endpoint.names()==['parse_api_input']
+    assert status==422 and endpoint.names()==['parse_api_request']
 
 
 @pytest.mark.parametrize('failure',['insert_snapshot','set_meeting_visibility','delete_meeting'])

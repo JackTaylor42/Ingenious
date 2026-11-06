@@ -1,12 +1,12 @@
 # Database implementation
 
-The approved [request parsing and logging plan](request_logging.md) supersedes this document's Requests table, indirect message ownership, request indexes, save_request function, and audit-before-action rules. This document otherwise describes the existing implementation baseline. The planned schema uses direct Messages.user_id ownership and logging-only API requests; the Zoom Credentials addition is specified in [zoom.md](zoom.md).
+The [request parsing and logging plan](request_logging.md) and [Zoom plan](zoom.md) are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. Existing databases use explicit conversion/addition SQL; startup never applies schema changes.
 
 ## Scope and authority
 
 This document records the final PostgreSQL 18 schema and database module design for the chat prototype. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [database contracts](../archive/db_description.md) describe storage behavior. [Server and chat implementation](server_chat.md) defines the request lifecycle and complete production function catalog.
 
-The schema contains eight tables. Chat uses Users, Requests, and Messages. Organization, meeting, and task tables retain their agreed constraints, but their management APIs and processing code are outside this milestone. SQL identifiers are unquoted lowercase names.
+The schema contains eight tables. Chat uses Users and directly owned Messages; API requests exist only as safe log metadata. Organization, meeting, and task tables retain their agreed constraints, but their management APIs and processing code are outside this milestone. SQL identifiers are unquoted lowercase names.
 
 ## Files and responsibilities
 
@@ -16,7 +16,10 @@ Paths are relative to the repository root. Runtime Python files live under core/
 | --- | --- |
 | core/db/create.sql | Create the named database, connect to it, and create all types, tables, constraints, indexes, and the development identity |
 | core/db/delete.sql | Drop the named application database from a maintenance connection; fail if connections remain |
-| core/utils/db/common.py | Shared existing-user check and generic API request recording |
+| core/utils/db/users.py | Existing-user checks and account SQL |
+| core/utils/db/credentials.py | Credential reads, ordered group locks, upsert, shared update/deletion |
+| core/db/convert_request_logging.sql | Explicit one-time conversion of old request-linked chat ownership |
+| core/db/add_zoom_credentials.sql | Explicit additive Credentials setup for an existing database |
 | core/utils/db/harness_db.py | Conversation reads and ordered prepared-row writes using caller-owned connections |
 | core/archive/db_description.md | Database behavioral contracts |
 | core/bin/create_db.sh | Load source.sh, derive the maintenance connection from DATABASE_DSN, and execute create.sql through psql |
@@ -24,7 +27,7 @@ Paths are relative to the repository root. Runtime Python files live under core/
 | core/implementation/database.md | Final database schema and design |
 | core/implementation/server_chat.md | Final runtime filesystem, function catalog, and server/chat design |
 
-The utils.db directory is a Python namespace package without __init__.py. Both Python database modules have no project-module imports and use parameterized SQL with native psycopg JSONB adaptation. Neither imports utils.harness, utils.verify, handlers, or main.
+The utils.db directory is a Python namespace package without __init__.py. All Python database modules have no project-module imports and use parameterized SQL with native psycopg JSONB adaptation. Neither imports utils.harness, utils.verify, handlers, or main.
 
 ## Enum types
 
@@ -51,6 +54,20 @@ Every identity below is integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY. Each t
 | last_name | text | No default |
 | sign_up_ts | timestamptz | Explicit account creation time |
 
+### credentials
+
+| Column | Type | Constraint or default |
+| --- | --- | --- |
+| user_id | integer | References users.user_id ON DELETE CASCADE |
+| issuer | text | Backend supplies zoom |
+| issuer_user_id | text | Verified external user ID |
+| access_token | text | Current token shared by the identity group |
+| refresh_token | text | Current refresh token shared by the identity group |
+| access_token_expires_at | timestamptz | Token request start time plus expires_in |
+| created_at | timestamptz | DEFAULT clock_timestamp(); preserved on reconnection/update |
+
+All columns are NOT NULL. PRIMARY KEY (user_id, issuer) permits one account per issuer per user. The nonunique credentials_issuer_user_idx on (issuer, issuer_user_id) permits multiple users to connect the same Zoom identity. Each user must authorize their own association. Successful connect/refresh replaces token fields on every matching association in one transaction. Group mutations lock existing rows in user_id order FOR NO KEY UPDATE. Definite refresh rejection deletes that group and commits before returning 403. Account deletion cascades only that user's row. App client secrets remain environment-only. See [Zoom](zoom.md) for protocol classification and accepted authorization races.
+
 ### organizations
 
 | Column | Type | Constraint or default |
@@ -72,24 +89,12 @@ The composite foreign key (leader_id, org_id) references belongs(user_id, org_id
 
 PRIMARY KEY (user_id, org_id) permits one membership per user/organization pair. Positions belong to memberships, so one user may have different positions in different organizations. Multiple Executives are allowed; leadership is represented only by organizations.leader_id.
 
-### requests
-
-| Column | Type | Constraint or default |
-| --- | --- | --- |
-| request_id | integer | Identity primary key |
-| user_id | integer | References users.user_id ON DELETE CASCADE |
-| request_api_name | text | Supplied by the handler; chat for POST /chat |
-| request_args | jsonb | Parsed API arguments; no extra shape constraint |
-| request_ts | timestamptz | Captured at handler entry |
-
-These are the only five columns. Requests records API input independently of chat admission or outcome. It supplies the guard owner and serialized HumanMessage ID; it does not determine conversation order.
-
 ### messages
 
 | Column | Type | Constraint or default |
 | --- | --- | --- |
 | message_id | integer | Identity primary key |
-| request_id | integer | References requests.request_id ON DELETE CASCADE |
+| user_id | integer | References users.user_id ON DELETE CASCADE |
 | message_type | text | CHECK IN ('human', 'ai', 'tool') |
 | message_data | jsonb | Complete native message_to_dict envelope, including type and data |
 | message_ts | timestamptz | Message-record creation time |
@@ -164,17 +169,16 @@ Every organization-owned API mutation locks the organization row FOR NO KEY UPDA
 
 Creating an organization requires a transaction that explicitly defers only organizations_leader_membership, inserts the organization with its real existing leader, and inserts that leader's Executive membership using the returned org_id. Commit validates membership existence; the API supplies the correct position.
 
-Deleting a current leader or their referenced membership is restricted. Deleting an organization removes its memberships, meetings, and tasks; task deletion removes its history. Deleting a user removes their requests, messages, and ordinary memberships. Historical meeting registrants, source meeting IDs, editor IDs, and assignee arrays are preserved. Referenced-key updates do not cascade; IDs are treated as immutable.
+Deleting a current leader or their referenced membership is restricted. Deleting an organization removes its memberships, meetings, and tasks; task deletion removes its history. Deleting a user removes their messages, credentials, and ordinary memberships. Historical meeting registrants, source meeting IDs, editor IDs, and assignee arrays are preserved. Referenced-key updates do not cascade; IDs are treated as immutable.
 
 ## Indexes
 
 | Index | Columns | Purpose |
 | --- | --- | --- |
-| requests_user_request_idx | requests(user_id, request_id) | Locate a user's request records |
-| messages_request_message_idx | messages(request_id, message_id) | Join messages to their requests |
+| messages_user_message_idx | messages(user_id, message_id) | Read a user's conversation in admitted message order |
 | tasks_history_task_history_idx | tasks_history(task_id, task_history_id) | Select the latest task snapshot |
 
-Primary and unique keys supply their own indexes. Application SQL names columns rather than these index names; PostgreSQL selects indexes when useful. Chat reads still order by message_id alone across all matching requests. There are no duplicate key indexes or JSONB analytics/search indexes.
+Primary and unique keys supply their own indexes. Application SQL names columns rather than these index names; PostgreSQL selects indexes when useful. Chat reads filter user_id and order by message_id alone. There are no duplicate key indexes or JSONB analytics/search indexes.
 
 ## Database function table
 
@@ -182,18 +186,17 @@ All database functions take an existing connection. They never borrow, commit, r
 
 | Function | File | Inputs | Database work | Result |
 | --- | --- | --- | --- | --- |
-| check_user | common.py | Connection, user_id | Parameterized user-existence read | Boolean |
-| save_request | common.py | Connection, user_id, API name, submitted args, arrival timestamp | Insert Request using Jsonb(request_args) | Assigned request_id before caller commit |
-| load_user_messages | harness_db.py | Connection, user_id | Read chat Requests joined to Messages | Rows ordered by message_id ascending alone |
-| save_messages | harness_db.py | Connection, request_id, ordered prepared row dictionaries | Ordered message inserts with Jsonb(message_data) | Message IDs in input order before caller commit |
+| check_user | users.py | Connection, user_id | Parameterized user-existence read | Boolean |
+| load_user_messages | harness_db.py | Connection, user_id | Read Messages directly by user_id | Rows ordered by message_id ascending alone |
+| save_messages | harness_db.py | Connection, user_id, ordered prepared row dictionaries | Ordered message inserts with Jsonb(message_data) | Message IDs in input order before caller commit |
 
 Pure conversion lives in core/utils/harness/agent.py. db_message accepts a finalized HumanMessage, AIMessage, or ToolMessage and a record timestamp, preserves the complete message_to_dict envelope, validates standard JSON serialization, and returns message_type, message_data, message_ts, error, and err_msg. tool_error_description preserves actual nonblank text, JSON-encodes nonempty structured content, or returns NULL without inventing a diagnosis. Neither converter performs database I/O. Database modules have no project-module imports.
 
-parse_api_input opens one pool.connection() context for user checking and Request insertion. Only after successful context exit does it publish request.state.request_id. Unknown users receive 422 without a Request. Chat validates its prompt afterward; invalid prompts retain the committed Request without Messages.
+parse_api_request generates a UUID string before JSON parsing, verifies the user in a short caller-owned pool context, and logs only correlation ID, fixed operation, verified user ID, and UTC arrival time. It returns original args without JSONB auditing or a Request insertion. Chat validates its prompt, takes the user guard with that ID, rechecks user existence, and saves its HumanMessage under user_id before reading history. Native HumanMessage.id remains the correlation string; it never orders history.
 
-The chat handler prepares the HumanMessage row before acquiring its write connection, then calls save_messages with a one-row list. A separate connection reads history after the input commit. save_model_response repairs/selects the canonical final messages, captures one datetime.now(UTC) record timestamp, converts all messages before acquisition, and saves the ordered prepared rows through one connection context. An empty batch follows the same caller context. Under the pool's default autocommit=False, successful context exit commits the whole batch; a later insert failure rolls back earlier inserts. Helpers add no nested transaction blocks.
+Initial input and final generated batches commit separately while the same user guard is held. Finalization prepares canonical rows before acquisition, inserts only the current generated suffix in one atomic batch, and commits before reporting completion. There are no save retries, cancellation shields, compensating deletes, or commit readback. Invalid/busy calls produce no messages; previously committed input survives later failure. Only chat writes Messages.
 
-Request recording, initial HumanMessage saving, and the final message batch commit separately. Every message write runs under the user's guard. History filters request_api_name = 'chat' through an inner join, excludes request-only records, and never reconstructs prompts from request_args. Final saving never resaves loaded history. There are no save retries, cancellation shields, compensating deletes, or commit readback.
+The five credential SQL helpers take caller-owned connections and never commit or make HTTP/permission decisions. Ordered group locks remain held through refresh and shared persistence. A definite refresh rejection deletes only that issuer/identity and commits before the caller raises 403. Temporary failures roll back. Connection upsert and shared token replacement are one transaction; created_at is never overwritten.
 
 ## Meeting and task consumption rules
 

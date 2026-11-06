@@ -238,7 +238,7 @@ async def test_save_model_response_owns_one_generated_batch(chat,modules,message
         await chat.save_model_response(final,request_state,pool)
         save.assert_awaited_once()
         connection,rid,rows=save.await_args.args
-        assert connection is pool and rid==41 and pool.committed and pool.released
+        assert connection is pool and rid==request_state['user_id'] and pool.committed and pool.released
         assert rows[0]['message_data']==messages.message_to_dict(final[-1])
     if failure in {'repair','select','convert'}:
         save.assert_not_called()

@@ -1,6 +1,6 @@
 # Server and chat implementation
 
-The approved [request parsing and logging plan](request_logging.md) supersedes this document's request persistence, database-generated request IDs, parser name, and request-linked message reads/writes. It specifies parse_api_request, generated string correlation/guard IDs, and direct user-owned Messages. Other runtime contracts below remain the implementation baseline until that plan is implemented.
+The [request parsing and logging plan](request_logging.md) is implemented: parse_api_request generates string correlation/guard IDs, logs safe metadata, and gives Messages direct user ownership. [Zoom](zoom.md) extends lifespan with a shared HTTP client and adds callback/connection routes; provider execution remains unchanged.
 
 ## Scope and authority
 
@@ -40,7 +40,7 @@ core/
 │   │   ├── agent.py
 │   │   └── toolbox.py
 │   └── db/
-│       ├── common.py
+│       ├── users.py
 │       └── harness_db.py
 ├── db/
 │   ├── create.sql
@@ -86,13 +86,13 @@ core/
 | core/bin/start.sh, core/bin/stop.sh | Start and deliberately stop the systemd-managed backend |
 | core/ingenious.service | Boot startup, clean-exit restart policy, and the backend's port-binding capability |
 | core/main.py | Application resources, lifespan, POST /chat registration, and shared HTTP error formatting/logging |
-| core/utils/verify/verify.py | Shared JSON envelope parsing, user existence validation, request recording, and request identity on request.state |
+| core/utils/verify/verify.py | Shared JSON envelope parsing, user existence validation, metadata-only logging, and generated request identity |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
 | core/utils/harness/runners.py | Startup TOML validation/key resolution and weighted candidate ordering |
 | core/utils/harness/runners.toml | Eleven flat backend-owned runner entries with key-variable names, without secret values |
 | core/utils/harness/agent.py | Fixed system prompt, native agent/tool assembly, history restoration, terminal invalid-call repair, current-message selection, and native message/error conversion |
 | core/utils/harness/toolbox.py | Top-level async get_weather definition, exposed to models as getWeather |
-| core/utils/db/common.py | Shared check_user and save_request operations |
+| core/utils/db/users.py | User existence reads and account SQL |
 | core/utils/db/harness_db.py | Conversation reads and ordered prepared-row writes on caller-owned connections |
 | core/db/create.sql, core/db/delete.sql | Complete explicit schema/dev seed creation and whole-database deletion |
 | core/archive/db_description.md, core/archive/server&chat_description.md | Archived database and harness behavioral contracts |
@@ -106,12 +106,12 @@ handlers, utils, utils.db, utils.harness, and utils.verify use Python namespace 
 | Module | Project imports | Boundary |
 | --- | --- | --- |
 | main.py | handlers.chat, utils.harness.runners | Lifetime, route registration, shared HTTP error formatting/logging |
-| utils/verify/verify.py | utils.db.common | Shared envelope validation and request recording |
+| utils/verify/verify.py | utils.db.users | Shared envelope validation and metadata-only logging |
 | handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.verify.verify, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
 | utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
 | utils/harness/runners.py | None | TOML/environment loading and ordering |
-| utils/db/common.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
+| utils/db/users.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
 
 The application owns the active runner list, native async database pool with dict rows, and a dictionary mapping active user_id to its owning request_id. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. No startup provider calls, tool clients, shared agents, migrations, or configuration hot reload are added. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
 
@@ -119,7 +119,7 @@ The application owns the active runner list, native async database pool with dic
 
 source.sh is sourced from Bash or Zsh. It resolves core/ independently of the working directory, activates core/.venv/bin/activate, exports settings, and preserves the caller's directory and allexport setting. Its optional environment-file argument is relative to the caller's directory unless absolute. Backend Python reads exported variables and does not open .env.
 
-start.sh and stop.sh source this environment first. On Ubuntu, manual start.sh calls delegate to systemctl start ingenious.service. When invoked directly by systemd, identified by SYSTEMD_EXEC_PID matching its own PID, start.sh changes to core/ and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, HTTP auto negotiation, and access logging. HTTPS uses core.crt and core.key from the repository root. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. stop.sh calls systemctl stop, waits for the supervisor and worker to exit, and suppresses automatic restart. One worker is required by the process-local user guard.
+start.sh and stop.sh source this environment first. On Ubuntu, manual start.sh calls delegate to systemctl start ingenious.service. When invoked directly by systemd, identified by SYSTEMD_EXEC_PID matching its own PID, start.sh changes to core/ and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, HTTP auto negotiation, and access logging disabled. HTTPS uses core.crt and core.key from the repository root. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. stop.sh calls systemctl stop, waits for the supervisor and worker to exit, and suppresses automatic restart. One worker is required by the process-local user guard.
 
 Systemd owns process tracking; the launcher no longer creates core/.backend.pid. A manual stop lasts until a manual start or the next VM reboot; disabling the service also prevents boot startup. The managed environment defaults to core/.env, with an alternate path configurable through the unit's ExecStart argument. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
 
@@ -172,9 +172,9 @@ Functions are ordinary module-level functions; network/database operations and l
 | process_api_http_error | main.py | Request and HTTP/backend exception | Fixed text for HTTPException; original message/traceback for unexpected HTTP errors | Preserve HTTPException status/detail/headers; other exceptions return generic 500 JSON |
 | load_runners | utils/harness/runners.py | TOML path, defaulting to RUNNERS_CONFIG beside runners.py | Read configuration and environment once | List of validated active dictionaries; no provider construction or provider allowlist |
 | order_runners | utils/harness/runners.py | Active runner list | Fresh random draws only | New weighted order containing each active entry once |
-| handle_chat | handlers/chat.py | FastAPI request and app resources | Record Request, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
-| parse_api_input | utils/verify/verify.py | FastAPI request, backend-owned API name | Capture UTC arrival time, validate envelope/user, commit Request, set request.state.request_id | Dictionary containing only integer user_id and original args dictionary; 400 malformed JSON, 422 invalid envelope, 422 unknown user |
-| parse_chat_input | handlers/chat.py | FastAPI request | Await parse_api_input with API name chat, then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts retain their Request |
+| handle_chat | handlers/chat.py | FastAPI request and app resources | Parse/log metadata, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
+| parse_api_request | utils/verify/verify.py | FastAPI request, backend-owned API name | Generate UUID correlation ID, capture UTC arrival time, validate envelope/user, log safe metadata | Dictionary containing only integer user_id and original args dictionary; 400 malformed JSON, 422 invalid envelope, 422 unknown user |
+| parse_chat_input | handlers/chat.py | FastAPI request | Await parse_api_request with API name chat, then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
 | lock_user | handlers/chat.py | Guard dictionary, user_id, request_id | Synchronous check-and-set without await | Boolean; reject busy user without queueing |
 | release_user | handlers/chat.py | Guard dictionary, user_id, request_id | Remove only matching ownership | Boolean; cannot release another request's guard |
 | run_agent | handlers/chat.py | Ordered runners, restored messages, queue, request state, pool | Own candidate execution/resources, final saving, queue production | Text items and one completed/error marker; cancellation propagates |
@@ -187,10 +187,9 @@ Functions are ordinary module-level functions; network/database operations and l
 | repair_terminal_invalid_calls | utils/harness/agent.py | Completed canonical message list | New list with factual missing terminal error results | Preserve originals; repair last AIMessage invalid-call IDs only; skip ID-less/already-answered/duplicate IDs |
 | select_current_messages | utils/harness/agent.py | Repaired messages, current HumanMessage ID | None | Ordered AI/ToolMessage suffix after the unique matching HumanMessage; missing/ambiguous boundary fails |
 | get_weather | utils/harness/toolbox.py | lat, lon | Own one HTTP client/request; controlled failure logging | Current Celsius temperature; validation/HTTP/JSON failures propagate |
-| check_user | utils/db/common.py | Connection, user_id | Read-only existence query; caller owns lifetime/transaction | Boolean; no authentication or user creation |
-| save_request | utils/db/common.py | Connection, user_id, API name, args, arrival timestamp | Parameterized Request insertion with Jsonb args; no acquisition or commit | request_id; caller commits before publishing it |
-| load_user_messages | utils/db/harness_db.py | Connection, user_id | Read chat Requests joined to Messages; no acquisition or commit | All user chat rows ordered by message_id alone |
-| save_messages | utils/db/harness_db.py | Connection, request_id, ordered prepared row dictionaries | Ordered inserts with Jsonb adaptation; no conversion/acquisition/commit | Message IDs; caller owns the atomic batch transaction |
+| check_user | utils/db/users.py | Connection, user_id | Read-only existence query; caller owns lifetime/transaction | Boolean; no authentication or user creation |
+| load_user_messages | utils/db/harness_db.py | Connection, user_id | Read Messages directly by user_id; no acquisition or commit | All user chat rows ordered by message_id alone |
+| save_messages | utils/db/harness_db.py | Connection, user_id, ordered prepared row dictionaries | Ordered inserts with Jsonb adaptation; no conversion/acquisition/commit | Message IDs; caller owns the atomic batch transaction |
 | db_message | utils/harness/agent.py | Native message, record timestamp | Pure serialization/JSON validation | Native type/data envelope plus message metadata; preserve native fields |
 | tool_error_description | utils/harness/agent.py | Error ToolMessage content | Pure explanation conversion | Actual nonblank text, JSON text for nonempty structured content, or NULL |
 
@@ -200,12 +199,12 @@ Functions are ordinary module-level functions; network/database operations and l
 
 POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id must be an actual integer, excluding Boolean; prompt must contain non-whitespace text. Parsing preserves prompt formatting and returns only the documented argument. Frontend provider/model/key/history/system-prompt overrides are not consumed. The API checks an existing user, without authentication or organization authorization; conversation ownership crosses organization memberships.
 
-1. handle_chat awaits parse_chat_input(request), which awaits parse_api_input(request, chat). The shared parser captures request_ts before reading JSON, validates an object with a strict integer user_id (excluding Boolean) and an args object, opens a connection, checks the existing user, calls save_request with the backend-owned API name, and exits the connection context to commit before setting request.state.request_id. It returns only user_id and the complete unmodified args dictionary. Chat then validates args.prompt and returns only the chat parameters to handle_chat; frontend overrides never select runners.
-2. Claim the user guard with request_id. A busy call returns 409 and retains its Request without a message. Create HumanMessage with args.prompt and ID str(request_id), prepare its row with db_message, and open a connection to call save_messages under the guard. Connection exit commits the initial input.
-3. Load all chat messages for that user by message_id alone and restore native history. The new prompt is already included. The handler releases its read connection after the helper returns; order runners once and create an unbounded request-local asyncio.Queue.
-4. Return EventSourceResponse with sse_frontend as content and partial(run_agent, ...) as data_sender_callable. SSE begins after preparation and before provider startup/output. The library starts and owns both activities.
+1. parse_chat_input awaits parse_api_request(request, chat). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and current user in a short connection, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
+2. Claim the user guard with the generated request ID. A busy call returns 409 without saving messages. Build the HumanMessage with that string ID, prepare its row, recheck the user in the write context, and save under user_id. Connection exit commits the initial input.
+3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, order runners, and create the request-local queue.
+4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.
 
-Malformed JSON, invalid common envelopes, and unknown users create no Request. Once the common envelope is recorded, invalid API-specific arguments such as a blank/missing chat prompt retain that Request without Messages or a user guard. Preparation errors remain ordinary HTTP errors. Later failure never deletes committed Request/HumanMessage rows. All chat-message writes occur while holding the user guard; Request allocation remains independent of admitted conversation order.
+Invalid JSON/envelopes, unknown users, invalid prompts, and busy calls create no Messages. Later failures preserve previously committed input. No generic request table or permanent API-argument store remains. See [Zoom](zoom.md) for the separate callback and lifespan-owned HTTP client; chat provider construction and cleanup remain unchanged.
 
 ### Agent invocation, fallback, and final saving
 
@@ -262,7 +261,7 @@ SYSTEM_PROMPT requests concise helpful answers, appropriate tool use, no invente
 
 ### HTTP errors and diagnostics
 
-main.py registers handle_unexpected_error HTTP middleware to catch unexpected failures before response start, return process_api_http_error without rethrowing, and avoid a second server traceback log. It registers POST /chat directly and defines process_api_http_error for Starlette HTTPException (including FastAPI HTTPException) and unhandled Exception. HTTP exceptions preserve their status, detail, and headers in JSONResponse; unrelated exceptions return 500 with detail Internal server error. There is no status-to-message dictionary. Chat manually raises HTTPException with explicit backend-authored details: malformed/empty/undecodable JSON returns 400; an invalid or out-of-range user_id, unrecordable audit JSON, or invalid args.prompt returns 422; an unknown user returns 422; and a busy user returns 409 after Request recording. Unknown routes retain framework 404 detail Not Found, and wrong methods retain 405 detail Method Not Allowed and the Allow header. Invalid JSON/common envelopes, unknown users, and routing errors create no rows; invalid chat prompts leave only their already-recorded Request. There is no custom RequestValidationError registration because current APIs parse requests manually; FastAPI retains its own default validation handler. Post-SSE errors use error/done rather than a new HTTP response; runner exhaustion uses a fixed generic explanation.
+main.py registers handle_unexpected_error HTTP middleware and the shared process_api_http_error handler. Unexpected pre-response failures return a generic 500 without rethrowing; intentional HTTPException preserves its authored status/detail/headers. Routing remains framework-owned, including 404 and 405 with Allow. Manually parsed malformed JSON returns 400; invalid/out-of-range user IDs, unknown callers, invalid args, and invalid prompts return 422; busy guards return 409. All frontend parser failures already have a local correlation ID. Requests are never inserted, and rejected/busy calls save no Messages. Post-SSE errors use error/done rather than a replacement HTTP response. No custom RequestValidationError registration is added.
 
 Application error logs retain request_id when known, fixed operation, numeric HTTP status, and exception class. Expected HTTPException logs use fixed explanations without traceback; unexpected HTTP errors use exc_info=error to include the original exception message and traceback once. Numeric statuses come from supported fields rather than parsed text. Request bodies, headers, credentials, clients, and provider routing metadata are not separately added to logs. Other tool/SSE error logs retain the existing fixed-text policy. HTTPException details must be deliberately backend-authored or framework-generated, never raw provider/database messages or validation input dumps. Generic 500 and SSE errors remain controlled. The middleware delegates logging to the existing formatter; it does not log a second time. No sanitizer, additional formatter, or request-context plumbing solely for tool logs is added. Streaming failures after response start remain owned by the producer/sender.
 

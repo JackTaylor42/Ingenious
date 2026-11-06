@@ -83,6 +83,6 @@ def test_sql_modules_are_leaves_and_handlers_contain_no_sql():
 @pytest.mark.information(1)
 def test_verifier_uses_relocated_user_query():
     from types import ModuleType
-    users=load('utils.db.users');verify=load('utils.verify.verify');common=load('utils.db.common')
+    users=load('utils.db.users');verify=load('utils.verify.verify')
     assert any(value is users.check_user or (isinstance(value,ModuleType) and value is users) for value in vars(verify).values())
-    assert not hasattr(common,'check_user'),'Move check_user to users.py; common.py retains save_request only'
+    assert not (Path(__file__).resolve().parents[1]/'utils/db/common.py').exists()

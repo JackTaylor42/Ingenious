@@ -1,6 +1,6 @@
 # Information test map
 
-This stage implements the 28 APIs in [information_description.md](../implementation/information_description.md), following the exact function order in [information.md](../implementation/information.md). The preceding stage is **Server and Chat**, mapped in [plan.md](plan.md). The shared input verifier, audit writer, error formatter, middleware, and lifespan keep their Server and Chat tests; Information adds composition and regression coverage.
+This stage implements the 28 APIs in [information_description.md](../implementation/information_description.md), following the exact function order in [information.md](../implementation/information.md). The preceding stage is **Server and Chat**, mapped in [plan.md](plan.md). The shared input verifier, error formatter, middleware, and lifespan keep their Server and Chat tests; Information adds composition and regression coverage.
 
 All 12 Information implementation steps are complete. Selecting a milestone imports its real modules and fails on missing implementation. Collection itself does not prove correctness. The completed native database run and branch-coverage review are recorded in [validation.md](validation.md).
 
@@ -43,7 +43,6 @@ Unavailability cases inject native PoolTimeout and SQLSTATE ConnectionFailure at
 
 | Function | File | Information step | Unit branches | Native integration test |
 | --- | --- | --- | --- | --- |
-| save_request | utils/db/common.py | 1 | Shared SQL matrices. Original arguments/JSONB and backend API name; assigned ID; no self-commit; execute/fetch failures and cancellation; actual audit persistence/cascade. | test_native_user_helpers_and_audit |
 | check_user | utils/db/users.py | 1 | Shared SQL matrices. Existing/missing Boolean, read-only, parameterized lookup; no HTTP translation. | test_native_user_helpers_and_audit |
 | load_people | utils/db/users.py | 1 | Shared SQL matrices. Empty, duplicate and absent IDs; native name ordering including username ties; deleted-user null names and trailing ID order. | test_native_user_helpers_and_audit |
 | delete_user | utils/db/users.py | 1 | Shared SQL matrices. Affected count/zero; native request/message/membership cascades and preserved historical identity. | test_native_user_helpers_and_audit |

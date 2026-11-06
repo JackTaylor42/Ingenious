@@ -1,0 +1,151 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import HTTPException
+
+from support import bind
+from zoom_support import credential, database, freeze, function, load, tokens
+
+pytestmark = pytest.mark.zoom(6)
+
+
+def access(monkeypatch, *, seconds=3600, locked=None, replacement=None):
+    module=load('utils.zoom'); function(module,'check_zoom_access'); freeze(monkeypatch,module)
+    db=database(); original=credential(seconds=seconds)
+    read=AsyncMock(return_value=original)
+    lock=AsyncMock(return_value=[original] if locked is None else locked)
+    refresh=AsyncMock(return_value=tokens() if replacement is None else replacement)
+    update=AsyncMock(return_value=2); delete=AsyncMock(return_value=2)
+    for name,value in [('load_credential',read),('lock_issuer_credentials',lock),
+                       ('refresh_zoom_tokens',refresh),('update_issuer_credentials',update),
+                       ('delete_issuer_credentials',delete)]:
+        bind(monkeypatch,module,name,value)
+    return module,db,original,read,lock,refresh,update,delete
+
+
+async def test_valid_access_never_locks_or_refreshes(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch)
+    assert await module.check_zoom_access(db,object(),7)==row['access_token']
+    read.assert_awaited_once()
+    for call in (lock,refresh,update,delete): call.assert_not_awaited()
+
+
+@pytest.mark.parametrize('seconds,needed', [(61,False),(60,True),(59,True),(-1,True)])
+async def test_one_minute_boundary_and_shared_update(monkeypatch,seconds,needed):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=seconds)
+    async def renew(*args):
+        assert db.events[-1]=='lease_enter'
+        assert lock.await_count==1
+        return tokens()
+    refresh.side_effect=renew
+    result=await module.check_zoom_access(db,object(),7)
+    assert refresh.await_count==update.await_count==int(needed)
+    if needed:
+        lock.assert_awaited_once_with(db,'zoom','shared')
+        assert result==update.await_args.args[-1]['access_token']
+        assert update.await_args.args[:3]==(db,'zoom','shared')
+        assert db.events[-2:]==['commit','lease_exit']
+    else: assert result==row['access_token']
+    delete.assert_not_awaited()
+
+
+async def test_rejected_unexpired_token_forces_refresh(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch)
+    result=await module.check_zoom_access(db,object(),7,rejected_access_token=row['access_token'])
+    refresh.assert_awaited_once()
+    assert result==update.await_args.args[-1]['access_token']
+    delete.assert_not_awaited()
+
+
+async def test_replaced_rejected_token_is_reused_after_lock(monkeypatch):
+    newer=credential()
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,locked=[newer])
+    result=await module.check_zoom_access(db,object(),7,rejected_access_token=row['access_token'])
+    assert result==newer['access_token']; lock.assert_awaited_once()
+    for call in (refresh,update,delete): call.assert_not_awaited()
+
+
+async def test_waiter_uses_locked_replacement_instead_of_stale_read(monkeypatch):
+    newer=credential()
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0,locked=[newer])
+    assert await module.check_zoom_access(db,object(),7)==newer['access_token']
+    refresh.assert_not_awaited(); update.assert_not_awaited(); delete.assert_not_awaited()
+
+
+@pytest.mark.parametrize('missing_at_lock',[False,True])
+async def test_missing_credentials_require_authorization_without_refresh(monkeypatch,missing_at_lock):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0,locked=[])
+    if not missing_at_lock: read.return_value=None
+    with pytest.raises(HTTPException) as error: await module.check_zoom_access(db,object(),7)
+    assert error.value.status_code==403 and error.value.detail=='Zoom authorization required.'
+    for call in (refresh,update,delete): call.assert_not_awaited()
+
+
+async def test_rejected_refresh_deletes_group_and_commits_before_403(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
+    refresh.return_value=None
+    with pytest.raises(HTTPException) as error: await module.check_zoom_access(db,object(),7)
+    assert error.value.status_code==403 and error.value.detail=='Zoom authorization required.'
+    delete.assert_awaited_once_with(db,'zoom','shared'); update.assert_not_awaited()
+    assert db.events[-2:]==['commit','lease_exit'] and 'rollback' not in db.events
+
+
+@pytest.mark.parametrize('failure',[500,502,504,'cancel'])
+async def test_failed_refresh_preserves_group_and_releases_transaction(monkeypatch,failure):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
+    error=asyncio.CancelledError() if failure=='cancel' else HTTPException(failure,'controlled')
+    refresh.side_effect=error
+    with pytest.raises(type(error)) as raised: await module.check_zoom_access(db,object(),7)
+    assert raised.value is error
+    update.assert_not_awaited(); delete.assert_not_awaited()
+    assert db.events[-2:]==['rollback','lease_exit']
+
+
+async def test_failed_commit_never_returns_replacement(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
+    async def update_and_fail(*args):
+        db.fail='commit'
+        return 2
+    update.side_effect=update_and_fail
+    with pytest.raises(RuntimeError): await module.check_zoom_access(db,object(),7)
+    assert db.released
+
+
+async def test_other_users_locked_row_is_not_callers_identity(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0,locked=[credential(user_id=8)])
+    with pytest.raises(HTTPException) as error: await module.check_zoom_access(db,object(),7)
+    assert error.value.status_code==403
+    refresh.assert_not_awaited()
+
+
+@pytest.mark.parametrize('status,payload,expected,removed', [
+    pytest.param(400, {'error':'invalid_grant'}, 403, True, id='invalid-grant-deletes'),
+    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token!'}, 403, True, id='legacy-rejection-deletes'),
+    pytest.param(401, {'error':'invalid_request','reason':'different'}, 500, False, id='request-error-preserves'),
+    pytest.param(400, {'error':'invalid_scope'}, 500, False, id='scope-error-preserves'),
+    pytest.param(400, {'code':4711}, 502, False, id='numeric-scope-preserves'),
+    pytest.param(400, {'code':4737}, 502, False, id='numeric-authentication-preserves'),
+    pytest.param(503, {'error':'invalid_grant'}, 502, False, id='outage-preserves'),
+    pytest.param(401, {'error':'invalid_grant'}, 502, False, id='unmatched-status-preserves'),
+])
+async def test_real_refresh_classification_controls_shared_deletion(monkeypatch,canary,status,payload,expected,removed):
+    import httpx
+    module=load('utils.zoom');protocol=function(module,'refresh_zoom_tokens')
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
+    bind(monkeypatch,module,'refresh_zoom_tokens',protocol)
+    for name in ('ZOOM_CLIENT_ID','ZOOM_CLIENT_SECRET'):monkeypatch.setenv(name,canary)
+    def respond(request):
+        assert db.events[-1]=='lease_enter' and lock.await_count==1
+        return httpx.Response(status,json=payload | {'error_description':canary})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(HTTPException) as error:
+            await module.check_zoom_access(db,client,7)
+    assert error.value.status_code==expected and canary not in str(error.value.detail)
+    update.assert_not_awaited()
+    if removed:
+        delete.assert_awaited_once_with(db,'zoom','shared')
+        assert db.events[-2:]==['commit','lease_exit'] and 'rollback' not in db.events
+    else:
+        delete.assert_not_awaited()
+        assert db.events[-2:]==['rollback','lease_exit']

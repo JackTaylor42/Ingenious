@@ -20,6 +20,19 @@ CREATE TABLE users (
     sign_up_ts timestamptz NOT NULL
 );
 
+-- Shared identities retain one current token pair across explicitly connected users.
+CREATE TABLE credentials (
+    user_id integer NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    issuer text NOT NULL,
+    issuer_user_id text NOT NULL,
+    access_token text NOT NULL,
+    refresh_token text NOT NULL,
+    access_token_expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (user_id, issuer)
+);
+CREATE INDEX credentials_issuer_user_idx ON credentials (issuer, issuer_user_id);
+
 -- A leader must exist before organization creation; deleting one is restricted.
 CREATE TABLE organizations (
     org_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -43,20 +56,12 @@ ALTER TABLE organizations ADD CONSTRAINT organizations_leader_membership
     FOREIGN KEY (leader_id, org_id) REFERENCES belongs (user_id, org_id)
     ON DELETE RESTRICT DEFERRABLE;
 
--- Requests record parsed API input independently of chat admission and outcome.
-CREATE TABLE requests (
-    request_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id integer NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
-    request_api_name text NOT NULL,
-    -- Arguments preserve the API input; Messages remains canonical history.
-    request_args jsonb NOT NULL,
-    request_ts timestamptz NOT NULL
-);
-
+-- DEPRECATED: Requests record parsed API input independently of chat admission and outcome.
+-- DEPRECATED: Arguments preserve the API input; Messages remains canonical history.
 -- One row stores one complete native message, never a stream delta.
 CREATE TABLE messages (
     message_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    request_id integer NOT NULL REFERENCES requests (request_id) ON DELETE CASCADE,
+    user_id integer NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
     message_type text NOT NULL CHECK (message_type IN ('human', 'ai', 'tool')),
     -- Native serialization retains its outer type and all JSON-compatible data.
     message_data jsonb NOT NULL,
@@ -124,9 +129,8 @@ CREATE TABLE tasks_history (
     CONSTRAINT tasks_history_source_required CHECK (num_nonnulls(meeting_id, editor) = 1)
 );
 
--- Filter by user, then order chat messages by message_id alone across requests.
-CREATE INDEX requests_user_request_idx ON requests (user_id, request_id);
-CREATE INDEX messages_request_message_idx ON messages (request_id, message_id);
+-- DEPRECATED: Filter by user, then order chat messages by message_id alone across requests.
+CREATE INDEX messages_user_message_idx ON messages (user_id, message_id);
 -- Latest task state uses the highest history ID, accepting delayed-update limits.
 CREATE INDEX tasks_history_task_history_idx ON tasks_history (task_id, task_history_id);
 

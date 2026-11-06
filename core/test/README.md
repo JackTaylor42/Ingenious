@@ -1,11 +1,12 @@
 # Backend tests
 
-The suite has two implementation stages:
+The suite has three implementation stages:
 
 | Stage | Function and test map | Execution |
 | --- | --- | --- |
 | Server and Chat | [plan.md](plan.md) | Default suite; implemented runtime |
 | Information | [information.md](information.md) | Enable through `--information-step 1` to `--information-step 12` |
+| Zoom connection/access | [zoom.md](zoom.md) | Enable through `--zoom-step 1` to `--zoom-step 6` |
 
 Information tests follow the 12 implementation steps in the design document. Each step includes unit tests for its functions and integration tests once their dependencies exist. Earlier steps remain selected as later ones are enabled. Missing selected functions fail; future steps are explicitly deselected. The default preserves the Server and Chat regression suite while Information is implemented.
 

@@ -2,7 +2,7 @@ from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
-from utils.verify.verify import parse_api_input
+from utils.verify.verify import parse_api_request
 from utils.db.organizations import lock_organization
 from utils.db.members import list_member_positions
 from utils.db.users import load_people
@@ -15,7 +15,7 @@ from utils.information.meetings import load_meeting_summary, filter_not_applied
 
 async def handle_list_meetings(request: Request):
     try:
-        parsed = await parse_api_input(request, 'meetings/list')
+        parsed = await parse_api_request(request, 'meetings/list')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -41,7 +41,7 @@ async def handle_list_meetings(request: Request):
 
 async def handle_read_meeting(request: Request):
     try:
-        parsed = await parse_api_input(request, 'meetings/read')
+        parsed = await parse_api_request(request, 'meetings/read')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -93,7 +93,7 @@ async def handle_read_meeting(request: Request):
 
 async def handle_preview_meeting_visibility(request: Request):
     try:
-        parsed = await parse_api_input(request, 'meetings/visibility-preview')
+        parsed = await parse_api_request(request, 'meetings/visibility-preview')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -130,7 +130,7 @@ async def handle_preview_meeting_visibility(request: Request):
 
 async def handle_change_meeting_visibility(request: Request):
     try:
-        parsed = await parse_api_input(request, 'meetings/visibility')
+        parsed = await parse_api_request(request, 'meetings/visibility')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -180,7 +180,7 @@ async def handle_change_meeting_visibility(request: Request):
 
 async def handle_delete_meeting(request: Request):
     try:
-        parsed = await parse_api_input(request, 'meetings/delete')
+        parsed = await parse_api_request(request, 'meetings/delete')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:

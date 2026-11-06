@@ -14,7 +14,7 @@ from support import assert_controlled
 async def test_parse_rejects_invalid_prompt(chat, args, monkeypatch):
     # Prompt validation follows the shared parser's already-recorded envelope.
     parser=AsyncMock(return_value={'user_id':7,'args':args})
-    monkeypatch.setattr(chat,'parse_api_input',parser)
+    monkeypatch.setattr(chat,'parse_api_request',parser)
     with pytest.raises(Exception):
         await chat.parse_chat_input(None)
     parser.assert_awaited_once_with(None,'chat')
@@ -24,7 +24,7 @@ async def test_parse_preserves_prompt_ignores_frontend_overrides(chat, monkeypat
     body = {'user_id':7,'request_id':999,'model':'ignored','apiKey':'ignored',
             'args':{'prompt':'  hello 世界\n','provider':'ignored','systemPrompt':'ignored'}}
     before = copy.deepcopy(body)
-    monkeypatch.setattr(chat,'parse_api_input',AsyncMock(return_value=body))
+    monkeypatch.setattr(chat,'parse_api_request',AsyncMock(return_value=body))
     assert await chat.parse_chat_input(None) == {'user_id':7,'args':{'prompt':'  hello 世界\n'}}
     assert body == before
 

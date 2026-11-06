@@ -60,7 +60,7 @@ async def test_register_normalization_and_atomic_leader_membership(monkeypatch):
 async def test_register_blank_name(name,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/register'))
     status,body=await endpoint.invoke({'org_name':name})
-    assert status==422 and set(body)=={'detail'} and endpoint.names()==['parse_api_input']
+    assert status==422 and set(body)=={'detail'} and endpoint.names()==['parse_api_request']
 
 
 async def test_register_duplicate_name_is_409(monkeypatch):

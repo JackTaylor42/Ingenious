@@ -1,4 +1,4 @@
-# Chat and Information backend
+# Chat, Information, and Zoom backend
 
 Assumes PostgreSQL 18 is running and `psql` is on PATH.
 
@@ -74,10 +74,12 @@ All scripts load their environment through `source.sh`. The managed backend load
 
 ## API overview
 
-The backend exposes 29 application endpoints. Every endpoint uses `POST` and the JSON envelope described below. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
+The backend exposes 31 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
 
 | Endpoint | Description | Success status |
 | --- | --- | --- |
+| `/oauth/zoom/callback` (GET) | Forward the authorization result to the fixed iOS callback URI. | 302 |
+| `/zoom/connect` | Connect the caller to their verified Zoom identity. | 204 |
 | `/chat` | Send a prompt using the caller's saved conversation and stream the assistant's response. | 200 (SSE) |
 | `/organizations/read` | Read organization details and its people. | 200 |
 | `/organizations/list` | List organizations the caller belongs to. | 200 |
@@ -120,3 +122,21 @@ In another terminal, from the repository root:
 ```
 
 `stop.sh` deliberately stops the systemd service and waits for backend exit. It stays stopped until `start.sh` or the next VM reboot. To keep it stopped across VM reboots, run `sudo systemctl disable --now ingenious.service`. `delete_db.sh` runs `db/delete.sql` and permanently removes the configured application database and its data; it fails if connections remain. PostgreSQL itself stays running. To start fresh, run `create_db.sh` and `start.sh` again. For a normal restart that preserves history, omit `delete_db.sh` and `create_db.sh`.
+
+## Zoom configuration and Local Test
+
+The existing launcher exports `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, and `ZOOM_REDIRECT_URL`. Runtime code reads only environment variables. Chat startup does not require Zoom settings. `ZOOM_REDIRECT_URL` must be the trusted HTTPS backend URL ending in `/oauth/zoom/callback`.
+
+Use a Zoom user-managed General App with the confidential authorization-code flow and user-level `user:read:user` scope. For Local Test use development credentials. Register the same HTTPS redirect URL in Zoom's OAuth Redirect URL and allow list, use it in the iOS authorization request, and supply it through `ZOOM_REDIRECT_URL`. The iOS app opens `ASWebAuthenticationSession`, generates/retains state, handles `ingenious://oauth/zoom/callback`, compares state, and sends the returned code to `/zoom/connect`. The backend forwards state without authenticating it. Do not display or copy codes/tokens into logs or support messages.
+
+Both launchers omit Granian access logging. Any ingress/proxy must also omit query strings and Location headers before live OAuth testing. Tokens are stored in user-owned Credentials rows; matching Zoom identities share one current token pair after committed changes. Backend operations use the internal `check_zoom_access`; there is no access-check, connection-status, disconnect, refresh-scheduler, or webhook endpoint.
+
+Existing databases use explicit SQL with writers stopped: review/run `core/db/convert_request_logging.sql` to preserve message ownership while discarding Requests, then review/run `core/db/add_zoom_credentials.sql` to add Credentials. Use `psql` with the configured application connection. These scripts run once against the old schema; they do not recreate the database, run at startup, or record migration history. Fresh setup remains `core/db/create.sql`.
+
+## Code-only Marketplace testing (user-approved extension)
+
+GET /oauth/zoom/callback with a nonblank code and **no state parameter** now calls the same connect_zoom helper as POST /zoom/connect. It verifies the Zoom identity, commits the actor association and shared token update, and returns empty 204 without an iOS redirect. No frontend is required for this test path. A 204 is the success response; no HTML success page, tokens, or profile is returned.
+
+Set server-only ZOOM_TEST_USER_ID to an existing Ingenious integer user ID. There is no default. This server explicitly uses **1**, configured by /etc/systemd/system/ingenious.service.d/zoom-marketplace-test.conf. This setting is independent of Zoom credentials and does not modify the credential file. Each successful Marketplace authorization replaces that Ingenious test user's Zoom connection; separate testers do not get separate Ingenious ownership through this branch. Missing/malformed/out-of-range configuration returns generic 500; an unknown configured user returns 422 before any Zoom exchange. Remove the setting to disable successful code-only testing.
+
+Callbacks **containing state** keep the original iOS redirect flow. Empty state, repeated protocol fields, code/error mixtures, and denial without state remain 422. Do not add a fabricated state to a Marketplace callback. Start a fresh Marketplace authorization attempt; the new branch exchanges its newly issued code directly. Existing code/refresh OAuth error classification and metadata-only logging remain unchanged.

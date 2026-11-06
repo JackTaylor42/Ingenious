@@ -3,7 +3,7 @@ from starlette.responses import Response
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 from handlers.chat import lock_user, release_user
-from utils.verify.verify import parse_api_input
+from utils.verify.verify import parse_api_request
 from utils.db.organizations import list_user_led_organizations, lock_organization
 from utils.db.members import list_user_memberships, list_member_positions
 from utils.db.tasks import insert_snapshot
@@ -13,7 +13,7 @@ from utils.information.members import remove_membership
 
 async def handle_delete_user(request: Request):
     try:
-        parsed = await parse_api_input(request, 'users/delete')
+        parsed = await parse_api_request(request, 'users/delete')
         user_id, request_id = parsed['user_id'], request.state.request_id
         guards = request.app.state.guards
         if not lock_user(guards, user_id, request_id):

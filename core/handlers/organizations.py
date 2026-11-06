@@ -4,7 +4,7 @@ from starlette.responses import JSONResponse, Response
 from psycopg import OperationalError
 from psycopg.errors import UniqueViolation
 from psycopg_pool import PoolTimeout
-from utils.verify.verify import parse_api_input
+from utils.verify.verify import parse_api_request
 from utils.db.organizations import (get_organization, lock_organization, list_user_organizations,
                                     find_organization, list_all_organizations, insert_organization,
                                     delete_organization)
@@ -13,7 +13,7 @@ from utils.db.members import list_member_positions, list_organization_members, i
 
 async def handle_read_organization(request: Request):
     try:
-        parsed = await parse_api_input(request, 'organizations/read')
+        parsed = await parse_api_request(request, 'organizations/read')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -39,7 +39,7 @@ async def handle_read_organization(request: Request):
 
 async def handle_list_organizations(request: Request):
     try:
-        parsed = await parse_api_input(request, 'organizations/list')
+        parsed = await parse_api_request(request, 'organizations/list')
         user_id = parsed['user_id']
         async with request.app.state.pool.connection() as connection:
             memberships = await list_user_organizations(connection, user_id)
@@ -56,7 +56,7 @@ async def handle_list_organizations(request: Request):
 
 async def handle_search_organizations(request: Request):
     try:
-        parsed = await parse_api_input(request, 'organizations/search')
+        parsed = await parse_api_request(request, 'organizations/search')
         query = parsed['args'].get('query')
         if not isinstance(query, str):
             raise HTTPException(422, detail='query must be a string.')
@@ -73,7 +73,7 @@ async def handle_search_organizations(request: Request):
 
 async def handle_register_organization(request: Request):
     try:
-        parsed = await parse_api_input(request, 'organizations/register')
+        parsed = await parse_api_request(request, 'organizations/register')
         user_id, args = parsed['user_id'], parsed['args']
         org_name = args.get('org_name')
         if not isinstance(org_name, str) or not org_name.strip():
@@ -94,7 +94,7 @@ async def handle_register_organization(request: Request):
 
 async def handle_delete_organization(request: Request):
     try:
-        parsed = await parse_api_input(request, 'organizations/delete')
+        parsed = await parse_api_request(request, 'organizations/delete')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:

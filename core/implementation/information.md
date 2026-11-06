@@ -292,16 +292,6 @@ Return unexpected HTTP errors through the existing formatter before the server l
 
 All functions below are async and perform parameterized SQL. Every input list includes the caller-owned connection; the function never acquires/closes it or commits/rolls back. Modifies describes database writes, locks, and transaction-setting changes, not business validation. Read-only means no database changes and no explicit row lock. Missing records return null or an empty array, not HTTP errors, except load_people which preserves requested missing user IDs with null names. Existence queries, counts, and write-row counts retain their documented Boolean or integer results; lock_organization returns None. Database exceptions propagate. All arrays contain dictionaries unless explicitly described as ID arrays. Returned columns are explicit; do not interpret “row” as an unspecified SELECT-all contract.
 
-### core/utils/db/common.py
-
-#### save_request
-
-Record the original API request for auditing.
-
-- **Inputs:** connection: caller-owned async database connection; user_id: integer actor; request_api_name: fixed route name string; request_args: original args dictionary; request_ts: timezone-aware arrival timestamp.
-- **Modifies:** Insert one requests row. The verifier commits separately before the action.
-- **Output:** Integer generated request_id.
-
 ### core/utils/db/organizations.py
 
 #### get_organization

@@ -48,14 +48,14 @@ def events_from_wire(frames):
     return events
 
 
-async def asgi_call(app, body, *, path='/chat', method='POST', disconnect=None, send_hook=None):
+async def asgi_call(app, body, *, path='/chat', method='POST', query=b'', disconnect=None, send_hook=None):
     frames = []
     first = True
     disconnected = disconnect or asyncio.Event()
     raw = body if isinstance(body, bytes) else json.dumps(body).encode()
     scope = dict(type='http', asgi={'version':'3.0','spec_version':'2.4'},
                  http_version='1.1', method=method, scheme='http', path=path,
-                 raw_path=path.encode(), query_string=b'', root_path='',
+                 raw_path=path.encode(), query_string=query, root_path='',
                  headers=[(b'content-type',b'application/json')],
                  client=('127.0.0.1',1), server=('test',80))
     async def receive():

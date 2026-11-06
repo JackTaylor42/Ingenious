@@ -1,6 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from uuid import UUID
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,7 +14,7 @@ pytestmark=pytest.mark.integration
 @pytest.fixture
 def backend(modules,messages,candidate,monkeypatch):
     main=modules('main');chat=modules('chat')
-    trace=[];requests=[];rows=[];pool=Database()
+    trace=[];rows=[];pool=Database()
     controls=SimpleNamespace(build_error=None,save_error=None,build_gate=None,save_gate=None,
                              entered=asyncio.Event(),saving=asyncio.Event(),builds=0,models=[])
     class Pool:
@@ -24,9 +25,7 @@ def backend(modules,messages,candidate,monkeypatch):
     bind(monkeypatch,main,'load_runners',lambda *args:(candidate,))
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     async def exists(connection,user):return user in {7,8}
-    async def record(pool,user,api,args,ts):
-        rid=len(requests)+1;requests.append(dict(request_id=rid,user_id=user,args=args,api=api));trace.append('request');return rid
-    async def save(pool,rid,values):
+    async def save(pool,user,values):
         generated=not values or values[0]['message_type']!='human'
         if generated:
             controls.saving.set()
@@ -35,14 +34,14 @@ def backend(modules,messages,candidate,monkeypatch):
         trace.append('final' if generated else 'human')
         ids=[]
         for value in values:
-            row=dict(value,request_id=rid,message_id=len(rows)+1)
+            row=dict(value,user_id=user,message_id=len(rows)+1)
             rows.append(row);ids.append(row['message_id'])
         return ids
     async def history(connection,user):
-        trace.append('history');ids={r['request_id'] for r in requests if r['user_id']==user}
-        return [r for r in rows if r['request_id'] in ids]
-    for name,value in [('check_user',exists),('save_request',record),('save_messages',save),('load_user_messages',history)]:
-        module=modules('verify') if name in ('check_user','save_request') else chat
+        trace.append('history')
+        return [r for r in rows if r['user_id']==user]
+    for name,value in [('check_user',exists),('save_messages',save),('load_user_messages',history)]:
+        module=modules('verify') if name=='check_user' else chat
         bind(monkeypatch,module,name,value)
     async def build(*args):
         trace.append('build');controls.builds+=1;controls.entered.set()
@@ -53,7 +52,7 @@ def backend(modules,messages,candidate,monkeypatch):
         client=SimpleNamespace(aclose=AsyncMock(side_effect=lambda:trace.append('close')))
         return built(graph,[client])
     bind(monkeypatch,chat,'build_agent',build)
-    return SimpleNamespace(app=main.app,trace=trace,requests=requests,rows=rows,controls=controls,pool=pool)
+    return SimpleNamespace(app=main.app,trace=trace,rows=rows,controls=controls,pool=pool)
 
 
 async def test_whole_lifetime_chat_and_guard_reuse(backend):
@@ -72,8 +71,8 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
         assert [r['message_type'] for r in b.rows]==['human','ai','human','ai']
         assert [m.text for m in b.controls.models[1].inputs[0]]==['prompt','hello\n世界','prompt']
         # Middleware may forward headers after the response-owned producer starts.
-        assert [event for event in b.trace if event!='sse'][:9]==[
-            'startup','request','human','history','build','close','final','done','request']
+        assert [event for event in b.trace if event!='sse'][:8]==[
+            'startup','human','history','build','close','final','done','human']
     assert b.trace[-1]=='shutdown'
 
 
@@ -85,7 +84,7 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
 async def test_preparation_errors_are_http_without_persistence(backend,body,status):
     async with backend.app.router.lifespan_context(backend.app):
         frames=await asgi_call(backend.app,body)
-        assert frames[0]['status']==status and not backend.requests and not backend.rows
+        assert frames[0]['status']==status and not backend.rows
         reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
         # Malformed JSON must use a fixed explanation without parser input or detail.
         if status==400:assert reply=={'detail':'Malformed JSON body.'}
@@ -110,7 +109,7 @@ async def test_unexpected_http_failure_logs_once_without_reraising(backend,modul
     record=records[0]
     assert record.status_code==500 and record.exc_info[0] is RuntimeError
     assert record.exc_info[2] is not None and canary in caplog.text
-    assert getattr(record,'request_id',None)==(1 if recorded else None)
+    UUID(record.request_id)
     assert backend.app.state.guards=={}
 
 
@@ -125,7 +124,7 @@ async def test_framework_routing_errors_preserve_details(backend,path,method,sta
         assert reply=={'detail':detail}
         # Framework headers survive JSON response formatting too.
         if status==405:assert dict(frames[0]['headers'])[b'allow']==b'POST'
-        assert not backend.requests and not backend.rows and backend.controls.builds==0
+        assert not backend.rows and backend.controls.builds==0
 
 
 # A valid envelope is recorded before chat rejects API-specific arguments.
@@ -133,12 +132,12 @@ async def test_framework_routing_errors_preserve_details(backend,path,method,sta
 async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog):
     async with backend.app.router.lifespan_context(backend.app):
         frames=await asgi_call(backend.app,{'user_id':7,'args':args})
-        assert frames[0]['status']==422 and len(backend.requests)==1
+        assert frames[0]['status']==422
         reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
         # The shared request ID is available to logging even when chat parsing fails.
         assert reply=={'detail':'args.prompt must be a nonblank string.'}
-        assert any(getattr(record,'request_id',None)==1 for record in caplog.records)
-        assert backend.requests[0]['args']==args and not backend.rows
+        assert any(getattr(record,'request_id',None) for record in caplog.records)
+        assert not backend.rows
         assert not backend.app.state.guards and backend.controls.builds==0
 
 
@@ -151,7 +150,7 @@ async def test_failure_after_sse_is_error_done_and_keeps_input(backend,phase,can
         events=events_from_wire(frames)
         assert [name for name,_ in events][-2:]==['error','done']
         assert json.loads(events[-1][1])=={'error':True} and canary not in str(events)
-        assert len(backend.requests)==1 and [r['message_type'] for r in backend.rows]==['human']
+        assert [r['message_type'] for r in backend.rows]==['human']
         assert backend.app.state.guards=={}
 
 
@@ -205,8 +204,8 @@ async def test_user_guard_concurrency(backend,second_user,second_status):
         try:
             await asyncio.wait_for(b.controls.entered.wait(),1)
             second=await asgi_call(b.app,{'user_id':second_user,'args':{'prompt':'second'}})
-            assert second[0]['status']==second_status and len(b.requests)==2
-            assert b.app.state.guards.get(7)==1
+            assert second[0]['status']==second_status
+            UUID(b.app.state.guards[7])
         finally:b.controls.build_gate.set()
         await first
         assert b.app.state.guards=={}

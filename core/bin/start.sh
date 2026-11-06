@@ -17,5 +17,5 @@ fi
 # DEPRECATED: exec preserves this PID; an unclean exit can leave a stale PID file.
 cd -- "$backend_dir"
 exec python -m granian main:app --interface asgi --host 0.0.0.0 --port 443 \
-    --workers 1 --http auto --access-log \
+    --workers 1 --http auto \
     --ssl-certificate "$backend_dir/../core.crt" --ssl-keyfile "$backend_dir/../core.key"

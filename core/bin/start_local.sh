@@ -19,4 +19,4 @@ printf '%s\n' "$$" > "$pid_file"
 cd -- "$backend_dir"
 # Open test streams must not keep local shutdown waiting indefinitely.
 exec python -m granian main:app --interface asgi --host 127.0.0.1 --port 8000 \
-    --workers 1 --http auto --access-log --workers-kill-timeout 3
+    --workers 1 --http auto --workers-kill-timeout 3

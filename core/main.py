@@ -1,6 +1,7 @@
 # Startup owns configuration and the database pool, never model or tool clients.
 import os
 import logging
+import httpx
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 # DEPRECATED: All framework error paths reuse the chat handler's controlled HTTP response.
@@ -21,9 +22,11 @@ from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_t
 from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility,
                               handle_change_meeting_visibility, handle_delete_meeting)
 from handlers.users import handle_delete_user
+from handlers.zoom import handle_zoom_callback, handle_connect_zoom
 from utils.harness.runners import load_runners
 
 # Shared diagnostics remain independent of any particular API's error details.
+logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 
@@ -34,7 +37,8 @@ async def lifespan(app):
     if not dsn or not dsn.strip():
         raise ValueError('DATABASE_DSN must be configured.')  # Never expose its value.
     runners = load_runners()
-    async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool:
+    async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
+        app.state.zoom_client = client
         app.state.pool = pool # Database pool.
         app.state.runners = runners # LLM runner configuration.
         app.state.guards = {}  # One user should only be making one chat api call at the same time.
@@ -48,7 +52,7 @@ async def process_api_http_error(request, error):
     # Provider text, validation inputs, and traceback detail cannot enter replies.
     explanation = error.detail if http_error else 'Internal server error.'
     headers = error.headers if http_error else None
-    # Request identity is available only after API recording has succeeded.
+    # DEPRECATED: Request identity is available only after API recording has succeeded.
     metadata = dict(operation='http_request', status_code=status, error_type=type(error).__name__)
     request_id = getattr(request.state, 'request_id', None)
     if request_id is not None:
@@ -73,6 +77,8 @@ async def handle_unexpected_error(request, call_next):
         return await process_api_http_error(request, error)
 
 
+app.add_api_route('/oauth/zoom/callback', handle_zoom_callback, methods=['GET'], status_code=302)
+app.add_api_route('/zoom/connect', handle_connect_zoom, methods=['POST'], status_code=204)
 app.add_api_route('/chat', handle_chat, methods=['POST'])
 app.add_api_route('/organizations/read', handle_read_organization, methods=['POST'], status_code=200)
 app.add_api_route('/organizations/list', handle_list_organizations, methods=['POST'], status_code=200)

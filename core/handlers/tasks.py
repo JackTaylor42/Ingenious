@@ -3,7 +3,7 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
-from utils.verify.verify import parse_api_input
+from utils.verify.verify import parse_api_request
 from utils.db.organizations import lock_organization
 from utils.db.members import list_member_positions
 from utils.db.users import load_people
@@ -15,7 +15,7 @@ from utils.information.tasks import validate_assignees, visibility_effects, chan
 
 async def handle_list_tasks(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/list')
+        parsed = await parse_api_request(request, 'tasks/list')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -49,7 +49,7 @@ async def handle_list_tasks(request: Request):
 
 async def handle_create_task(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/create')
+        parsed = await parse_api_request(request, 'tasks/create')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -103,7 +103,7 @@ async def handle_create_task(request: Request):
 
 async def handle_read_task(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/read')
+        parsed = await parse_api_request(request, 'tasks/read')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -133,7 +133,7 @@ async def handle_read_task(request: Request):
 
 async def handle_read_task_history(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/history')
+        parsed = await parse_api_request(request, 'tasks/history')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -176,7 +176,7 @@ async def handle_read_task_history(request: Request):
 
 async def handle_change_task_overview(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/overview')
+        parsed = await parse_api_request(request, 'tasks/overview')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -207,7 +207,7 @@ async def handle_change_task_overview(request: Request):
 
 async def handle_change_task_to_dos(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/to-dos')
+        parsed = await parse_api_request(request, 'tasks/to-dos')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -238,7 +238,7 @@ async def handle_change_task_to_dos(request: Request):
 
 async def handle_change_task_due_date(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/due-date')
+        parsed = await parse_api_request(request, 'tasks/due-date')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -278,7 +278,7 @@ async def handle_change_task_due_date(request: Request):
 
 async def handle_change_task_status(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/status')
+        parsed = await parse_api_request(request, 'tasks/status')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -309,7 +309,7 @@ async def handle_change_task_status(request: Request):
 
 async def handle_change_task_visibility(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/visibility')
+        parsed = await parse_api_request(request, 'tasks/visibility')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -345,7 +345,7 @@ async def handle_change_task_visibility(request: Request):
 
 async def handle_change_task_assignees(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/assignees')
+        parsed = await parse_api_request(request, 'tasks/assignees')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -394,7 +394,7 @@ async def handle_change_task_assignees(request: Request):
 
 async def handle_delete_task(request: Request):
     try:
-        parsed = await parse_api_input(request, 'tasks/delete')
+        parsed = await parse_api_request(request, 'tasks/delete')
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:

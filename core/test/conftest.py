@@ -10,6 +10,8 @@ from support import Database, state
 
 
 def pytest_addoption(parser):
+    parser.addoption('--zoom-step', type=int, choices=range(7), default=0,
+                     help='Include Zoom connection contracts through step 1–6')
     parser.addoption('--database', action='store_true', help='Use dedicated TEST_DATABASE_DSN')
     parser.addoption('--information-step', type=int, choices=range(13), default=0,
                      help='Include Information contracts through implementation step 1–12 (default: Server and Chat only)')
@@ -18,6 +20,10 @@ def pytest_addoption(parser):
 def pytest_collection_modifyitems(config, items):
     selected=[]; deferred=[]
     for item in items:
+        zoom=item.get_closest_marker('zoom')
+        if zoom and zoom.args[0]>config.getoption('--zoom-step'):
+            deferred.append(item)
+            continue
         stage=item.get_closest_marker('information')
         (deferred if stage and stage.args[0]>config.getoption('--information-step') else selected).append(item)
     if deferred:
@@ -41,7 +47,7 @@ def no_external_network(monkeypatch, request):
 @pytest.fixture
 def modules(request):
     names = dict(chat='handlers.chat', agent='utils.harness.agent', runners='utils.harness.runners',
-                 toolbox='utils.harness.toolbox', db='utils.db.harness_db', common='utils.db.common', main='main',
+                 toolbox='utils.harness.toolbox', db='utils.db.harness_db', main='main',
                  verify='utils.verify.verify')
     names['users']='utils.db.users' if request.config.getoption('--information-step') or (Path(__file__).resolve().parents[1]/'utils/db/users.py').is_file() else 'utils.db.common'
     def load(name):

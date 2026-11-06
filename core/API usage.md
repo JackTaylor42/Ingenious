@@ -4,7 +4,7 @@
 
 Send `Content-Type: application/json`. The following structures describe fields and types, not sample values. Quoted type labels stand for values of that type. `string: a | b` lists permitted string values; `T | null` allows JSON null. An array containing one type/object template describes every element and may be empty. `T[]` is shorthand for an array of `T`. Fields are required unless marked optional or conditionally present. Optional fields may be omitted; this does not make them nullable.
 
-Every endpoint's input below shows the complete request envelope:
+Every frontend POST endpoint uses the following request envelope:
 
 ```json
 {
@@ -17,7 +17,7 @@ Every endpoint's input below shows the complete request envelope:
 
 Account, organization, meeting, and task IDs are JSON integers in the range −2147483648 through 2147483647; booleans and numeric strings are rejected. Zoom meeting numbers are returned as 64-bit integers. Dates use the exact string format `YYYY-MM-DD`. Timestamps include timezone information. An empty array means a collection is available but empty; `null` means unavailable or absent where specified.
 
-A valid envelope from an existing account is recorded before endpoint-specific validation. A rejected operation can retain its Request record while leaving domain data unchanged. Malformed JSON, invalid envelopes, unknown callers, and values that cannot be recorded as JSONB retain no Request. Information APIs do not create chat Messages. Successful account deletion removes that account's Requests and Messages.
+Accepted requests log only a generated correlation ID, fixed operation name, verified user ID, and arrival timestamp. Arguments are never logged or stored as API request history. Only chat creates Messages, which belong directly to the user. Successful account deletion cascades that user's Messages and Credentials.
 
 ### Access, changes, and errors
 
@@ -107,7 +107,7 @@ The response is an SSE stream. This object catalogs event names and their typed 
 
 `done.data.error` is false after the final response is saved, or true after a stream error. An error event is followed by a done event. Leading/trailing prompt whitespace is retained. Later calls with the same user reuse saved conversation history across organization memberships; provider/model selection comes from backend configuration.
 
-Before streaming, malformed JSON returns 400, invalid input or an unknown account returns 422, and a busy per-user guard returns 409. A valid envelope is recorded before prompt validation and guard acquisition, so a rejected prompt or busy call retains a Request without adding a Message. Chat and account deletion share that guard. Chat rechecks account existence after admission so a request prepared before account deletion cannot start generation afterward.
+Before streaming, malformed JSON returns 400, invalid input or an unknown account returns 422, and a busy per-user guard returns 409. Prompt validation precedes guard acquisition; a rejected prompt or busy call adds no Message. Chat and account deletion share that guard. Chat rechecks account existence after admission so a request prepared before account deletion cannot start generation afterward.
 
 ### Organization APIs
 
@@ -1068,11 +1068,48 @@ HTTP 204 with an empty body. There is no JSON output.
 
 Before changing anything, check whether the caller leads any organization. If so, reject with HTTP 409 and detail reading “Transfer leadership of every organization you lead before deleting your account.” Do not first leave some organizations and then discover the leadership restriction.
 
-Reject account deletion with 409 while chat holds the existing per-user guard. Reserve that same guard during deletion and release it in finally. Chat must recheck caller existence after acquiring its guard, before message writes, to cover preparation admitted before deletion; keep Request recording before guard acquisition. Otherwise, leave every organization: remove current task assignments, including completed-task assignments; append one complete snapshot per affected task with the departing user as editor; preserve visibility and other fields; and remove memberships. Then delete the user row. Save all account-deletion effects in one transaction.
+Reject account deletion with 409 while chat holds the existing per-user guard. Reserve that same guard during deletion and release it in finally. Chat must recheck caller existence after acquiring its guard, before message writes, to cover preparation admitted before deletion; keep envelope verification before guard acquisition. Otherwise, leave every organization: remove current task assignments, including completed-task assignments; append one complete snapshot per affected task with the departing user as editor; preserve visibility and other fields; and remove memberships. Then delete the user row. Save all account-deletion effects in one transaction.
 
-The user deletion removes their Requests and dependent Messages. Preserve organizations, registered meetings, historical snapshots, and other users' data. Historical registrant, editor, and assignee IDs remain, with unavailable person names returned as null.
+User deletion directly cascades their Messages and Credentials. Preserve organizations, registered meetings, historical snapshots, and other users' data. Historical registrant, editor, and assignee IDs remain, with unavailable person names returned as null.
 
 **Order:** no collection.
 
 FastAPI documentation is also available at `/docs`, `/redoc`, and `/openapi.json`.
 
+
+### Zoom account connection
+
+#### GET /oauth/zoom/callback
+
+Zoom sends either nonempty `code` and `state`, or `error=access_denied` and nonempty `state`. The backend returns 302 to the fixed `ingenious://oauth/zoom/callback` URI with only those encoded fields, plus `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Repeated protocol fields, mixed success/error, missing fields, and unsupported errors return 422 with `Invalid Zoom authorization callback.` No JSON envelope or user ID is accepted here. The iOS app must compare state before submitting the code.
+
+#### POST /zoom/connect
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "code": "string (nonempty, non-whitespace content)"
+  }
+}
+```
+
+Returns an empty 204 only after credential persistence commits. The backend exchanges the original code and verifies the stable Zoom identity through `/users/me`; frontend token, issuer, identity, redirect, or client-configuration fields confer no authority. Different Ingenious users can explicitly authorize the same Zoom account. Reconnection preserves first-connection timestamps and updates tokens for every existing association with that Zoom identity. Organization membership is irrelevant.
+
+| Status | Detail |
+| --- | --- |
+| 403 | `Zoom authorization required.` for missing credentials or definite refresh rejection in a future calling operation |
+| 422 | `code must be a nonempty string.`, `Zoom authorization code is invalid or expired.`, or existing envelope/user validation |
+| 500 | `Internal server error.` for missing/invalid backend settings, classified OAuth client/request errors, or internal failure |
+| 502 | `Unable to communicate with Zoom.` for provider/transport/unusable-response failures |
+| 504 | `Zoom request timed out.` |
+
+Errors contain only the string `detail`. Start authorization for the exact authorization-required 403, offer a new attempt after invalid code, and treat 502/504 as operation failures. Callback denial stays in the app flow. Codes, tokens, profiles, and credential rows never appear in API responses. There is no standalone access-check endpoint. Future resource operations may retry once after explicit access-token rejection; only definite refresh rejection deletes the shared credential group.
+
+## Code-only Marketplace testing (user-approved extension)
+
+GET /oauth/zoom/callback with a nonblank code and **no state parameter** now calls the same connect_zoom helper as POST /zoom/connect. It verifies the Zoom identity, commits the actor association and shared token update, and returns empty 204 without an iOS redirect. No frontend is required for this test path. A 204 is the success response; no HTML success page, tokens, or profile is returned.
+
+Set server-only ZOOM_TEST_USER_ID to an existing Ingenious integer user ID. There is no default. This server explicitly uses **1**, configured by /etc/systemd/system/ingenious.service.d/zoom-marketplace-test.conf. This setting is independent of Zoom credentials and does not modify the credential file. Each successful Marketplace authorization replaces that Ingenious test user's Zoom connection; separate testers do not get separate Ingenious ownership through this branch. Missing/malformed/out-of-range configuration returns generic 500; an unknown configured user returns 422 before any Zoom exchange. Remove the setting to disable successful code-only testing.
+
+Callbacks **containing state** keep the original iOS redirect flow. Empty state, repeated protocol fields, code/error mixtures, and denial without state remain 422. Do not add a fabricated state to a Marketplace callback. Start a fresh Marketplace authorization attempt; the new branch exchanges its newly issued code directly. Existing code/refresh OAuth error classification and metadata-only logging remain unchanged.

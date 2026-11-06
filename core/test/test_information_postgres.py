@@ -41,7 +41,7 @@ async def add_task(p,org,versions):
 
 @pytest.mark.information(1)
 async def test_native_user_helpers_and_audit(postgres):
-    p=postgres;users=load('utils.db.users');common=load('utils.db.common');other=await second_user(p)
+    p=postgres;users=load('utils.db.users');other=await second_user(p)
     async with p.pool.connection() as c:
         await c.execute("UPDATE users SET first_name='same',last_name='same' WHERE user_id=ANY(%s)",([p.user,other],))
         assert await users.check_user(c,p.user) is True and await users.check_user(c,-1) is False
@@ -53,11 +53,9 @@ async def test_native_user_helpers_and_audit(postgres):
         await c.execute("UPDATE users SET first_name='same',last_name='z' WHERE user_id=%s",(p.user,))
         assert [row['user_id'] for row in await users.load_people(c,[p.user,other])]==[other,p.user]
         assert await users.load_people(c,[])==[]
-        rid=await common.save_request(c,other,'tasks/read',{'task_id':21},NOW)
-        await c.execute("INSERT INTO messages (request_id,message_type,message_data,message_ts,error) VALUES (%s,'human',%s,%s,false)",(rid,'{"type":"human","data":{"content":"synthetic"}}',NOW))
+        await c.execute("INSERT INTO messages (user_id,message_type,message_data,message_ts,error) VALUES (%s,'human',%s,%s,false)",(other,'{"type":"human","data":{"content":"synthetic"}}',NOW))
         assert await users.delete_user(c,other)==1 and await users.delete_user(c,other)==0
-        assert await (await c.execute('SELECT request_id FROM requests WHERE request_id=%s',(rid,))).fetchone() is None
-        assert await (await c.execute('SELECT message_id FROM messages WHERE request_id=%s',(rid,))).fetchone() is None
+        assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(other,))).fetchone() is None
         assert await users.load_people(c,[other])==[dict(user_id=other,user_name=None,first_name=None,last_name=None)]
 
 
@@ -170,11 +168,11 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
         assert await meetings.delete_meeting(c,first)==1 and await meetings.delete_meeting(c,first)==0
         history=await load('utils.db.tasks').load_task_history(c,task)
         assert history[0]['meeting_id']==first and history[0]['source_meeting_title'] is None
-        rid=await load('utils.db.common').save_request(c,p.user,'tasks/read',{},NOW)
+        await c.execute("INSERT INTO messages (user_id,message_type,message_data,message_ts,error) VALUES (%s,'human',%s,%s,false)",(p.user,'{"type":"human","data":{"content":"synthetic"}}',NOW))
         assert await load('utils.db.organizations').delete_organization(c,org)==1
         assert await meetings.load_organization_meetings(c,org)==[]
         assert await load('utils.db.tasks').count_task_history(c,task)==0
-        assert await (await c.execute('SELECT request_id FROM requests WHERE request_id=%s',(rid,))).fetchone()
+        assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(p.user,))).fetchone()
         assert await load('utils.db.users').check_user(c,p.user)
 
 
@@ -200,9 +198,7 @@ async def test_native_organization_handlers_audit_and_registration_rollback(post
     assert (await call(app,p.user,'organizations/register',{'org_name':name}))[0]==409
     assert (await call(app,p.user,'organizations/read',{'org_id':True}))[0]==422
     async with p.pool.connection() as c:
-        records=await (await c.execute('SELECT request_api_name,request_args FROM requests WHERE user_id=%s ORDER BY request_id',(p.user,))).fetchall()
-        assert len(records)==5 and records[0]['request_args']['org_name']==' '+name.upper()+' '
-        assert records[-1]['request_args']=={'org_id':True}
+        assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(p.user,))).fetchall()==[]
         assert await load('utils.db.members').list_member_positions(c,org)==[dict(user_id=p.user,position='Leader')]
     listed=await call(app,p.user,'organizations/list',{})
     assert listed==(200,{'organizations':[dict(org_id=org,org_name=name,position='Leader')]})
@@ -236,7 +232,7 @@ async def test_native_demotion_transfer_departure_and_account_cascades(postgres)
         assert await load('utils.db.members').list_user_memberships(c,other)==[]
         row=(await load('utils.db.tasks').load_organization_tasks(c,org,task_ids=[public]))[0]
         assert row['assignees']==[] and row['editor']==other
-        assert await (await c.execute('SELECT request_id FROM requests WHERE user_id=%s',(other,))).fetchall()==[]
+        assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(other,))).fetchall()==[]
         assert await load('utils.db.users').load_people(c,[other])==[dict(user_id=other,user_name=None,first_name=None,last_name=None)]
     assert app.state.guards=={}
 
@@ -257,7 +253,7 @@ async def test_native_account_failure_rolls_back_every_org_but_retains_audit(pos
         for org,task in zip(orgs,tasks):
             row=(await load('utils.db.tasks').load_organization_tasks(c,org,task_ids=[task]))[0]
             assert row['assignees']==[other] and await load('utils.db.tasks').count_task_history(c,task)==1
-        assert await (await c.execute("SELECT request_id FROM requests WHERE user_id=%s AND request_api_name='users/delete'",(other,))).fetchone()
+        assert await (await c.execute('SELECT user_id FROM users WHERE user_id=%s',(other,))).fetchone()
     assert app.state.guards=={}
 
 
@@ -279,7 +275,7 @@ async def test_native_pending_chat_rechecks_user_after_account_deleted(postgres,
     status,body=pending.result()
     assert status==422 and set(body)=={'detail'} and app.state.guards=={}
     async with p.pool.connection() as c:
-        assert await (await c.execute('SELECT request_id FROM requests WHERE user_id=%s',(other,))).fetchall()==[]
+        assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(other,))).fetchall()==[]
 
 
 @pytest.mark.information(10)
@@ -401,7 +397,7 @@ async def test_native_task_creation_failure_leaves_no_ownership_row(postgres,mon
     with pytest.raises(RuntimeError):await call(app,p.user,'tasks/create',{'org_id':org,'task_name':'Task'})
     async with p.pool.connection() as c:
         assert await (await c.execute('SELECT task_id FROM tasks WHERE org_id=%s',(org,))).fetchall()==[]
-        assert await (await c.execute("SELECT request_id FROM requests WHERE user_id=%s AND request_api_name='tasks/create'",(p.user,))).fetchone()
+        assert await (await c.execute('SELECT user_id FROM users WHERE user_id=%s',(p.user,))).fetchone()
 
 
 @pytest.mark.information(11)

@@ -10,7 +10,7 @@ from fastapi import Request
 from starlette.exceptions import HTTPException
 from sse_starlette.sse import EventSourceResponse  # The response owns sibling tasks.
 from langchain_core.messages import HumanMessage
-from utils.verify.verify import parse_api_input
+from utils.verify.verify import parse_api_request
 from utils.db.harness_db import load_user_messages, save_messages
 from utils.db.users import check_user
 # Pure history helpers and native construction retain their one-way import boundary.
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 # Parse only the chat contract; provider and history overrides never reach routing.
 async def parse_chat_input(request: Request) -> dict:
-    body = await parse_api_input(request, 'chat')
+    body = await parse_api_request(request, 'chat')
     # The prompt remains unchanged after the nonblank check.
     prompt = body['args'].get('prompt')
     if not isinstance(prompt, str) or not prompt.strip():
@@ -36,7 +36,7 @@ async def parse_chat_input(request: Request) -> dict:
 def lock_user(guards, user_id, request_id):
     if user_id in guards:
         return False
-    guards[user_id] = request_id  # Request recording already committed this identity.
+    guards[user_id] = request_id  # DEPRECATED: Request recording already committed this identity.
     return True
 
 
@@ -75,7 +75,7 @@ async def save_model_response(messages, state, pool):
     # A conversion failure must occur before a connection is borrowed.
     rows = [db_message(message, message_ts) for message in current]
     async with pool.connection() as connection:
-        await save_messages(connection, state['request_id'], rows)
+        await save_messages(connection, state['user_id'], rows)
 
 
 # The sender reports completion only after the producer's final save succeeded.
@@ -207,7 +207,7 @@ async def run_agent(runners, messages, queue, state, pool):
 # Preparation commits accepted input before exposing request-attached generation.
 async def handle_chat(request: Request):
     pool, guards = request.app.state.pool, request.app.state.guards
-    # A partial preparation has no guard ownership until request recording succeeds.
+    # DEPRECATED: A partial preparation has no guard ownership until request recording succeeds.
     state = dict(user_id=None, request_id=None, producer_task=None)
     try:
         # DEPRECATED: Parse failures precede user validation and all database mutations.
@@ -216,7 +216,7 @@ async def handle_chat(request: Request):
         state['user_id'] = parsed['user_id']
         # This prototype checks existence only.
         state['request_id'] = request.state.request_id
-        # Busy requests retain the API record but never save a conversation message.
+        # DEPRECATED: Busy requests retain the API record but never save a conversation message.
         if not lock_user(guards, state['user_id'], state['request_id']):
             raise HTTPException(409, detail='A chat request is already active.')
         state['human_message_id'] = str(state['request_id'])
@@ -224,10 +224,10 @@ async def handle_chat(request: Request):
         # Every message insertion is protected by the same user's guard.
         row = db_message(human, datetime.now(UTC))
         async with pool.connection() as connection:
-            # Account deletion may finish after recording and before guard admission.
+            # DEPRECATED: Account deletion may finish after recording and before guard admission.
             if not await check_user(connection, state['user_id']):
                 raise HTTPException(422, detail='User not found.')
-            await save_messages(connection, state['request_id'], [row])
+            await save_messages(connection, state['user_id'], [row])
         # The initial input must commit before history is read or generation starts.
         async with pool.connection() as connection:
             rows = await load_user_messages(connection, state['user_id'])

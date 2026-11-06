@@ -34,33 +34,26 @@ async def postgres():
                 for user in users:await connection.execute('DELETE FROM users WHERE user_id=%s',(user,))
 
 
-async def record(module,pool,user,api='chat'):
-    async with pool.connection() as connection:
-        request_id=await module.save_request(connection,user,api,{'prompt':'prompt'},datetime.now(UTC))
-    return request_id
-
-
 # Native tests prepare messages before acquiring the caller-owned batch transaction.
-async def save(module,pool,request_id,messages):
+async def save(module,pool,user_id,messages):
     from utils.harness.agent import db_message
     messages=messages if isinstance(messages,list) else [messages]
     message_ts=datetime.now(UTC)
     rows=[db_message(message,message_ts) for message in messages]
     async with pool.connection() as connection:
-        ids=await module.save_messages(connection,request_id,rows)
+        ids=await module.save_messages(connection,user_id,rows)
     return ids
 
 
 async def test_real_roundtrip_and_request_allocation_inversion(postgres,modules,messages):
     db=modules('db');p=postgres
-    a=await record(modules('common'),p.pool,p.user);b=await record(modules('common'),p.pool,p.user)
-    other=await record(modules('common'),p.pool,p.user,'other')
-    request_only=await record(modules('common'),p.pool,p.user)
+    a,b=uuid.uuid4().hex,uuid.uuid4().hex
+    other=await second_user(p)
     turn_b=[messages.HumanMessage(content='B',id=str(b)),messages.AIMessage(content='B answer')]
     turn_a=[messages.HumanMessage(content='A',id=str(a)),messages.AIMessage(content='A answer')]
-    await save(db,p.pool,b,turn_b)
+    await save(db,p.pool,p.user,turn_b)
     await save(db,p.pool,other,messages.HumanMessage(content='excluded'))
-    await save(db,p.pool,a,turn_a)
+    await save(db,p.pool,p.user,turn_a)
     async with p.pool.connection() as connection:
         assert await modules('users').check_user(connection,p.user)
         assert not await modules('users').check_user(connection,-1)
@@ -68,14 +61,14 @@ async def test_real_roundtrip_and_request_allocation_inversion(postgres,modules,
     restored=modules('agent').restore_history(rows)
     assert [x.content for x in restored]==['B','B answer','A','A answer']
     assert [r['message_id'] for r in rows]==sorted(r['message_id'] for r in rows)
-    assert all(r['request_id']!=request_only for r in rows)
+    assert all(r['user_id']==p.user for r in rows)
     assert [x.content for x in modules('agent').select_current_messages(restored,str(a))]==['A answer']
 
 
 async def test_real_batch_failure_keeps_committed_input(postgres,modules,messages,monkeypatch):
     import psycopg
-    db=modules('db');p=postgres;rid=await record(modules('common'),p.pool,p.user)
-    await save(db,p.pool,rid,messages.HumanMessage(content='input',id=str(rid)))
+    db=modules('db');p=postgres;rid=uuid.uuid4().hex
+    await save(db,p.pool,p.user,messages.HumanMessage(content='input',id=str(rid)))
     conversion=modules('agent');original=conversion.db_message
     def invalid_second(msg,ts):
         row=original(msg,ts)
@@ -83,12 +76,10 @@ async def test_real_batch_failure_keeps_committed_input(postgres,modules,message
         return row
     monkeypatch.setattr(conversion,'db_message',invalid_second)
     with pytest.raises(psycopg.IntegrityError):
-        await save(db,p.pool,rid,[messages.AIMessage(content='first'),messages.AIMessage(content='second')])
+        await save(db,p.pool,p.user,[messages.AIMessage(content='first'),messages.AIMessage(content='second')])
     async with p.pool.connection() as connection:
         rows=await db.load_user_messages(connection,p.user)
-    async with p.pool.connection() as connection:
-        request=await (await connection.execute('SELECT request_id FROM requests WHERE request_id=%s',(rid,))).fetchone()
-    assert request and len(rows)==1 and rows[0]['message_type']=='human'
+    assert len(rows)==1 and rows[0]['message_type']=='human'
 
 
 async def create_organization(p,position='Executive'):
@@ -128,11 +119,11 @@ async def test_leader_demotion_leaves_position_check_to_api(postgres):
     assert row['position']=='Member'
 
 
-async def test_request_cascade_removes_messages(postgres,modules,messages):
-    db=modules('db');p=postgres;rid=await record(modules('common'),p.pool,p.user)
-    ids=await save(db,p.pool,rid,messages.HumanMessage(content='x'))
+async def test_user_cascade_removes_messages(postgres,modules,messages):
+    db=modules('db');p=postgres;rid=uuid.uuid4().hex
+    ids=await save(db,p.pool,p.user,messages.HumanMessage(content='x'))
     async with p.pool.connection() as c:
-        await c.execute('DELETE FROM requests WHERE request_id=%s',(rid,))
+        await c.execute('DELETE FROM users WHERE user_id=%s',(p.user,))
         row=await (await c.execute('SELECT message_id FROM messages WHERE message_id=%s',(ids[0],))).fetchone()
         assert row is None
 
@@ -154,11 +145,8 @@ async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,
         rows=await db.load_user_messages(connection,p.user)
     restored=modules('agent').restore_history(rows)
     assert [m.text for m in restored]==['stored question','stored answer']
-    # Request-only input must remain outside the conversation history.
-    async with p.pool.connection() as c:
-        records=await (await c.execute('SELECT request_args FROM requests WHERE user_id=%s ORDER BY request_id',
-            (p.user,))).fetchall()
-    assert records==[{'request_args':{'prompt':'stored question'}},{'request_args':{'prompt':' '}}]
+    # DEPRECATED: Request-only input must remain outside the conversation history.
+    assert all(row['user_id']==p.user for row in rows)
 
 
 async def second_user(p):
@@ -190,8 +178,7 @@ async def test_reassignment_checks_membership_without_position_trigger(postgres,
 
 async def test_user_filter_excludes_other_conversation(postgres,modules,messages):
     p=postgres;db=modules('db');other=await second_user(p)
-    rid=await record(modules('common'),p.pool,other)
-    await save(db,p.pool,rid,messages.HumanMessage(content='other user'))
+    await save(db,p.pool,other,messages.HumanMessage(content='other user'))
     async with p.pool.connection() as connection:
         assert await db.load_user_messages(connection,p.user)==[]
         assert len(await db.load_user_messages(connection,other))==1

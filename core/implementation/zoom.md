@@ -2,6 +2,8 @@
 
 ## Scope and authority
 
+User-approved Marketplace testing extension (2026-11-06): a callback with code and no state exchanges the code and persists credentials for the existing Ingenious user selected by server-only ZOOM_TEST_USER_ID. There is no default; this deployment explicitly selects user 1. Callbacks carrying state retain the iOS forwarding contract. This supersedes the earlier callback-only forwarding/no-SQL restriction for the code-only branch. No frontend implementation or schema change is added.
+
 Implement the agreed Zoom account connection and internal access check. This plan extends the current backend with GET /oauth/zoom/callback, POST /zoom/connect, and a credentials table. Account connection means connecting an existing Zoom account, not creating a Zoom or Ingenious user.
 
 The decisions confirmed during the Zoom design discussion govern this extension. They replace the earlier exclusion of Zoom connection APIs in [information_description.md](information_description.md) and the environment-only credential rule only for user-issued OAuth tokens. Zoom app credentials remain environment-only. [Request parsing and logging](request_logging.md) removes Requests, gives Messages direct user ownership, and replaces request auditing with metadata-only logging. With Credentials added, the resulting schema has eight tables. Other organization, meeting, task, and chat contracts remain unchanged.
@@ -16,7 +18,7 @@ This document is an implementation plan, not a claim that connection or refresh 
 | --- | --- |
 | core/main.py | Register the two routes; lifespan owns a shared Zoom HTTP client; retain existing pool and error formatting |
 | core/handlers/zoom.py | handle_zoom_callback and handle_connect_zoom; frontend-facing validation, callback redirects, and connection orchestration |
-| core/utils/zoom.py | exchange_zoom_code, refresh_zoom_tokens, load_zoom_user_id, and check_zoom_access; fixed Zoom endpoints, controlled upstream failures, refresh reasoning, and caller-owned database transactions |
+| core/utils/zoom.py | exchange_zoom_code, refresh_zoom_tokens, load_zoom_user_id, check_zoom_access, and connect_zoom; fixed Zoom endpoints, controlled upstream failures, refresh reasoning, and caller-owned database transactions |
 | core/utils/db/credentials.py | load_credential, lock_issuer_credentials, upsert_credential, update_issuer_credentials, and delete_issuer_credentials; parameterized SQL only |
 | core/utils/verify/verify.py | parse_api_request with common envelope/user validation and metadata-only request logging |
 | core/db/create.sql | Declare credentials and its shared-identity index after users exists |
@@ -25,7 +27,7 @@ This document is an implementation plan, not a claim that connection or refresh 
 | core/API usage.md | Document callback and connect contracts when implemented; no access-check endpoint |
 | core/README.md | Document environment-variable names and Zoom callback configuration when implemented |
 
-Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user, utils.db.common.save_request through the shared verifier, and main.process_api_http_error. Add no parser or error formatter for this feature.
+Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Add no additional parser or error formatter for this feature.
 
 ## Configuration and frontend boundary
 
@@ -34,6 +36,7 @@ Use the existing namespace-package layout without __init__.py or re-exports. Dat
 | ZOOM_CLIENT_ID | Zoom application's client ID |
 | ZOOM_CLIENT_SECRET | Backend-only Zoom application's client secret |
 | ZOOM_REDIRECT_URL | Full HTTPS backend callback URL, with path /oauth/zoom/callback |
+| ZOOM_TEST_USER_ID | Optional server-only existing Ingenious user ID for code-only Marketplace testing; no default |
 
 The existing launcher exports these settings; application code never reads .env. Validate required settings before making an exchange or refresh request. Missing or invalid backend configuration produces a fixed generic 500 without exposing settings. Chat startup does not require Zoom credentials to be configured.
 
@@ -107,7 +110,7 @@ Follow [request_logging.md](request_logging.md): replace parse_api_input with pa
 
 For the fixed backend-supplied request_api_name zoom/connect, log only the generated request ID, operation, verified user ID, and arrival timestamp. Return the original args in memory for handler validation and exchange. Never log the authorization code, arbitrary extra fields, or frontend state. The same metadata-only rule applies to other frontend APIs; no Zoom-only audit exception or save_request call remains. Invalid codes may produce controlled error logs but never a Requests row.
 
-The GET callback does not use this verifier: it has no Ingenious actor ID and carries credentials in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. Future Zoom webhooks use their own signature-first parser/logging workflow, not the frontend envelope parser.
+The GET callback does not use this verifier: its state branch has no Ingenious actor ID, its code-only branch uses the configured test actor, and its code is carried in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. Future Zoom webhooks use their own signature-first parser/logging workflow, not the frontend envelope parser.
 
 ### lifespan and route registration — core/main.py
 
@@ -161,9 +164,9 @@ Exchange an authorization code for its initial token pair.
 
 - **Inputs:** client; code: authorization-code string. Read ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET, and ZOOM_REDIRECT_URL from the environment.
 - **Modifies:** POST https://zoom.us/oauth/token with HTTP Basic client authentication and application/x-www-form-urlencoded data containing grant_type=authorization_code, code, and redirect_uri. Put the code in the form body, never query parameters. Capture datetime.now(UTC) immediately before the request for conservative expiry calculation. No database work.
-- **Output:** Internal tokens dictionary on a well-formed successful response. Require nonempty token strings and a positive integer expires_in, excluding Boolean. Set access_token_expires_at to the captured time plus I expires_in seconds. Ignore unused scope, token_type, and api_url fields; never retain the raw response or decode token internals.
+- **Output:** Internal tokens dictionary on a well-formed successful response. Require nonempty token strings and a positive integer expires_in, excluding Boolean. Set access_token_expires_at to the captured time plus expires_in seconds. Ignore unused scope, token_type, and api_url fields; never retain the raw response or decode token internals.
 
-Invalid/expired code returns controlled 422. Invalid app credentials and configuration failures are backend errors. Transport/unusable-response failures return 502; timeout returns 504. Cancellation propagates. The connection handler owns identity lookup and credential persistence after this function succeeds.
+Use the exact OAuth token error classification below: code rejection returns 422 only for its accepted response match; client/request configuration errors return controlled 500, unmatched failures return 502, and timeout returns 504. Preserve existing credentials on all exchange failures. Cancellation propagates. The connection handler owns identity lookup and credential persistence after this function succeeds.
 
 ### refresh_zoom_tokens — core/utils/zoom.py
 
@@ -171,9 +174,39 @@ Exchange the stored refresh token for a renewed token pair.
 
 - **Inputs:** client; refresh_token: stored refresh-token string. Read ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET from the environment; no redirect URI is needed.
 - **Modifies:** POST https://zoom.us/oauth/token with HTTP Basic client authentication and application/x-www-form-urlencoded data containing grant_type=refresh_token and refresh_token. Put the token in the form body, never query parameters. Capture datetime.now(UTC) immediately before the request. No database work or profile lookup.
-- **Output:** Internal tokens dictionary with the same validation and expiration calculation specified for exchange_zoom_code. A definitively invalid/expired/revoked refresh grant returns None to check_zoom_access, which owns committed shared deletion and the eventual 403. Identify rejection from Zoom's documented structured OAuth error, not any arbitrary 400/401/403 or substring search in raw error prose. Invalid app credentials and configuration failures are backend errors; provider permission errors, rate limits, and service failures must not trigger deletion. Transport/unusable-response failures return 502; timeout returns 504. Cancellation propagates.
+- **Output:** Internal tokens dictionary with the same validation and expiration calculation specified for exchange_zoom_code. Return None only for the two explicitly accepted refresh-rejection matches in the OAuth token error classification below. check_zoom_access owns committed shared deletion and the eventual 403. Client/request configuration failures return controlled 500; unmatched responses and transport failures return 502; timeouts return 504. These failures preserve credentials. Cancellation propagates.
 
 Both functions require the approved response's access token, refresh token, and expires_in. A missing refresh token is an unusable upstream response, not permission to save a partial pair. A successful refresh saves all three token fields even if the refresh-token string is unchanged. Keep the two protocol functions direct; do not retain a grant_type-dispatching request_zoom_tokens wrapper.
+
+## OAuth token error classification
+
+Apply this mapping only to responses from POST https://zoom.us/oauth/token. Evaluate the HTTP status and the exact top-level JSON fields together, using the known operation (code exchange or refresh). Parse a JSON object; do not coerce types, normalize case, search substrings, or infer rejection from HTTP status alone. The first matching row below wins.
+
+| Upstream status and JSON match | exchange_zoom_code | refresh_zoom_tokens |
+| --- | --- | --- |
+| 400 and error is the string invalid_grant | Raise controlled 422: Zoom authorization code is invalid or expired. | Return None; check_zoom_access commits shared deletion, then raises authorization-required 403 |
+| 401 and error is invalid_request and reason is exactly Invalid Token! | Raise controlled 502: Unable to communicate with Zoom. | Return None; caller commits shared deletion, then raises 403 |
+| 400 or 401 and error is one of invalid_client, unauthorized_client, unsupported_grant_type, invalid_scope | Raise controlled 500: Internal server error. Preserve credentials | Same |
+| Other 400 or 401 responses whose error is invalid_request | Raise controlled 500: Internal server error. Preserve credentials | Same |
+| Any unmatched response, including other statuses, numeric-only errors, malformed JSON/non-object bodies, and malformed successful token data | Raise controlled 502: Unable to communicate with Zoom. Preserve credentials | Same |
+| Network timeout | Raise controlled 504: Zoom request timed out. Preserve credentials | Same |
+| Other transport failure | Raise controlled 502: Unable to communicate with Zoom. Preserve credentials | Same |
+
+Only a valid token success response returns tokens. A JSON error body with HTTP 200 is malformed success data, not an invalid-grant deletion signal. HTTP 403, 429, or 5xx with an invalid_grant body still uses the 502 fallback. HTTP 401 with invalid_grant is also unmatched: the approved invalid_grant rule requires HTTP 400. Cancellation propagates without classification.
+
+Representative accepted matches:
+
+- Code exchange: HTTP 400 with {"error":"invalid_grant","reason":"Invalid authorization code"} returns 422. For invalid_grant at HTTP 400, reason is not part of the match and may be absent; the operation determines whether the grant was a code or a refresh token.
+- Refresh: HTTP 400 with {"error":"invalid_grant","reason":"Invalid Token!"} returns None.
+- Refresh: HTTP 401 with {"error":"invalid_request","reason":"Invalid Token!"} returns None. This legacy Zoom response requires the exact reason string as well as the error and status. The same body during code exchange returns 502.
+- Either operation: HTTP 401 with {"error":"invalid_client"} returns controlled 500.
+- Either operation: HTTP 400 with {"code":4711} or {"code":4737} returns controlled 502 and never authorizes deletion.
+
+The numeric OAuth error table describes meanings but does not establish a complete response-matching contract. Do not infer rejection from a numeric value in code, error, reason, or another field, or parse an error number from provider prose. Numeric-only responses remain unknown until their wire contract is separately verified. This includes 4711 (scope mismatch) and 4737 (missing authentication), even though the latter's guidance recommends reauthorization. Nonmatching fields do not create extra aliases for the accepted error strings.
+
+These are backend-owned classifications. Never return or log the provider body, reason, error_description, authorization code, or token. Use only the existing fixed HTTP explanations and numeric/class metadata. The destructive refresh outcomes still require the actor's current locked credential and commit-before-403 behavior specified above; classification itself does not perform SQL.
+
+Sources: [Zoom-maintained OAuth error guidance](https://github.com/zoom/skills/blob/main/skills/rest-api/concepts/authentication-flows.md), [Zoom confirmation of the HTTP 401 invalid_request/Invalid Token! refresh response](https://devforum.zoom.us/t/invalid-token-when-trying-to-refresh-token-to-get-a-new-access-token-refresh-token-pair/41813), and [Zoom numeric error table](https://developers.zoom.us/docs/integrations/oauth-error-messages/). The mapping is the approved MVP contract, not a claim that these sources enumerate every response Zoom can return.
 
 ### load_zoom_user_id — core/utils/zoom.py
 
@@ -199,16 +232,20 @@ The caller owns its resource request and the one retry; check_zoom_access neithe
 
 ### handle_zoom_callback — GET /oauth/zoom/callback
 
-- **Inputs:** request only. Successful query parameters: nonempty code and state strings. Denial query parameters: error=access_denied and nonempty state. No JSON envelope, user_id, or frontend-selected redirect destination.
-- **Modifies:** Generate local correlation metadata and log only the fixed callback operation. No SQL, token exchange, or HTTP call to Zoom. Read and validate query values inside the handler. Reject ambiguous repeated protocol parameters and success/error mixtures with controlled 422. Ignore unneeded provider error-description fields rather than forwarding them. Construct the fixed iOS callback with urllib.parse.urlencode, not query-string concatenation.
-- **Output:** 302 RedirectResponse with Location ingenious://oauth/zoom/callback?code=<encoded code>&state=<encoded state> on success. For denied access, redirect to that same fixed URI with error=access_denied and state. Missing/invalid protocol values or unsupported error variants return 422 with detail Invalid Zoom authorization callback. Add Cache-Control: no-store and Referrer-Policy: no-referrer. No HTML callback page is required.
+- **Inputs:** Request only. With state present, require the existing nonempty code/state success pair or access_denied/state denial pair. With state absent, require a nonblank code and no error. Repeated protocol parameters, empty state, mixed success/error, or denial without state return controlled 422. Ignore unused provider fields; frontend user_id never selects the test owner.
+- **Modifies:** Generate correlation metadata and log only the fixed callback operation. With state present, perform no SQL or Zoom request: forward encoded protocol values to the fixed iOS URI. With state absent, parse ZOOM_TEST_USER_ID as a PostgreSQL-range integer, verify that user in a short read connection, then call connect_zoom using the lifespan pool/client, configured user, and original code. Do not construct a frontend envelope or log the code.
+- **Output:** State branch returns the existing encoded 302 to ingenious://oauth/zoom/callback. Code-only branch returns empty 204 after credentials commit, without Location. Add no-store/no-referrer headers to both normal outcomes. Invalid callback returns 422 with Invalid Zoom authorization callback.; missing/malformed/out-of-range test configuration returns generic 500; unknown configured user returns User not found. 422 before exchange. Provider errors and cancellation propagate through the existing controlled boundaries.
 
-This route forwards state; only the iOS application compares it with its pending attempt. The backend does not treat the callback itself as proof of Ingenious user identity and does not echo arbitrary query parameters.
+ZOOM_TEST_USER_ID is an explicit test-only mapping, not authentication or per-tester identity isolation. Each successful code-only authorization may replace that test user's previous Zoom association. Only use this branch while intentionally testing that shared Ingenious account. An absent setting disables successful code-only connection; supplying an empty state cannot bypass the stateful contract.
+
+### connect_zoom — core/utils/zoom.py
+
+Shared connection orchestration used by the callback and POST handler. Inputs: pool, client, existing user_id, original code. Exchange the code and verify /users/me before opening the write transaction. Then lock the verified identity group, upsert the actor, and update shared tokens in the same connection context. Commit before returning None. Preserve created_at, rollback behavior, precise actor-foreign-key translation, controlled provider failures, and cancellation. The callers validate their own user source and code; this helper neither parses HTTP nor returns a response.
 
 ### handle_connect_zoom — POST /zoom/connect
 
 - **Inputs:** request only. Shared JSON envelope user_id: integer, args: object. args.code must be a nonempty string with non-whitespace content; preserve its value for exchange. No issuer, issuer_user_id, tokens, client configuration, redirect URI, or state is accepted as connection authority.
-- **Modifies:** Await parse_api_request(request, zoom/connect), which verifies the user and logs safe request metadata without args. Validate code. Call exchange_zoom_code, then load_zoom_user_id without an application guard or open database transaction. In one action connection, lock_issuer_credentials for that verified identity, upsert_credential for the actor, and then update_issuer_credentials for the identity. Commit before returning. Failed exchange or identity lookup performs no local credential mutation. Reconnection preserves the actor row's created_at and the first-connection times of all matching users. Concurrent authorization before the identity is locked remains the accepted MVP limitation.
+- **Modifies:** Await parse_api_request(request, zoom/connect), which verifies the user and logs safe request metadata without args. Validate code. Call connect_zoom with the pool/client, verified actor, and original code; it owns the shared exchange, identity lookup, and credential transaction. Return only after it commits. Failed exchange or identity lookup performs no local credential mutation. Reconnection preserves the actor row's created_at and the first-connection times of all matching users. Concurrent authorization before the identity is locked remains the accepted MVP limitation.
 - **Output:** Empty 204 after successful commit. The response never contains tokens, the authorization code, a profile, or a credential row. Failures use the shared controlled detail response.
 
 ## HTTP responses and frontend behavior
@@ -225,13 +262,15 @@ This route forwards state; only the iOS application compares it with its pending
 | Actor deleted before credential persistence | 422 | detail: User not found. |
 | Upstream service/transport failure or unusable response | 502 | detail: Unable to communicate with Zoom. |
 | Upstream timeout | 504 | detail: Zoom request timed out. |
-| Missing backend configuration or unexpected internal failure | 500 | detail: Internal server error. |
+| Missing backend configuration, classified OAuth client/request configuration error, or unexpected internal failure | 500 | detail: Internal server error. |
 
 Error JSON contains only a string detail. The frontend starts or restarts Zoom authorization for 403 with the exact explanation Zoom authorization required. It offers a new authorization attempt after an invalid code. A 502/504 is an operation failure, not evidence that the user must authorize again. Keep callback denial in the app flow rather than calling /zoom/connect with an absent code. No duplicate-Zoom-account 409 remains in this design.
 
 The calling future Zoom operation owns its normal success response. check_zoom_access does not return a standalone success status or send an access token to the frontend.
 
 ## Implementation order and verification
+
+Complete the request-logging conversion in [request_logging.md](request_logging.md) before enabling Zoom connection: replace frontend parser call sites, remove request persistence, give Messages direct user ownership, update chat saves/history and account deletion, apply the reviewed existing-database conversion, and update the existing regressions. Renaming parse_api_input alone is insufficient. The implementation steps below build on that completed prerequisite.
 
 | Step | Work | Completion condition |
 | --- | --- | --- |

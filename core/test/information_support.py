@@ -51,7 +51,6 @@ APIS=[
  (11,'meetings','handle_delete_meeting','meetings/delete',204,{'org_id':11,'meeting_id':31}),
 ]
 SQL={
- 'common':(1,{'save_request':(7,'tasks/read',{'task_id':21},NOW)}),
  'users':(1,{'check_user':(7,), 'load_people':([7,8],), 'delete_user':(7,)}),
  'organizations':(2,{'get_organization':(11,), 'lock_organization':(11,), 'list_user_organizations':(7,),
   'find_organization':('club',), 'list_all_organizations':(), 'list_user_led_organizations':(7,),
@@ -115,12 +114,12 @@ class Endpoint:
         self.app.add_api_route('/'+api[3],getattr(self.module,api[2]),methods=['POST'],status_code=api[4])
         self.monkeypatch=monkeypatch
         async def parse(request,api_name):
-            self.calls.append(('parse_api_input',(request,api_name),{}))
+            self.calls.append(('parse_api_request',(request,api_name),{}))
             assert api_name==api[3]
             request.state.request_id=41
             body=await request.json()
             return {'user_id':body['user_id'],'args':body['args']}
-        patch_dependency(monkeypatch,self.module,'parse_api_input',parse)
+        patch_dependency(monkeypatch,self.module,'parse_api_request',parse)
         names=set().union(*(set(functions) for _,functions in SQL.values())) | {
           'require_task','require_meeting','validate_assignees','visibility_effects','change_task_field',
           'remove_user_assignments','remove_membership','load_meeting_summary','filter_not_applied'}

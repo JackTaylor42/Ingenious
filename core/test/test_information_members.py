@@ -41,7 +41,7 @@ async def test_role_target_matrix(route,target,requested,status,monkeypatch):
 async def test_role_enum_and_self_target(route,position,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route))
     status,_=await endpoint.invoke({'org_id':11,'member_user_id':8,'position':position})
-    assert status==422 and endpoint.names()==['parse_api_input']
+    assert status==422 and endpoint.names()==['parse_api_request']
     status,_=await endpoint.invoke({'org_id':11,'member_user_id':7,'position':'Member'})
     assert status==422 and not endpoint.named('update_member_role')
 
