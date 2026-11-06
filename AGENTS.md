@@ -48,3 +48,7 @@ These explicit user-approved decisions govern the current core/ chat prototype a
 * **User-provisioned key files:** the coding agent may load core/.env through core/bin/source.sh or core/bin/start.sh to run authorized backend commands and tests. Loading for execution is permitted; inspecting, searching, diffing, or displaying credential-file contents or resolved secret values is prohibited. Do not print credential-bearing environment values or enable shell tracing while loading credentials. Presence checks may report set/empty status only. The user provisions keys; application runtime reads them from its environment. Keep runner configuration limited to environment-variable names.
 
 All other style, secrets, dependency provisioning, bare-metal deployment, and proof-of-concept limits continue to apply. No tests or industrial hardening are added by reconciling these decisions.
+
+## User-approved frontend exception
+
+* **frontend/:** holds the native SwiftUI iOS 26 app for the meeting, task, organization and chat screens. This supersedes "There is no UI/UX in scope" and "No frontend screens or UI implementation are added" for frontend/ only; core/ remains backend only. The app calls the core/ APIs directly. Because the prototype backend doesn't authenticate callers, its sign-in screen only chooses the server address and the user_id every request carries.
