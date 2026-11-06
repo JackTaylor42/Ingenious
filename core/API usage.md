@@ -1,0 +1,1078 @@
+# API usage
+
+### Common request format
+
+Send `Content-Type: application/json`. The following structures describe fields and types, not sample values. Quoted type labels stand for values of that type. `string: a | b` lists permitted string values; `T | null` allows JSON null. An array containing one type/object template describes every element and may be empty. `T[]` is shorthand for an array of `T`. Fields are required unless marked optional or conditionally present. Optional fields may be omitted; this does not make them nullable.
+
+Every endpoint's input below shows the complete request envelope:
+
+```json
+{
+  "user_id": "integer",
+  "args": "object (endpoint-specific fields)"
+}
+```
+
+`user_id` identifies the acting account, which must already exist. It is separate from target member or assignee IDs inside `args`. This prototype checks account existence; it does not authenticate callers. `args` must be an object, including `{}` for APIs with no endpoint arguments.
+
+Account, organization, meeting, and task IDs are JSON integers in the range −2147483648 through 2147483647; booleans and numeric strings are rejected. Zoom meeting numbers are returned as 64-bit integers. Dates use the exact string format `YYYY-MM-DD`. Timestamps include timezone information. An empty array means a collection is available but empty; `null` means unavailable or absent where specified.
+
+A valid envelope from an existing account is recorded before endpoint-specific validation. A rejected operation can retain its Request record while leaving domain data unchanged. Malformed JSON, invalid envelopes, unknown callers, and values that cannot be recorded as JSONB retain no Request. Information APIs do not create chat Messages. Successful account deletion removes that account's Requests and Messages.
+
+### Access, changes, and errors
+
+Organization-owned endpoints use the caller's current database membership and role. `Member` and `Executive` are membership roles; `Leader` identifies the organization's current leader, whose stored membership is Executive. Executive authority below includes both Executives and the Leader. A task or meeting must belong to the supplied `org_id`. Visibility `all` permits organization members; `executives` permits only Executives and the Leader. Task visibility is independent of meeting visibility.
+
+Task reads use the snapshot with the highest `task_history_id`. Its visibility controls access to the entire history, including older snapshots. Changes append complete snapshots, and manual changes identify the acting account as editor. Completed tasks remain editable. Multi-record mutations are atomic: all their domain changes commit together or none do. Previews write no domain changes and do not reserve a later outcome; application recomputes effects from current state.
+
+Successful Information reads and previews return HTTP 200. Organization and task creation return HTTP 201. Other Information mutations return HTTP 204 with no response body. Errors return this JSON structure:
+
+```json
+{
+  "detail": "string"
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Malformed JSON. |
+| 422 | Missing or invalid inputs, unknown caller, unavailable resources, insufficient authority, or ineligible assignees. |
+| 409 | Duplicate membership/name, unchanged value, assignment conflict, unmet leadership/demotion prerequisite, or an occupied user guard. |
+| 500 | Unexpected failure; the response detail is `Internal server error.` |
+| 503 | Database connection unavailability for Information endpoints; the detail is `Database is unavailable.` |
+
+Missing and inaccessible meetings/tasks share HTTP 422 with `Requested item is unavailable.`. Invalid assignment changes such as overlapping add/remove arrays or two empty arrays also return 422. Unknown URL routes retain the framework's routing behavior. Chat's errors after streaming starts use the SSE events described below.
+
+### Shared response objects
+
+**Person**
+
+```json
+{
+  "user_id": "integer",
+  "user_name": "string | null",
+  "first_name": "string | null",
+  "last_name": "string | null"
+}
+```
+
+Historical users retain their IDs after account deletion; unavailable names are `null`. Person arrays sort by first name, last name, then username ascending. Missing users follow existing users, sorted by ID. Organization roster entries have non-null names, add `position`, and use their endpoint's roster order.
+
+**Diagnostic**
+
+```json
+{
+  "task_id": "integer | null",
+  "task_name": "string | null",
+  "message": "string"
+}
+```
+
+`Person | null` and `Diagnostic[] | null` below refer to these object structures. Other nested objects and arrays are expanded directly in each output.
+
+### POST /chat
+
+**Successful status:** HTTP 200, `text/event-stream`.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "prompt": "string (nonblank)"
+  }
+}
+```
+
+**Output — SSE event structures**
+
+The response is an SSE stream. This object catalogs event names and their typed `data` payloads; it is not a JSON response envelope. Ordinary text events have no explicit event name (the SSE default is `message`). `done.data` is JSON; text and error data are strings.
+
+```json
+{
+  "message": {
+    "data": "string (assistant text)"
+  },
+  "error": {
+    "data": "string (controlled explanation)"
+  },
+  "done": {
+    "data": {
+      "error": "boolean"
+    }
+  }
+}
+```
+
+`done.data.error` is false after the final response is saved, or true after a stream error. An error event is followed by a done event. Leading/trailing prompt whitespace is retained. Later calls with the same user reuse saved conversation history across organization memberships; provider/model selection comes from backend configuration.
+
+Before streaming, malformed JSON returns 400, invalid input or an unknown account returns 422, and a busy per-user guard returns 409. A valid envelope is recorded before prompt validation and guard acquisition, so a rejected prompt or busy call retains a Request without adding a Message. Chat and account deletion share that guard. Chat rechecks account existence after admission so a request prepared before account deletion cannot start generation afterward.
+
+### Organization APIs
+
+#### POST /organizations/read
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "org_name": "string",
+  "people_count": "integer",
+  "people": [
+    {
+      "user_id": "integer",
+      "user_name": "string",
+      "first_name": "string",
+      "last_name": "string",
+      "position": "string: Member | Executive | Leader"
+    }
+  ]
+}
+```
+
+Require current membership. Return the complete current roster so Organization, People, and assignment selection can share this read. The frontend can search the loaded roster and derive which management controls to display.
+
+**Order:** Leader first, then Executive, then Member. Within each group, first_name ascending, last_name ascending, then user_name ascending. The final tie-breaker is username, not user ID.
+
+#### POST /organizations/list
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {}
+}
+```
+
+**Output**
+
+```json
+{
+  "organizations": [
+    {
+      "org_id": "integer",
+      "org_name": "string",
+      "position": "string: Member | Executive | Leader"
+    }
+  ]
+}
+```
+
+Return only organizations with a current membership for the caller. No memberships is a successful empty array. The frontend is assumed to know the selected org_id when calling other APIs; it may obtain IDs through this list or organization search.
+
+**Order:** organizations where the caller is Leader first, then Executive, then Member. Within each group, org_name ascending. Unique organization names resolve name ties.
+
+#### POST /organizations/search
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "query": "string"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "found": "boolean",
+  "organizations": [
+    {
+      "org_id": "integer",
+      "org_name": "string"
+    }
+  ]
+}
+```
+
+Normalize the query by stripping surrounding whitespace and converting it to lowercase. Search all existing organizations, not only the caller's memberships. An exact match returns found true and exactly one organization. No exact match returns found false and every existing organization, ordered as below. If none exist, that array is empty. No match is a successful read, not an error. An empty normalized query follows the same exact-match rule and otherwise returns all organizations.
+
+**Order:** org_name ascending.
+
+#### POST /organizations/register
+
+**Successful status:** HTTP 201.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_name": "string (nonblank)"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "org_id": "integer",
+  "org_name": "string"
+}
+```
+
+Any existing caller may create an organization. Strip surrounding whitespace, lowercase the name, reject a blank name, and enforce uniqueness. Create the organization with the caller as its required Leader and create that caller's Executive membership in the same transaction. Do not use a placeholder or absent Leader.
+
+**Order:** no collection.
+
+#### POST /organizations/add-member
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+For this MVP, any existing caller may join any existing organization as a Member. The caller can add only themselves; there is no member_user_id argument, invitation, approval, or executive-authority requirement. Never overwrite an existing membership or change its position.
+
+An existing membership is HTTP 409 with detail reading “Already a member of this organization”. A missing organization is HTTP 422 with detail reading “Organization does not exist”.
+
+**Order:** no collection.
+
+#### POST /organizations/member-role-preview
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "member_user_id": "integer",
+    "position": "string: Member | Executive"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "removed_assignment": [
+    {
+      "task_id": "integer",
+      "task_name": "string",
+      "task_status": "string: incomplete | complete",
+      "task_visibility": "string: all | executives"
+    }
+  ]
+}
+```
+
+Only the current Leader may preview another member's role change. Apply the same target and role rules as the modifying API. Demotion lists current executives-only task assignments that would be removed, including completed tasks. Use each task's latest snapshot. Promotion or a change with no assignment removals returns an empty array. No memberships or snapshots are changed.
+
+**Order:** task_id ascending.
+
+#### POST /organizations/member-role
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "member_user_id": "integer",
+    "position": "string: Member | Executive"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader may change another current member's role. This API cannot assign the derived Leader role or demote the current Leader. An unchanged role is a conflict, with an explanation that the member already has the submitted role.
+
+On demotion, remove that person from current executives-only task assignments, including completed tasks. Append one complete snapshot for each affected task, with the caller as editor. Preserve Everyone-visible assignments. Promotion restores no previously removed assignments. Save the membership change and all task changes together.
+
+**Order:** no collection.
+
+#### POST /organizations/transfer-leadership
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "new_leader_user_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader may transfer leadership. The recipient must be another current member. Promote a Member recipient to Executive when necessary, change the organization's leader, and retain the former Leader as an Executive. Save these changes together. Task assignments are preserved. Transferring leadership to oneself is a conflict.
+
+**Order:** no collection.
+
+#### POST /organizations/remove-member
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "member_user_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+The current Leader or Executives may remove an ordinary Member. An Executive must first be demoted; the Leader cannot be removed. A nonexistent membership is an error, not successful removal.
+
+Remove the target from all current task assignments in this organization, including completed tasks and both visibility levels. Append one complete snapshot per affected task, with the caller as editor, preserving visibility and other task fields. Remove the membership in the same transaction.
+
+Preserve the user account, chat history, old snapshots, registered meetings, and memberships in other organizations.
+
+**Order:** no collection.
+
+#### POST /organizations/leave
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+The caller leaves their own membership; no target user ID is accepted. Members and Executives may leave. A Leader must first transfer leadership. A caller who is not a member receives an error.
+
+Remove the caller from all current task assignments in this organization, including completed tasks. Append one complete snapshot per affected task, with the caller as editor. Preserve visibility and other task fields. Remove the membership in that same transaction.
+
+Preserve the account, chat history, historical snapshots, registered meetings, and memberships elsewhere. This defines backend departure behavior beyond the frontend document's previously unspecified completion flow.
+
+**Order:** no collection.
+
+#### POST /organizations/delete
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader may permanently delete the organization. Delete its memberships, meetings, tasks, and task histories together. Preserve user accounts, their user-owned Requests and Messages, other organization memberships, and other organizations' data. A missing organization is an error. There is no soft deletion or restoration API.
+
+**Order:** no collection.
+
+### Meeting APIs
+
+#### POST /meetings/list
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "meetings": [
+    {
+      "meeting_id": "integer",
+      "meeting_title": "string",
+      "meeting_time": "string (timestamp with timezone)",
+      "meeting_visibility": "string: all | executives",
+      "has_happened": "boolean",
+      "transcript_status": "string: pending | ready | error",
+      "summary_status": "string: pending | ready | error",
+      "registered_by": {
+        "user_id": "integer",
+        "user_name": "string | null",
+        "first_name": "string | null",
+        "last_name": "string | null"
+      }
+    }
+  ]
+}
+```
+
+registered_by contains integer user_id and nullable strings user_name, first_name, and last_name, matching /meetings/read. Preserve the registrant ID after account deletion and return null for unavailable names. The frontend can calculate its registrant-specific meeting badge from these fields without a backend count.
+
+Return only meetings the caller can currently access. Leaders and Executives see all organization meetings; Members see only all-visible meetings. Each recurring occurrence is a separate row even if titles and Zoom numbers match. An empty accessible list is a successful empty array.
+
+meeting_time uses actual_time when present and otherwise scheduled_time. has_happened is true exactly when actual_time exists; do not infer it from the clock or the scheduled date.
+
+Return the stored transcript and summary statuses directly, just as /meetings/read does. The frontend determines display states from those fields and has_happened. A ready summary_status means both summary and task processing are complete. The processing writer is outside these read APIs.
+
+**Order:** meeting_time descending, then meeting_id descending.
+
+#### POST /meetings/read
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "meeting_id": "integer"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "meeting_id": "integer",
+  "meeting_title": "string",
+  "meeting_time": "string (timestamp with timezone)",
+  "meeting_visibility": "string: all | executives",
+  "has_happened": "boolean",
+  "transcript_status": "string: pending | ready | error",
+  "summary_status": "string: pending | ready | error",
+  "registered_by": {
+    "user_id": "integer",
+    "user_name": "string | null",
+    "first_name": "string | null",
+    "last_name": "string | null"
+  },
+  "meeting_zoom_number": "integer (64-bit)",
+  "meeting_zoom_link": "string",
+  "topics": "string[] | null",
+  "decisions": "string[] | null",
+  "people_mentioned": "string[] | null",
+  "tasks": [
+    {
+      "task_id": "integer",
+      "task_history_id": "integer",
+      "task_name": "string",
+      "status": "string: incomplete | complete",
+      "due_date": "string (YYYY-MM-DD) | null",
+      "assignees": [
+        {
+          "user_id": "integer",
+          "user_name": "string | null",
+          "first_name": "string | null",
+          "last_name": "string | null"
+        }
+      ]
+    }
+  ],
+  "tasks_created_count": "integer",
+  "tasks_updated_count": "integer",
+  "error_reason": "string | null",
+  "not_applied": "Diagnostic[] | null"
+}
+```
+
+The linked task values come from each task's latest snapshot, independently of the snapshot recorded by this meeting.
+
+The created and updated counts describe this meeting's processing outcomes, filtered to accessible tasks. They do not claim that the displayed latest task values were all produced by this meeting. Creation/update classification remains relevant to these counts but is not returned as an outcome tag on each task.
+
+Use `not_applied` for failed task creation, omitted material, and unapplied changes such as a failed assignment. When no task could be created, task_id is null. When omitted material does not identify a task, both task_id and task_name are null and the frontend displays only message. Do not invent a placeholder task name. When a task exists, include the entire diagnostic entry only if the caller can currently access that task. Do not conceal an inaccessible existing task by changing its ID to null: omit its name and message too.
+
+Everyone who can access the meeting may read its processing diagnostics, subject to the task filter above. Deleted registrants retain their IDs, with unavailable names returned as null.
+
+Catch errors encountered while reading or parsing the summary and diagnostic files rather than failing the whole meeting read. Return null for affected topics, decisions, and people_mentioned fields, and likewise null for unavailable not_applied content. When content is available, each collection must be an array, including an empty array when there is nothing to report. File-read failure is different from a pending or failed processing status; it does not by itself redefine the stored statuses. The approved reader contract is one JSON file named <meeting_id>.json under the environment-configured SUMMARY_DIRECTORY, containing topics, decisions, people_mentioned, error_reason, and not_applied. SUMMARY_DIRECTORY is configured as data/summary/ and TRANSCRIPT_DIRECTORY as data/transcript/ in the server environment supplied through .env and the existing launcher. Resolve both relative to server root core/, regardless of the process working directory, giving core/data/summary/ and core/data/transcript/ with those settings. Do not hard-code the old meeting-specific summary path or load .env in application code. Unset/empty SUMMARY_DIRECTORY leaves summary fields unavailable rather than selecting a fallback directory. Transcript operations remain outside these APIs. Missing/unreadable/invalid-root files return null for all five fields; an invalid individual field is null while valid siblings remain available. A malformed diagnostic entry makes not_applied null. The file writer and processing pipeline remain deferred, and a file failure never changes stored transcript/summary statuses.
+
+**Order:** tasks by task_id ascending. Assignees use the shared person order. Summary lists retain generated order. not_applied is ordered by task_name ascending with null names last, then message ascending, then task_id ascending with null IDs last.
+
+#### POST /meetings/visibility-preview
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "meeting_id": "integer",
+    "meeting_visibility": "string: all | executives"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "modified_tasks": [
+    {
+      "task_id": "integer",
+      "task_name": "string",
+      "task_status": "string: incomplete | complete",
+      "task_visibility": "string: all | executives",
+      "removed_assignees": [
+        {
+          "user_id": "integer",
+          "user_name": "string | null",
+          "first_name": "string | null",
+          "last_name": "string | null"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Only the current Leader or Executives may preview the change. Consider every distinct task linked through any history row's meeting_id, not only tasks originally created by the meeting. Include completed tasks. Use current snapshots and current membership roles to calculate effects. Return only tasks that would actually change. Changing to all restores no assignments and produces empty removed_assignees arrays. No affected tasks is a successful empty modified_tasks array.
+
+The preview changes no meeting records or task snapshots. Applying later uses current state without comparing it with this preview. The frontend does not need creation-versus-update information to use this API.
+
+**Order:** task_id ascending; removed_assignees use the shared person order.
+
+#### POST /meetings/visibility
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "meeting_id": "integer",
+    "meeting_visibility": "string: all | executives",
+    "apply_to_linked_tasks": "boolean (optional; default: false)"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may apply the change. With the option off, change only the meeting. With it on, apply the requested visibility to every distinct task linked through any historical meeting association, including completed tasks and older tasks the meeting merely updated.
+
+For each changed task, append one complete snapshot containing its new visibility and any resulting removal of ordinary-member assignees. Use the caller as editor, no meeting_id, and preserve its other current fields. Reopening visibility restores no assignments. Tasks that already match and need no change receive no snapshot. Save the meeting change and all task changes together.
+
+An unchanged meeting visibility can still be a successful operation if linked tasks change. If neither the meeting nor selected linked tasks would change, return a conflict with a controlled explanation. No preview-versus-apply check or preview reservation is required.
+
+**Order:** no collection.
+
+#### POST /meetings/delete
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "meeting_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may permanently delete a meeting. Delete the meeting record and preserve its tasks and all task history. Historical meeting_id values are retained. Later history reads omit meeting identity and title once that meeting no longer exists. A missing or inaccessible meeting is an error. No deleted ID or record is returned.
+
+**Order:** no collection.
+
+### Task APIs
+
+#### POST /tasks/list
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "scope": "string: all | mine"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "completed_tasks": [
+    {
+      "task_id": "integer",
+      "task_name": "string",
+      "task_visibility": "string: all | executives",
+      "status": "string: incomplete | complete",
+      "due_date": "string (YYYY-MM-DD) | null",
+      "assignees": [
+        {
+          "user_id": "integer",
+          "user_name": "string | null",
+          "first_name": "string | null",
+          "last_name": "string | null"
+        }
+      ]
+    }
+  ],
+  "incompleted_tasks": [
+    {
+      "task_id": "integer",
+      "task_name": "string",
+      "task_visibility": "string: all | executives",
+      "status": "string: incomplete | complete",
+      "due_date": "string (YYYY-MM-DD) | null",
+      "assignees": [
+        {
+          "user_id": "integer",
+          "user_name": "string | null",
+          "first_name": "string | null",
+          "last_name": "string | null"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Use the latest snapshot before filtering. Leaders and Executives see all organization tasks; Members see only all-visible tasks. For mine, the caller must be in the latest assignee set. Both arrays are always present, including when empty. The frontend derives group counts, display labels, overdue styling, and shortened assignee names.
+
+**Order:** incompleted_tasks by due_date ascending with null dates last, then task_id ascending. completed_tasks by due_date descending with null dates last, then task_id ascending. Assignees use the shared person order.
+
+#### POST /tasks/create
+
+**Successful status:** HTTP 201.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_name": "string (nonblank)",
+    "task_visibility": "string: all | executives (optional; default: all)",
+    "overview": "string (optional; default: empty string)",
+    "due_date": "string (YYYY-MM-DD) | null (optional; default: null)",
+    "to_dos": [
+      "string"
+    ],
+    "assignee_ids": [
+      "integer"
+    ]
+  }
+}
+```
+
+`to_dos` and `assignee_ids` are optional; each defaults to an empty array.
+
+**Output**
+
+```json
+{
+  "task_id": "integer"
+}
+```
+
+Only the current Leader or Executives may create a task. Always create it as incomplete; status is not an input. Strip surrounding whitespace from task_name, reject blank names, and preserve its capitalization. Duplicate task names are allowed.
+
+Deduplicate assignee IDs and require current eligible organization members. all-visible tasks allow any current member; executives-only tasks allow only Executives and the Leader. Invalid assignees reject the entire creation. Create the stable task and its first complete snapshot together, with the caller as editor and no meeting_id.
+
+**Order:** no returned collection. Preserve submitted to-do order.
+
+#### POST /tasks/read
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "task_id": "integer",
+  "task_name": "string",
+  "task_visibility": "string: all | executives",
+  "status": "string: incomplete | complete",
+  "due_date": "string (YYYY-MM-DD) | null",
+  "assignees": [
+    {
+      "user_id": "integer",
+      "user_name": "string | null",
+      "first_name": "string | null",
+      "last_name": "string | null"
+    }
+  ],
+  "overview": "string",
+  "to_dos": [
+    "string"
+  ],
+  "history_count": "integer"
+}
+```
+
+Require current task access and use the highest task_history_id snapshot. Count all snapshots belonging to the task. Empty collections remain arrays. Assignee names may be null for deleted accounts.
+
+**Order:** stored to-do order and the shared assignee order.
+
+#### POST /tasks/history
+
+**Successful status:** HTTP 200.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer"
+  }
+}
+```
+
+**Output**
+
+```json
+{
+  "task_id": "integer",
+  "task_name": "string",
+  "history": [
+    {
+      "task_history_id": "integer",
+      "recorded_ts": "string (timestamp with timezone)",
+      "task_name": "string",
+      "task_visibility": "string: all | executives",
+      "status": "string: incomplete | complete",
+      "overview": "string",
+      "due_date": "string (YYYY-MM-DD) | null",
+      "to_dos": [
+        "string"
+      ],
+      "meeting_id": "integer (conditionally present)",
+      "meeting_title": "string (conditionally present)",
+      "editor": "Person | null",
+      "assignees": [
+        {
+          "user_id": "integer",
+          "user_name": "string | null",
+          "first_name": "string | null",
+          "last_name": "string | null"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The editor's names may be null after account deletion while its user_id remains. For an inaccessible or deleted source meeting, omit both meeting fields. Do not supply a hidden meeting title or link. Manual entries have editor information and no meeting fields.
+
+Recheck access using the latest task visibility before returning any entries. Once permitted, return all snapshots, including those with older, different visibility values. The frontend compares adjacent complete snapshots to describe changes and expands entries without another fetch.
+
+**Order:** task_history_id descending. The first entry is current; timestamps are not the ordering key. Preserve to-do order and use the shared assignee order.
+
+#### POST /tasks/overview
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "overview": "string"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may edit, including completed tasks. Replace the complete overview. Empty text clears it. Append one complete manual snapshot preserving every other latest field, including visibility. An identical overview is HTTP 409 and adds no snapshot.
+
+**Order:** no collection.
+
+#### POST /tasks/to-dos
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "to_dos": [
+      "string"
+    ]
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may edit, including completed tasks. Replace the complete ordered list. An empty array clears it. Append one complete manual snapshot preserving all other current fields. An identical list, including order, is HTTP 409 and adds no snapshot.
+
+**Order:** no returned collection; preserve submitted to-do order.
+
+#### POST /tasks/due-date
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "due_date": "string (YYYY-MM-DD) | null"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may edit, including completed tasks. Replace the due date; null clears it. Append one complete manual snapshot preserving every other current field. An unchanged date is HTTP 409 and adds no snapshot. Invalid date input is HTTP 422.
+
+**Order:** no collection.
+
+#### POST /tasks/status
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "status": "string: incomplete | complete"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may change status. Both completing a task and reopening it are allowed. Append one complete manual snapshot changing only status. Preserve assignments, visibility, overview, due date, name, and to-dos. An unchanged status is HTTP 409 and adds no snapshot.
+
+**Order:** no collection.
+
+#### POST /tasks/visibility
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "task_visibility": "string: all | executives"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may change visibility, including on completed tasks. Restricting a task removes ordinary-member assignees. Append one complete snapshot combining visibility and assignment effects, even when visibility is the only changed field. Use the caller as editor and no meeting_id. Save the change together and preserve all other latest fields.
+
+Reopening to all restores no assignments. Source-meeting visibility is unchanged. An identical requested visibility is HTTP 409 and adds no snapshot.
+
+**Order:** no collection.
+
+#### POST /tasks/assignees
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer",
+    "add": [
+      "integer"
+    ],
+    "remove": [
+      "integer"
+    ]
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may edit assignments, including on completed tasks. Deduplicate IDs within each array. Reject an ID appearing in both arrays and reject two empty arrays. Every addition must identify a current eligible member. Executives-only tasks allow only current Executives and the Leader.
+
+Every ID in add must not already be assigned. Every ID in remove must currently be assigned. If any condition fails, reject the entire operation without partial changes. Append one complete manual snapshot containing both additions and removals, preserving latest visibility and other task fields. Compare and save against current state as one indivisible operation.
+
+Already-assigned additions and absent-assignee removals are HTTP 409. Overlapping arrays, two empty arrays, missing memberships, and ineligible additions are HTTP 422. A nonexistent proposed user and an existing user outside the organization both produce the same missing-membership explanation, “Assignee is not a member of this organization.” No separate assignee account-existence check is performed.
+
+**Order:** no collection returned. Input ID order does not affect assignment-set comparison.
+
+#### POST /tasks/delete
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {
+    "org_id": "integer",
+    "task_id": "integer"
+  }
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Only the current Leader or Executives may permanently delete a task. Delete its stable row and every history snapshot together. Preserve source meetings. The task disappears from accessible lists and later task/history reads fail. Missing and inaccessible tasks use the same controlled HTTP 422 response. No soft deletion, restoration, or deleted-ID response is included.
+
+**Order:** no collection.
+
+### Account API
+
+#### POST /users/delete
+
+**Successful status:** HTTP 204.
+
+**Input**
+
+```json
+{
+  "user_id": "integer",
+  "args": {}
+}
+```
+
+**Output**
+
+HTTP 204 with an empty body. There is no JSON output.
+
+Before changing anything, check whether the caller leads any organization. If so, reject with HTTP 409 and detail reading “Transfer leadership of every organization you lead before deleting your account.” Do not first leave some organizations and then discover the leadership restriction.
+
+Reject account deletion with 409 while chat holds the existing per-user guard. Reserve that same guard during deletion and release it in finally. Chat must recheck caller existence after acquiring its guard, before message writes, to cover preparation admitted before deletion; keep Request recording before guard acquisition. Otherwise, leave every organization: remove current task assignments, including completed-task assignments; append one complete snapshot per affected task with the departing user as editor; preserve visibility and other fields; and remove memberships. Then delete the user row. Save all account-deletion effects in one transaction.
+
+The user deletion removes their Requests and dependent Messages. Preserve organizations, registered meetings, historical snapshots, and other users' data. Historical registrant, editor, and assignee IDs remain, with unavailable person names returned as null.
+
+**Order:** no collection.
+
+FastAPI documentation is also available at `/docs`, `/redoc`, and `/openapi.json`.
+

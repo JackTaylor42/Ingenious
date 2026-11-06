@@ -1,5 +1,7 @@
 # Database implementation
 
+The approved [request parsing and logging plan](request_logging.md) supersedes this document's Requests table, indirect message ownership, request indexes, save_request function, and audit-before-action rules. This document otherwise describes the existing implementation baseline. The planned schema uses direct Messages.user_id ownership and logging-only API requests; the Zoom Credentials addition is specified in [zoom.md](zoom.md).
+
 ## Scope and authority
 
 This document records the final PostgreSQL 18 schema and database module design for the chat prototype. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [database contracts](../archive/db_description.md) describe storage behavior. [Server and chat implementation](server_chat.md) defines the request lifecycle and complete production function catalog.

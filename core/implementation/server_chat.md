@@ -1,5 +1,7 @@
 # Server and chat implementation
 
+The approved [request parsing and logging plan](request_logging.md) supersedes this document's request persistence, database-generated request IDs, parser name, and request-linked message reads/writes. It specifies parse_api_request, generated string correlation/guard IDs, and direct user-owned Messages. Other runtime contracts below remain the implementation baseline until that plan is implemented.
+
 ## Scope and authority
 
 This document records the final filesystem and runtime design for the user-owned chat API. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [harness contracts](../archive/server&chat_description.md) define behavior, and [database implementation](database.md) defines the schema and SQL setup.

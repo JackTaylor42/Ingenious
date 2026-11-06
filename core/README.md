@@ -1,4 +1,4 @@
-# Chat backend
+# Chat and Information backend
 
 Assumes PostgreSQL 18 is running and `psql` is on PATH.
 
@@ -24,7 +24,34 @@ Create a PostgreSQL login role named `ingenious` with `CREATEDB` permission. In 
 
 For `create_db.sh` and `delete_db.sh`, supply `host`, `port`, `dbname`, and `user` as space-separated keyword settings with unquoted values containing no spaces. An optional `password` setting is passed through `PGPASSWORD`; otherwise supply authentication through the environment.
 
-## Start
+## Local development
+
+Start your local PostgreSQL 18 instance and configure `DATABASE_DSN` in the local, ignored `core/.env` to use that database. Keep at least one provider key configured for chat. Create the database with `./core/bin/create_db.sh` only if it does not exist yet.
+
+From the repository root, start the local backend:
+
+```sh
+./core/bin/start_local.sh
+```
+
+This activates `core/.venv`, loads `core/.env`, and runs one Granian worker in the foreground at `http://127.0.0.1:8000`. It uses local HTTP without systemd, sudo, or TLS certificates. Open `http://127.0.0.1:8000/docs` or send API requests from another terminal:
+
+```sh
+curl --no-buffer --show-error \
+  --header 'Content-Type: application/json' \
+  --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY"}}' \
+  http://127.0.0.1:8000/chat
+```
+
+Stop it from another terminal:
+
+```sh
+./core/bin/stop_local.sh
+```
+
+Both local scripts accept an optional environment-file path, such as `./core/bin/start_local.sh /absolute/path/to/environment-file`. The ignored `core/.backend.pid` prevents duplicate local launches and identifies the supervisor to stop. Shutdown gives the worker three seconds to stop gracefully before terminating it, so active test streams may be interrupted. After Ctrl+C or an unclean exit, a stale PID file can remain; the next start replaces it when the process no longer exists. The local backend does not restart automatically.
+
+## Server startup
 
 Install the Ubuntu service once:
 
@@ -45,21 +72,43 @@ Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **
 
 All scripts load their environment through `source.sh`. The managed backend loads `core/.env`; configure an alternate file as an argument to `ExecStart` in `ingenious.service`, then reinstall the unit and reload systemd. The other scripts retain their optional environment-file argument. View service state with `sudo systemctl status ingenious.service`.
 
-## API
+## API overview
 
-`POST /chat` accepts an existing integer user ID and `args.prompt`:
+The backend exposes 29 application endpoints. Every endpoint uses `POST` and the JSON envelope described below. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
 
-```sh
-curl --no-buffer --show-error \
-  --cacert core.crt \
-  --header 'Content-Type: application/json' \
-  --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY"}}' \
-  https://34.46.152.14/chat
-```
+| Endpoint | Description | Success status |
+| --- | --- | --- |
+| `/chat` | Send a prompt using the caller's saved conversation and stream the assistant's response. | 200 (SSE) |
+| `/organizations/read` | Read organization details and its people. | 200 |
+| `/organizations/list` | List organizations the caller belongs to. | 200 |
+| `/organizations/search` | Find an exact organization name, or list all organizations. | 200 |
+| `/organizations/register` | Create an organization with the caller as Leader. | 201 |
+| `/organizations/add-member` | Join an organization as a Member. | 204 |
+| `/organizations/member-role-preview` | Preview assignments removed by a role change. | 200 |
+| `/organizations/member-role` | Change another member's role. | 204 |
+| `/organizations/transfer-leadership` | Transfer leadership to another member. | 204 |
+| `/organizations/remove-member` | Remove an ordinary Member. | 204 |
+| `/organizations/leave` | Leave the caller's organization membership. | 204 |
+| `/organizations/delete` | Permanently delete an organization. | 204 |
+| `/meetings/list` | List accessible meeting occurrences. | 200 |
+| `/meetings/read` | Read meeting information, current linked tasks, and processing results. | 200 |
+| `/meetings/visibility-preview` | Preview the effect of applying meeting visibility to linked tasks. | 200 |
+| `/meetings/visibility` | Change meeting visibility and optionally linked task visibility. | 204 |
+| `/meetings/delete` | Permanently delete a meeting record. | 204 |
+| `/tasks/list` | List current accessible tasks in incomplete and complete groups. | 200 |
+| `/tasks/create` | Create an incomplete task manually. | 201 |
+| `/tasks/read` | Read a task's current information. | 200 |
+| `/tasks/history` | Read complete task snapshots and their sources or editors. | 200 |
+| `/tasks/overview` | Replace a task's overview. | 204 |
+| `/tasks/to-dos` | Replace a task's to-do list. | 204 |
+| `/tasks/due-date` | Set or clear a task's due date. | 204 |
+| `/tasks/status` | Complete or reopen a task. | 204 |
+| `/tasks/visibility` | Change task visibility and record resulting assignment changes. | 204 |
+| `/tasks/assignees` | Add and remove assignees. | 204 |
+| `/tasks/delete` | Permanently delete a task and its history. | 204 |
+| `/users/delete` | Delete the caller's account after leaving every organization. | 204 |
 
-Responses stream text through SSE, followed by `event: done` with `{"error": false}` after saving. Failures after streaming starts send `event: error`, then `done` with `{"error": true}`. Malformed JSON returns HTTP 400; valid JSON with invalid chat fields returns 422, unknown users 422, and an already-active user 409. A valid envelope is recorded before prompt validation; an invalid prompt leaves a Request record without Messages. Later calls with the same ID reuse saved history. Provider/model selection is configured by the backend.
-
-This is the only application API. FastAPI documentation is available at `/docs`, `/redoc`, and `/openapi.json`.
+See [API usage](<API usage.md>) for request and response structures, field types, permissions, errors, and detailed endpoint behavior.
 
 ## Stop or reset
 

@@ -1,5 +1,7 @@
 # Information API implementation plan
 
+The approved [request parsing and logging plan](request_logging.md) supersedes every Request insertion/audit commit and save_request reference below. All frontend handlers will call parse_api_request for envelope/user validation and metadata-only logging; domain transactions and authorization remain as specified here. Account deletion will cascade directly to Messages instead of through Requests. The detailed contracts below otherwise describe the existing implementation baseline.
+
 ## Scope and boundaries
 
 Implement the 28 POST APIs in [information_description.md](information_description.md). API fields, status codes, ordering, and data ownership remain unchanged. This revision replaces the earlier placement of validation and orchestration inside database modules.

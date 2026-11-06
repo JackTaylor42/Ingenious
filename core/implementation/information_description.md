@@ -1,5 +1,7 @@
 # Information API design decisions
 
+The approved [request parsing and logging plan](request_logging.md) replaces the request-auditing choices below: Requests will be removed, parse_api_request will log safe metadata without args, and Messages will belong directly to Users. Errors solely caused by JSONB request auditing will disappear. Endpoint inputs, domain changes, and permissions otherwise remain as specified here; runtime implementation is pending.
+
 ## API overview
 
 This document records the agreed organization, meeting, task, history, and account-management API design. It describes behavior and returned information, not implementation code. The decisions come from the API review following docs/EGMUIUX.md and the database descriptions. Explicit decisions made during that review replace conflicting frontend-document assumptions for this MVP.
