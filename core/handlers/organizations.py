@@ -1,3 +1,5 @@
+"""Expose organization discovery, registration, roster reads, and deletion."""
+
 from datetime import UTC, datetime
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
@@ -12,6 +14,7 @@ from utils.db.members import list_member_positions, list_organization_members, i
 
 
 async def handle_read_organization(request: Request):
+    """Return the caller's organization roster with derived leadership and display ordering."""
     try:
         parsed = await parse_api_request(request, 'organizations/read')
         user_id, args = parsed['user_id'], parsed['args']
@@ -38,6 +41,7 @@ async def handle_read_organization(request: Request):
 
 
 async def handle_list_organizations(request: Request):
+    """Return current memberships ordered by the caller's display role and organization name."""
     try:
         parsed = await parse_api_request(request, 'organizations/list')
         user_id = parsed['user_id']
@@ -55,6 +59,7 @@ async def handle_list_organizations(request: Request):
 
 
 async def handle_search_organizations(request: Request):
+    """Find an exact normalized name or return all organizations as the search fallback."""
     try:
         parsed = await parse_api_request(request, 'organizations/search')
         query = parsed['args'].get('query')
@@ -72,6 +77,7 @@ async def handle_search_organizations(request: Request):
 
 
 async def handle_register_organization(request: Request):
+    """Create an organization and the caller's Executive leader membership atomically."""
     try:
         parsed = await parse_api_request(request, 'organizations/register')
         user_id, args = parsed['user_id'], parsed['args']
@@ -93,6 +99,7 @@ async def handle_register_organization(request: Request):
 
 
 async def handle_delete_organization(request: Request):
+    """Delete a Leader-owned organization and its dependent records while preserving users."""
     try:
         parsed = await parse_api_request(request, 'organizations/delete')
         user_id, args = parsed['user_id'], parsed['args']

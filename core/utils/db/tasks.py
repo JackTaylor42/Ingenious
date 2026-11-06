@@ -1,4 +1,8 @@
+"""Query current task snapshots and persist history on caller-owned connections."""
+
+
 async def load_organization_tasks(connection, org_id, task_ids=None, meeting_id=None, assignee_id=None, task_visibility=None):
+    """Return latest snapshots with optional filters applied only after current-state selection."""
     cursor = await connection.execute(
         'SELECT tasks.task_id, tasks.org_id, current.task_history_id, current.task_name, current.status, '
         'current.task_visibility, current.overview, current.due_date, current.to_dos, current.assignees, '
@@ -19,6 +23,7 @@ async def load_organization_tasks(connection, org_id, task_ids=None, meeting_id=
 
 
 async def load_task_history(connection, task_id):
+    """Return descending snapshots and source metadata for caller access checks."""
     cursor = await connection.execute(
         'SELECT tasks.task_id, tasks.org_id, history.task_history_id, history.task_name, history.status, '
         'history.task_visibility, history.overview, history.due_date, history.to_dos, history.assignees, '
@@ -33,6 +38,7 @@ async def load_task_history(connection, task_id):
 
 
 async def count_task_history(connection, task_id):
+    """Return the number of stored snapshots for a task."""
     cursor = await connection.execute(
         'SELECT count(*) AS count FROM tasks_history WHERE task_id = %s', (task_id,),
     )
@@ -40,6 +46,7 @@ async def count_task_history(connection, task_id):
 
 
 async def load_meeting_outcomes(connection, org_id, meeting_id):
+    """Return earliest and meeting-linked snapshot IDs so callers can classify task outcomes."""
     cursor = await connection.execute(
         'SELECT tasks.task_id, min(history.task_history_id) AS earliest_task_history_id, '
         'min(history.task_history_id) FILTER (WHERE history.meeting_id = %s) AS meeting_task_history_id '
@@ -52,11 +59,13 @@ async def load_meeting_outcomes(connection, org_id, meeting_id):
 
 
 async def insert_task(connection, org_id):
+    """Insert stable task ownership and return its generated ID without committing."""
     cursor = await connection.execute('INSERT INTO tasks (org_id) VALUES (%s) RETURNING task_id', (org_id,))
     return (await cursor.fetchone())['task_id']
 
 
 async def insert_snapshot(connection, task_id, editor, snapshot):
+    """Insert complete manual state with the editor and generated history metadata."""
     cursor = await connection.execute(
         'INSERT INTO tasks_history (task_id, editor, meeting_id, task_name, status, task_visibility, '
         'overview, due_date, to_dos, assignees) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s, %s) '
@@ -68,5 +77,6 @@ async def insert_snapshot(connection, task_id, editor, snapshot):
 
 
 async def delete_task(connection, task_id):
+    """Delete task ownership and cascading history, returning the affected task count."""
     cursor = await connection.execute('DELETE FROM tasks WHERE task_id = %s', (task_id,))
     return cursor.rowcount

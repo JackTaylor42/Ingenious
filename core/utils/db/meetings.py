@@ -1,4 +1,8 @@
+"""Query meeting metadata and mutate meeting records on caller-owned connections."""
+
+
 async def load_organization_meetings(connection, org_id, meeting_id=None):
+    """Return ordered meeting metadata with effective time and nested registrant identity."""
     cursor = await connection.execute(
         'SELECT meeting_id, org_id, meeting_title, meeting_zoom_uuid, meeting_zoom_number, meeting_zoom_link, '
         'scheduled_time, actual_time, COALESCE(actual_time, scheduled_time) AS meeting_time, '
@@ -14,6 +18,7 @@ async def load_organization_meetings(connection, org_id, meeting_id=None):
 
 
 async def set_meeting_visibility(connection, meeting_id, meeting_visibility):
+    """Update only the meeting audience and return the affected row count."""
     cursor = await connection.execute(
         'UPDATE meetings SET meeting_visibility = %s WHERE meeting_id = %s', (meeting_visibility, meeting_id),
     )
@@ -21,5 +26,6 @@ async def set_meeting_visibility(connection, meeting_id, meeting_visibility):
 
 
 async def delete_meeting(connection, meeting_id):
+    """Delete a meeting while retaining historical task source IDs."""
     cursor = await connection.execute('DELETE FROM meetings WHERE meeting_id = %s', (meeting_id,))
     return cursor.rowcount

@@ -239,3 +239,24 @@ async def test_unrepresentable_expiration_is_unusable_response(name, settings, c
         with pytest.raises(HTTPException) as error:
             await getattr(load('utils.zoom'), name)(client, canary)
     assert error.value.status_code == 502 and error.value.detail == 'Unable to communicate with Zoom.'
+
+
+@pytest.mark.parametrize('name,operation', [('exchange_zoom_code', 'exchange_zoom_code'), ('load_zoom_user_id', 'load_zoom_user_id')])
+@pytest.mark.parametrize('transport_failure', [False, True])
+async def test_connection_diagnostics_only_report_operation_status_and_class(name, operation, transport_failure, settings, canary, caplog):
+    import logging
+    def respond(request):
+        if transport_failure:
+            raise httpx.ConnectError(canary, request=request)
+        return httpx.Response(503, json={'error_description': canary})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with caplog.at_level(logging.INFO), pytest.raises(HTTPException) as error:
+            await getattr(load('utils.zoom'), name)(client, canary)
+    assert error.value.status_code == 502
+    records = [record for record in caplog.records if record.name == 'utils.zoom']
+    assert len(records) == 1 and records[0].operation == operation
+    if transport_failure:
+        assert records[0].error_type == 'ConnectError'
+    else:
+        assert records[0].status_code == 503
+    assert all(canary not in str(record.__dict__) and record.exc_info is None for record in records)

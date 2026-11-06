@@ -1,36 +1,40 @@
+"""Read and write canonical user-owned messages on caller-owned connections."""
+
 from psycopg.types.json import Jsonb
 
 
-# Database reads return stored messages without rewriting their native payloads.
 async def load_user_messages(connection, user_id):
-    # Message allocation under the user guard determines admitted chat order.
+    """Return the user's canonical message rows ordered solely by message_id."""
     cursor = await connection.execute(
         'SELECT messages.* FROM messages '
-        # DEPRECATED: Other APIs and request-only records cannot contribute chat history.
+
         'WHERE messages.user_id = %s '
         'ORDER BY messages.message_id ASC', (user_id,),
     )
-    # The caller retains connection ownership.
-    # Materialize history before the caller releases its connection.
+
+
     rows = await cursor.fetchall()
     return rows
 
 
-# Initial input and finalized output use separate atomic calls to this writer.
 async def save_messages(connection, user_id, rows):
+    """Insert prepared message rows in order and return IDs without committing.
+
+    rows contains message_type, native message_data, message_ts, error, and err_msg.
+    The caller owns conversion, user-guard admission, and atomic batch completion.
+    """
     message_ids = []
-    # Even an empty final batch follows the same transaction boundary.
+
     for row in rows:
-        # Sequential allocation preserves canonical conversation order.
         cursor = await connection.execute(
             'INSERT INTO messages '
             '(user_id, message_type, message_data, message_ts, error, err_msg) '
             'VALUES (%s, %s, %s, %s, %s, %s) RETURNING message_id',
-            # Native JSON is bound separately from SQL syntax.
+
             (user_id, row['message_type'], Jsonb(row['message_data']),
              row['message_ts'], row['error'], row['err_msg']),
         )
         message_ids.append((await cursor.fetchone())['message_id'])
-    # DEPRECATED: Success includes commit and connection release, without retries or readback.
-    # The caller commits the entire batch after all inserts succeed.
+
+
     return message_ids

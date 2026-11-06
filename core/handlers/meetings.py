@@ -1,3 +1,5 @@
+"""Expose accessible meeting metadata, summaries, and linked-task visibility changes."""
+
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg import OperationalError
@@ -14,6 +16,7 @@ from utils.information.meetings import load_meeting_summary, filter_not_applied
 
 
 async def handle_list_meetings(request: Request):
+    """Return currently accessible meeting metadata in descending meeting-time order."""
     try:
         parsed = await parse_api_request(request, 'meetings/list')
         user_id, args = parsed['user_id'], parsed['args']
@@ -40,6 +43,7 @@ async def handle_list_meetings(request: Request):
 
 
 async def handle_read_meeting(request: Request):
+    """Combine accessible meeting metadata, current task outcomes, and optional summary fields."""
     try:
         parsed = await parse_api_request(request, 'meetings/read')
         user_id, args = parsed['user_id'], parsed['args']
@@ -72,12 +76,14 @@ async def handle_read_meeting(request: Request):
             accessible_task_ids = {task['task_id'] for task in tasks}
             outcomes = await load_meeting_outcomes(connection, org_id, meeting_id)
             detail['tasks'] = tasks
+            # A meeting created a task only when its source snapshot is that task's earliest history row.
             detail['tasks_created_count'] = sum(row['earliest_task_history_id'] == row['meeting_task_history_id']
                                                 for row in outcomes if row['task_id'] in accessible_task_ids)
             detail['tasks_updated_count'] = sum(row['earliest_task_history_id'] != row['meeting_task_history_id']
                                                 for row in outcomes if row['task_id'] in accessible_task_ids)
             summary = await load_meeting_summary(meeting_id)
             entries = summary['not_applied']
+            # Failed updates can identify tasks that never received a successful meeting-history link.
             diagnostic_ids = list(dict.fromkeys(entry['task_id'] for entry in entries
                                                if entry['task_id'] is not None)) if entries is not None else []
             diagnostic_tasks = await load_organization_tasks(connection, org_id, task_ids=diagnostic_ids) if diagnostic_ids else []
@@ -92,6 +98,7 @@ async def handle_read_meeting(request: Request):
 
 
 async def handle_preview_meeting_visibility(request: Request):
+    """Preview changed linked-task visibility and removed assignees without reserving changes."""
     try:
         parsed = await parse_api_request(request, 'meetings/visibility-preview')
         user_id, args = parsed['user_id'], parsed['args']
@@ -129,6 +136,7 @@ async def handle_preview_meeting_visibility(request: Request):
 
 
 async def handle_change_meeting_visibility(request: Request):
+    """Apply meeting and optional linked-task visibility changes in one transaction."""
     try:
         parsed = await parse_api_request(request, 'meetings/visibility')
         user_id, args = parsed['user_id'], parsed['args']
@@ -179,6 +187,7 @@ async def handle_change_meeting_visibility(request: Request):
 
 
 async def handle_delete_meeting(request: Request):
+    """Delete an authorized meeting while preserving historical task provenance."""
     try:
         parsed = await parse_api_request(request, 'meetings/delete')
         user_id, args = parsed['user_id'], parsed['args']

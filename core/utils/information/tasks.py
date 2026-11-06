@@ -1,3 +1,5 @@
+"""Validate assignment eligibility and prepare complete task snapshots without writes."""
+
 from fastapi import HTTPException
 from utils.db.members import list_member_positions
 from utils.db.tasks import load_organization_tasks
@@ -5,6 +7,7 @@ from utils.information.access import require_task
 
 
 async def validate_assignees(connection, org_id, assignee_ids, task_visibility):
+    """Return deduplicated eligible member IDs in submitted order or reject the first invalid ID."""
     assignee_ids = list(dict.fromkeys(assignee_ids))
     positions_by_user_id = {row['user_id']: row['position'] for row in
                             await list_member_positions(connection, org_id, assignee_ids)}
@@ -18,6 +21,7 @@ async def validate_assignees(connection, org_id, assignee_ids, task_visibility):
 
 
 async def visibility_effects(connection, org_id, current_assignee_ids, current_visibility, intended_visibility):
+    """Return sorted assignee IDs removed by restricting visibility; reject unchanged visibility."""
     if current_visibility == intended_visibility:
         raise HTTPException(409, detail='Task visibility is unchanged.')
     if intended_visibility == 'all':
@@ -30,6 +34,7 @@ async def visibility_effects(connection, org_id, current_assignee_ids, current_v
 
 
 async def change_task_field(connection, org_id, task_id, field, value):
+    """Prepare the seven mutable snapshot fields with one change, rejecting an unchanged value."""
     current = await require_task(connection, org_id, task_id)
     if current[field] == value:
         raise HTTPException(409, detail='Task field is unchanged.')
@@ -40,6 +45,11 @@ async def change_task_field(connection, org_id, task_id, field, value):
 
 
 async def remove_user_assignments(connection, org_id, member_user_id, visibility):
+    """Prepare full snapshots removing a user from matching current task assignments.
+
+    visibility="all" includes both visibility groups; "executives" limits cleanup
+    to restricted tasks. The caller supplies history authorship and saves the changes.
+    """
     tasks = await load_organization_tasks(
         connection, org_id, assignee_id=member_user_id,
         task_visibility='executives' if visibility == 'executives' else None,

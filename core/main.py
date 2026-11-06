@@ -1,14 +1,14 @@
-# Startup owns configuration and the database pool, never model or tool clients.
+"""Own application resources, explicit routes, and controlled HTTP error responses."""
+
 import os
 import logging
 import httpx
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-# DEPRECATED: All framework error paths reuse the chat handler's controlled HTTP response.
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool  # Native async pool lifetime and defaults.
+from psycopg_pool import AsyncConnectionPool
 from handlers.chat import handle_chat
 from handlers.organizations import (handle_read_organization, handle_list_organizations,
                                      handle_search_organizations, handle_register_organization,
@@ -25,52 +25,55 @@ from handlers.users import handle_delete_user
 from handlers.zoom import handle_zoom_callback, handle_connect_zoom
 from utils.harness.runners import load_runners
 
-# Shared diagnostics remain independent of any particular API's error details.
+
 logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 
-# Resources are initialized once and remain attached to this single API process.
 @asynccontextmanager
 async def lifespan(app):
+    """Own the database pool and Zoom client until application shutdown.
+
+    DATABASE_DSN supplies the PostgreSQL connection string; guards map each active
+    Ingenious user to the request UUID that owns their chat or account deletion.
+    """
     dsn = os.environ.get('DATABASE_DSN')
     if not dsn or not dsn.strip():
-        raise ValueError('DATABASE_DSN must be configured.')  # Never expose its value.
+        raise ValueError('DATABASE_DSN must be configured.')
     runners = load_runners()
     async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
         app.state.zoom_client = client
-        app.state.pool = pool # Database pool.
-        app.state.runners = runners # LLM runner configuration.
-        app.state.guards = {}  # One user should only be making one chat api call at the same time.
+        app.state.pool = pool
+        app.state.runners = runners
+        app.state.guards = {}
         yield
 
 
-# Framework and backend errors expose only code-authored HTTP explanations.
 async def process_api_http_error(request, error):
+    """Return controlled HTTP details and log safe metadata or one unexpected traceback."""
     http_error = isinstance(error, HTTPException)
     status = error.status_code if http_error else 500
-    # Provider text, validation inputs, and traceback detail cannot enter replies.
+
     explanation = error.detail if http_error else 'Internal server error.'
     headers = error.headers if http_error else None
-    # DEPRECATED: Request identity is available only after API recording has succeeded.
+
     metadata = dict(operation='http_request', status_code=status, error_type=type(error).__name__)
     request_id = getattr(request.state, 'request_id', None)
     if request_id is not None:
         metadata['request_id'] = request_id
     if http_error:
-        # Log fixed text even when the intentional HTTP reply has a specific detail.
-        logger.error('HTTP request failed.', extra=metadata)  # Never append raw exception text.
+        logger.error('HTTP request failed.', extra=metadata)
     else:
         logger.error('Unexpected backend error.', exc_info=error, extra=metadata)
     return JSONResponse({'detail': explanation}, status_code=status, headers=headers)
 
 
-# Direct registration preserves one endpoint and one controlled error path.
 app = FastAPI(lifespan=lifespan)
 
 
 @app.middleware('http')
 async def handle_unexpected_error(request, call_next):
+    """Format unexpected failures before response start while allowing cancellation to propagate."""
     try:
         return await call_next(request)
     except Exception as error:
@@ -109,5 +112,5 @@ app.add_api_route('/meetings/visibility-preview', handle_preview_meeting_visibil
 app.add_api_route('/meetings/visibility', handle_change_meeting_visibility, methods=['POST'], status_code=204)
 app.add_api_route('/meetings/delete', handle_delete_meeting, methods=['POST'], status_code=204)
 app.add_exception_handler(HTTPException, process_api_http_error)
-# Streaming functions own errors after the handler returns its response.
+
 app.add_exception_handler(Exception, process_api_http_error)

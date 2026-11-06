@@ -1,7 +1,9 @@
+"""Exchange Zoom tokens and coordinate shared credential refresh transactions."""
+
 import os
+import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
-
 import httpx
 from fastapi import HTTPException
 from psycopg.errors import ForeignKeyViolation
@@ -9,7 +11,12 @@ from utils.db.credentials import (load_credential, lock_issuer_credentials, upse
                                   update_issuer_credentials, delete_issuer_credentials)
 
 
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
 async def exchange_zoom_code(client, code):
+    """Exchange a code for a complete token pair using the approved OAuth error mapping."""
     client_id = os.environ.get('ZOOM_CLIENT_ID', '')
     client_secret = os.environ.get('ZOOM_CLIENT_SECRET', '')
     redirect_url = os.environ.get('ZOOM_REDIRECT_URL', '')
@@ -33,8 +40,12 @@ async def exchange_zoom_code(client, code):
         raise HTTPException(504, detail='Zoom request timed out.') from None
     except (httpx.InvalidURL, httpx.UnsupportedProtocol, httpx.LocalProtocolError, ValueError):
         raise HTTPException(500, detail='Internal server error.') from None
-    except httpx.RequestError:
+    except httpx.RequestError as error:
+        logger.warning('Zoom transport failed. operation=exchange_zoom_code error_type=%s',
+                       type(error).__name__, extra=dict(operation='exchange_zoom_code', error_type=type(error).__name__))
         raise HTTPException(502, detail='Unable to communicate with Zoom.') from None
+    logger.info('Zoom response received. operation=exchange_zoom_code status_code=%s',
+                response.status_code, extra=dict(operation='exchange_zoom_code', status_code=response.status_code))
     try:
         payload = response.json()
     except ValueError:
@@ -61,6 +72,7 @@ async def exchange_zoom_code(client, code):
 
 
 async def refresh_zoom_tokens(client, refresh_token):
+    """Refresh a complete token pair, returning None only for definite refresh rejection."""
     client_id = os.environ.get('ZOOM_CLIENT_ID', '')
     client_secret = os.environ.get('ZOOM_CLIENT_SECRET', '')
     if not client_id.strip() or not client_secret.strip():
@@ -103,13 +115,18 @@ async def refresh_zoom_tokens(client, refresh_token):
 
 
 async def load_zoom_user_id(client, access_token):
+    """Return the provider-verified user ID from /users/me without retaining the profile."""
     try:
         response = await client.get('https://api.zoom.us/v2/users/me',
                                     headers={'Authorization': 'Bearer ' + access_token})
     except httpx.TimeoutException:
         raise HTTPException(504, detail='Zoom request timed out.') from None
-    except (httpx.RequestError, httpx.InvalidURL, ValueError):
+    except (httpx.RequestError, httpx.InvalidURL, ValueError) as error:
+        logger.warning('Zoom transport failed. operation=load_zoom_user_id error_type=%s',
+                       type(error).__name__, extra=dict(operation='load_zoom_user_id', error_type=type(error).__name__))
         raise HTTPException(502, detail='Unable to communicate with Zoom.') from None
+    logger.info('Zoom response received. operation=load_zoom_user_id status_code=%s',
+                response.status_code, extra=dict(operation='load_zoom_user_id', status_code=response.status_code))
     try:
         payload = response.json()
     except ValueError:
@@ -121,14 +138,22 @@ async def load_zoom_user_id(client, access_token):
 
 
 async def check_zoom_access(pool, client, user_id, rejected_access_token=None):
+    """Return usable access, refreshing or deleting the locked identity group when required.
+
+    rejected_access_token is the exact token a backend resource call rejected.
+    A newer valid replacement is reused after locking. Shared deletion must commit
+    before authorization-required 403 is raised; transient failures preserve credentials.
+    """
     async with pool.connection() as connection:
         credential = await load_credential(connection, user_id, 'zoom')
     if credential is None:
         raise HTTPException(403, detail='Zoom authorization required.')
     if rejected_access_token is None and credential['access_token_expires_at'] > datetime.now(UTC) + timedelta(minutes=1):
         return credential['access_token']
+    # issuer_user_id identifies the shared Zoom account, not an Ingenious user.
     issuer_user_id = credential['issuer_user_id']
     async with pool.connection() as connection:
+        # Re-read after waiting: another caller may have refreshed or deleted this group.
         credentials = await lock_issuer_credentials(connection, 'zoom', issuer_user_id)
         credential = next((row for row in credentials if row['user_id'] == user_id), None)
         if credential is None:
@@ -151,6 +176,7 @@ async def check_zoom_access(pool, client, user_id, rejected_access_token=None):
 
 
 async def connect_zoom(pool, client, user_id, code):
+    """Exchange and verify a code, then atomically upsert the actor and replace shared tokens."""
     tokens = await exchange_zoom_code(client, code)
     issuer_user_id = await load_zoom_user_id(client, tokens['access_token'])
     try:

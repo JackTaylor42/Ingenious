@@ -1,3 +1,5 @@
+"""Apply organization membership and leadership rules in caller-owned action transactions."""
+
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg import OperationalError
@@ -11,6 +13,7 @@ from utils.information.members import remove_membership
 
 
 async def handle_add_member(request: Request):
+    """Join an existing organization as the acting user without overwriting membership."""
     try:
         parsed = await parse_api_request(request, 'organizations/add-member')
         user_id, args = parsed['user_id'], parsed['args']
@@ -31,6 +34,7 @@ async def handle_add_member(request: Request):
 
 
 async def handle_preview_member_role(request: Request):
+    """Preview restricted assignment removals for a Leader-approved role change."""
     try:
         parsed = await parse_api_request(request, 'organizations/member-role-preview')
         user_id, args = parsed['user_id'], parsed['args']
@@ -63,6 +67,7 @@ async def handle_preview_member_role(request: Request):
 
 
 async def handle_change_member_role(request: Request):
+    """Change another member's role and save demotion cleanup in one transaction."""
     try:
         parsed = await parse_api_request(request, 'organizations/member-role')
         user_id, args = parsed['user_id'], parsed['args']
@@ -97,6 +102,7 @@ async def handle_change_member_role(request: Request):
 
 
 async def handle_transfer_leadership(request: Request):
+    """Promote the recipient if needed and transfer leadership atomically."""
     try:
         parsed = await parse_api_request(request, 'organizations/transfer-leadership')
         user_id, args = parsed['user_id'], parsed['args']
@@ -127,6 +133,7 @@ async def handle_transfer_leadership(request: Request):
 
 
 async def handle_remove_member(request: Request):
+    """Remove an ordinary member and record assignment cleanup with actor attribution."""
     try:
         parsed = await parse_api_request(request, 'organizations/remove-member')
         user_id, args = parsed['user_id'], parsed['args']
@@ -157,6 +164,7 @@ async def handle_remove_member(request: Request):
 
 
 async def handle_leave_organization(request: Request):
+    """Remove the caller's non-Leader membership and current assignments atomically."""
     try:
         parsed = await parse_api_request(request, 'organizations/leave')
         user_id, args = parsed['user_id'], parsed['args']

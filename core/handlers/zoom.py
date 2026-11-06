@@ -1,8 +1,9 @@
+"""Handle iOS OAuth redirects and explicit Marketplace test-user connections."""
+
 import logging
 import os
 import uuid
 from urllib.parse import urlencode
-
 from fastapi import HTTPException, Request
 from starlette.responses import RedirectResponse, Response
 from utils.verify.verify import parse_api_request
@@ -14,6 +15,11 @@ logger.setLevel(logging.INFO)
 
 
 async def handle_zoom_callback(request: Request):
+    """Redirect stateful callbacks to iOS or connect the configured code-only test user.
+
+    ZOOM_TEST_USER_ID selects Ingenious ownership only for callbacks without state.
+    An empty state remains invalid; successful code-only connections commit before 204.
+    """
     request.state.request_id = str(uuid.uuid4())
     logger.info('Zoom callback received. request_id=%s operation=oauth/zoom/callback',
                 request.state.request_id, extra=dict(operation='oauth/zoom/callback',
@@ -45,6 +51,7 @@ async def handle_zoom_callback(request: Request):
 
 
 async def handle_connect_zoom(request: Request):
+    """Validate the frontend code and commit the verified actor's Zoom connection before 204."""
     parsed = await parse_api_request(request, 'zoom/connect')
     code = parsed['args'].get('code')
     if not isinstance(code, str) or not code.strip():

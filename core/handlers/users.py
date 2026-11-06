@@ -1,3 +1,5 @@
+"""Delete accounts atomically after leadership checks and assignment cleanup."""
+
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg import OperationalError
@@ -12,6 +14,7 @@ from utils.information.members import remove_membership
 
 
 async def handle_delete_user(request: Request):
+    """Reject leadership, coordinate the user guard, and delete all account effects atomically."""
     try:
         parsed = await parse_api_request(request, 'users/delete')
         user_id, request_id = parsed['user_id'], request.state.request_id
@@ -23,9 +26,11 @@ async def handle_delete_user(request: Request):
                 if await list_user_led_organizations(connection, user_id):
                     raise HTTPException(409, detail='Transfer leadership of every organization you lead before deleting your account.')
                 memberships = await list_user_memberships(connection, user_id)
+                # Every multi-organization deletion takes locks in the same order.
                 memberships.sort(key=lambda row: row['org_id'])
                 for membership in memberships:
                     await lock_organization(connection, membership['org_id'])
+                # Leadership may have changed while waiting for the organization locks.
                 for membership in memberships:
                     positions_by_user_id = {row['user_id']: row['position'] for row in
                                             await list_member_positions(connection, membership['org_id'], [user_id])}

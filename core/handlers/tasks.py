@@ -1,3 +1,5 @@
+"""Expose task reads and atomic edits under current organization permissions."""
+
 from datetime import date
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
@@ -14,6 +16,7 @@ from utils.information.tasks import validate_assignees, visibility_effects, chan
 
 
 async def handle_list_tasks(request: Request):
+    """Return accessible current tasks grouped by completion and ordered by due date."""
     try:
         parsed = await parse_api_request(request, 'tasks/list')
         user_id, args = parsed['user_id'], parsed['args']
@@ -48,6 +51,7 @@ async def handle_list_tasks(request: Request):
 
 
 async def handle_create_task(request: Request):
+    """Create task ownership and its initial manual snapshot in one authorized transaction."""
     try:
         parsed = await parse_api_request(request, 'tasks/create')
         user_id, args = parsed['user_id'], parsed['args']
@@ -102,6 +106,7 @@ async def handle_create_task(request: Request):
 
 
 async def handle_read_task(request: Request):
+    """Return current task details and history count under the latest visibility rule."""
     try:
         parsed = await parse_api_request(request, 'tasks/read')
         user_id, args = parsed['user_id'], parsed['args']
@@ -132,6 +137,7 @@ async def handle_read_task(request: Request):
 
 
 async def handle_read_task_history(request: Request):
+    """Return all snapshots after checking current task visibility and source-meeting access."""
     try:
         parsed = await parse_api_request(request, 'tasks/history')
         user_id, args = parsed['user_id'], parsed['args']
@@ -175,6 +181,7 @@ async def handle_read_task_history(request: Request):
 
 
 async def handle_change_task_overview(request: Request):
+    """Append a complete snapshot replacing only the authorized task's overview."""
     try:
         parsed = await parse_api_request(request, 'tasks/overview')
         user_id, args = parsed['user_id'], parsed['args']
@@ -206,6 +213,7 @@ async def handle_change_task_overview(request: Request):
 
 
 async def handle_change_task_to_dos(request: Request):
+    """Append a complete snapshot replacing the ordered to-do descriptions."""
     try:
         parsed = await parse_api_request(request, 'tasks/to-dos')
         user_id, args = parsed['user_id'], parsed['args']
@@ -237,6 +245,7 @@ async def handle_change_task_to_dos(request: Request):
 
 
 async def handle_change_task_due_date(request: Request):
+    """Append a complete snapshot setting or clearing the validated due date."""
     try:
         parsed = await parse_api_request(request, 'tasks/due-date')
         user_id, args = parsed['user_id'], parsed['args']
@@ -277,6 +286,7 @@ async def handle_change_task_due_date(request: Request):
 
 
 async def handle_change_task_status(request: Request):
+    """Append a complete snapshot changing completion status after an authority check."""
     try:
         parsed = await parse_api_request(request, 'tasks/status')
         user_id, args = parsed['user_id'], parsed['args']
@@ -308,6 +318,7 @@ async def handle_change_task_status(request: Request):
 
 
 async def handle_change_task_visibility(request: Request):
+    """Append one snapshot combining visibility changes and ineligible-assignee removal."""
     try:
         parsed = await parse_api_request(request, 'tasks/visibility')
         user_id, args = parsed['user_id'], parsed['args']
@@ -344,6 +355,7 @@ async def handle_change_task_visibility(request: Request):
 
 
 async def handle_change_task_assignees(request: Request):
+    """Validate additions and removals against current assignments, then save one snapshot."""
     try:
         parsed = await parse_api_request(request, 'tasks/assignees')
         user_id, args = parsed['user_id'], parsed['args']
@@ -393,6 +405,7 @@ async def handle_change_task_assignees(request: Request):
 
 
 async def handle_delete_task(request: Request):
+    """Delete an authorized task and its history while preserving source meetings."""
     try:
         parsed = await parse_api_request(request, 'tasks/delete')
         user_id, args = parsed['user_id'], parsed['args']
