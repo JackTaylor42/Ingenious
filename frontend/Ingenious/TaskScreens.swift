@@ -2,26 +2,29 @@ import SwiftUI
 
 struct TasksScreen: View {
     @Environment(AppModel.self) private var model
-    @State private var mine = false
     @State private var todoOpen = true
     @State private var completedOpen = false
     @State private var creating = false
+    @State private var failure: String?
 
     var body: some View {
-        let groups = model.listedTasks(mine: mine)
-        LoadGate {
-            List {
-                Picker("Scope", selection: $mine) {
-                    Text("All tasks").tag(false)
-                    Text("My tasks").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .listRowSeparator(.hidden)
-
-                group("Todo", groups.todo, isOpen: $todoOpen)
-                group("Completed", groups.completed, isOpen: $completedOpen)
+        @Bindable var model = model
+        List {
+            if let failure { FailureLine(detail: failure) }
+            Picker("Scope", selection: $model.tasksMine) {
+                Text("All tasks").tag(false)
+                Text("My tasks").tag(true)
             }
-            .listStyle(.plain)
+            .pickerStyle(.segmented)
+            .listRowSeparator(.hidden)
+
+            group("Todo", model.todoTasks, isOpen: $todoOpen)
+            group("Completed", model.completedTasks, isOpen: $completedOpen)
+        }
+        .listStyle(.plain)
+        .refreshable { failure = await model.loadTasks()?.detail }
+        .onChange(of: model.tasksMine) {
+            Task { failure = await model.loadTasks()?.detail }
         }
         .navigationTitle("Tasks")
         .navigationDestination(for: Int.self) { TaskDetailScreen(taskID: $0) }
@@ -34,7 +37,7 @@ struct TasksScreen: View {
     }
 
     @ViewBuilder
-    private func group(_ title: String, _ tasks: [OrgTask], isOpen: Binding<Bool>) -> some View {
+    private func group(_ title: String, _ tasks: [TaskItem], isOpen: Binding<Bool>) -> some View {
         if tasks.isEmpty {
             Text(title).font(.bodyStrong).foregroundStyle(Color.textPrimary)
             Text("None").font(.bodyRegular).foregroundStyle(Color.textSecondary)
@@ -69,57 +72,70 @@ struct TaskDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let taskID: Int
+    @State private var task: TaskItem?
     @State private var sheet: TaskSheet?
     @State private var confirmingDelete = false
     @State private var failure: String?
 
     var body: some View {
-        if let task = model.task(taskID) {
-            content(task)
-                .onAppear { model.seenAssignments.insert(taskID) }
-        } else {
-            UnavailableScreen().navigationTitle("Task").navigationBarTitleDisplayMode(.inline)
+        LoadGate(load: reload) {
+            if let task { content(task) }
+        }
+        .navigationTitle("Task")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { model.seenAssignments.insert(taskID) }
+    }
+
+    private func reload() async -> APIError? {
+        let result = await model.readTask(taskID)
+        if case let .success(task) = result { self.task = task }
+        return result.failure
+    }
+
+    private func change(_ endpoint: String, _ fields: [String: Any]) {
+        Task {
+            failure = await model.changeTask(taskID, endpoint, fields)?.detail
+            if failure == nil { failure = await reload()?.detail }
         }
     }
 
-    private func content(_ task: OrgTask) -> some View {
-        let snapshot = task.current
+    private func content(_ task: TaskItem) -> some View {
         let canEdit = model.myPosition.canEdit
         return List {
             if let failure { FailureLine(detail: failure) }
-            Text(snapshot.name).font(.titleSmall).foregroundStyle(Color.textPrimary)
+            Text(task.name).font(.titleSmall).foregroundStyle(Color.textPrimary)
                 .listRowSeparator(.hidden)
-            LabeledValue(label: "State", lines: [snapshot.state.rawValue]) {
+            LabeledValue(label: "State", lines: [task.state.rawValue]) {
                 if canEdit {
-                    Button(snapshot.state == .todo ? "Mark complete" : "Reopen") {
-                        failure = model.edit(taskID) { $0.state = $0.state == .todo ? .completed : .todo }?.detail
+                    Button(task.state == .todo ? "Mark complete" : "Reopen") {
+                        change("status", ["status": task.state == .todo ? TaskState.completed.api : TaskState.todo.api])
                     }
                     .font(.bodyStrong).buttonStyle(.borderless)
                 }
             }
-            LabeledValue(label: "Due date", lines: [snapshot.due?.shortDay ?? "None"]) {
+            LabeledValue(label: "Due date", lines: [task.due?.shortDay ?? "None"]) {
                 if canEdit { editButton("Edit", .due) }
             }
-            LabeledValue(label: "People", lines: [snapshot.assignees.isEmpty ? "No one" : model.names(snapshot.assignees)]) {
+            LabeledValue(label: "People", lines: [task.assignees.isEmpty ? "No one" : model.names(task.assignees)]) {
                 if canEdit { editButton("Assign", .assign) }
             }
-            LabeledValue(label: "Overview", lines: [snapshot.overview.isEmpty ? "None" : snapshot.overview]) {
+            LabeledValue(label: "Overview", lines: [task.overview.isEmpty ? "None" : task.overview]) {
                 if canEdit { editButton("Edit", .overview) }
             }
-            LabeledValue(label: "To-dos", lines: snapshot.toDos.isEmpty ? ["None"] : snapshot.toDos) {
+            LabeledValue(label: "To-dos", lines: task.toDos.isEmpty ? ["None"] : task.toDos) {
                 if canEdit { editButton("Edit", .toDos) }
             }
             NavigationLink {
-                HistoryScreen(taskID: taskID)
+                HistoryScreen(taskID: taskID, taskName: task.name)
             } label: {
-                ValueRow(title: "History · \(task.history.count) \(task.history.count == 1 ? "entry" : "entries")")
+                ValueRow(title: "History · \(task.historyCount) \(task.historyCount == 1 ? "entry" : "entries")")
             }
             if canEdit {
                 Band(title: "Executive controls")
                 Button {
                     sheet = .audience
                 } label: {
-                    ValueRow(title: "Who can see this", value: snapshot.audience.rawValue, titleColor: .textAccent)
+                    ValueRow(title: "Who can see this", value: (task.audience ?? .everyone).rawValue, titleColor: .textAccent)
                 }
                 Button { confirmingDelete = true } label: {
                     ValueRow(title: "Delete task", titleColor: .textDanger)
@@ -127,22 +143,23 @@ struct TaskDetailScreen: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle("Task")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $sheet) { kind in
+        .refreshable { failure = await reload()?.detail }
+        .sheet(item: $sheet, onDismiss: { Task { failure = await reload()?.detail } }) { kind in
             switch kind {
-            case .overview: OverviewSheet(taskID: taskID, snapshot: snapshot)
-            case .toDos: ToDosSheet(taskID: taskID, snapshot: snapshot)
-            case .due: DueDateSheet(taskID: taskID, snapshot: snapshot)
-            case .assign: AssignSheet(taskID: taskID, snapshot: snapshot)
-            case .audience: TaskAudienceSheet(taskID: taskID, snapshot: snapshot)
+            case .overview: OverviewSheet(task: task)
+            case .toDos: ToDosSheet(task: task)
+            case .due: DueDateSheet(task: task)
+            case .assign: AssignSheet(task: task)
+            case .audience: TaskAudienceSheet(task: task)
             }
         }
-        .alert("Delete \(snapshot.name)?", isPresented: $confirmingDelete) {
+        .alert("Delete \(task.name)?", isPresented: $confirmingDelete) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                failure = model.deleteTask(taskID)?.detail
-                if failure == nil { dismiss() }
+                Task {
+                    failure = await model.changeTask(taskID, "delete", [:])?.detail
+                    if failure == nil { dismiss() }
+                }
             }
         } message: {
             Text("This permanently deletes the task and its history. Meetings it came from stay.")
@@ -161,8 +178,9 @@ struct EditSheet<Content: View>: View {
     var action = "Save"
     let canSubmit: Bool
     let failure: String?
-    let submit: () -> Bool
+    let submit: () async -> Bool
     @ViewBuilder var content: Content
+    @State private var isSubmitting = false
 
     var body: some View {
         NavigationStack {
@@ -176,9 +194,13 @@ struct EditSheet<Content: View>: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action) {
-                        if submit() { dismiss() }
+                        isSubmitting = true
+                        Task {
+                            if await submit() { dismiss() }
+                            isSubmitting = false
+                        }
                     }
-                    .disabled(!canSubmit)
+                    .disabled(!canSubmit || isSubmitting)
                 }
             }
         }
@@ -191,7 +213,7 @@ struct CreateTaskSheet: View {
     @State private var audience = Audience.everyone
     @State private var overview = ""
     @State private var hasDue = false
-    @State private var due = AppModel.today
+    @State private var due = Date.now
     @State private var toDos: [String] = []
     @State private var newToDo = ""
     @State private var assignees: Set<Int> = []
@@ -199,13 +221,8 @@ struct CreateTaskSheet: View {
 
     var body: some View {
         EditSheet(title: "New task", action: "Create", canSubmit: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, failure: failure) {
-            let result = model.createTask(name: name, audience: audience, overview: overview, due: hasDue ? due : nil, toDos: toDos, assignees: Array(assignees))
-            switch result {
-            case .success: return true
-            case let .failure(error):
-                failure = error.detail
-                return false
-            }
+            failure = await model.createTask(name: name, audience: audience, overview: overview, due: hasDue ? due : nil, toDos: toDos, assignees: Array(assignees))?.detail
+            return failure == nil
         } content: {
             Section("Name") { TextField("What needs to happen?", text: $name) }
             Picker("Who can see this", selection: $audience) {
@@ -232,7 +249,7 @@ struct CreateTaskSheet: View {
                 }
             }
             Section("People") {
-                ForEach(model.roster(), id: \.person.id) { entry in
+                ForEach(model.roster, id: \.person.id) { entry in
                     Button {
                         if assignees.remove(entry.person.id) == nil { assignees.insert(entry.person.id) }
                     } label: {
@@ -249,23 +266,21 @@ struct CreateTaskSheet: View {
 
 struct OverviewSheet: View {
     @Environment(AppModel.self) private var model
-    let taskID: Int
-    let snapshot: Snapshot
+    let task: TaskItem
     @State private var overview: String
     @State private var failure: String?
 
-    init(taskID: Int, snapshot: Snapshot) {
-        self.taskID = taskID
-        self.snapshot = snapshot
-        _overview = State(initialValue: snapshot.overview)
+    init(task: TaskItem) {
+        self.task = task
+        _overview = State(initialValue: task.overview)
     }
 
     var body: some View {
-        EditSheet(title: "Overview", canSubmit: overview != snapshot.overview, failure: failure) {
-            failure = model.edit(taskID) { $0.overview = overview }?.detail
+        EditSheet(title: "Overview", canSubmit: overview != task.overview, failure: failure) {
+            failure = await model.changeTask(task.id, "overview", ["overview": overview])?.detail
             return failure == nil
         } content: {
-            Section(snapshot.name) {
+            Section(task.name) {
                 TextField("Overview", text: $overview, axis: .vertical).lineLimit(5...12)
             }
         }
@@ -274,24 +289,22 @@ struct OverviewSheet: View {
 
 struct ToDosSheet: View {
     @Environment(AppModel.self) private var model
-    let taskID: Int
-    let snapshot: Snapshot
+    let task: TaskItem
     @State private var toDos: [String]
     @State private var newToDo = ""
     @State private var failure: String?
 
-    init(taskID: Int, snapshot: Snapshot) {
-        self.taskID = taskID
-        self.snapshot = snapshot
-        _toDos = State(initialValue: snapshot.toDos)
+    init(task: TaskItem) {
+        self.task = task
+        _toDos = State(initialValue: task.toDos)
     }
 
     var body: some View {
-        EditSheet(title: "To-dos", canSubmit: toDos != snapshot.toDos, failure: failure) {
-            failure = model.edit(taskID) { $0.toDos = toDos }?.detail
+        EditSheet(title: "To-dos", canSubmit: toDos != task.toDos, failure: failure) {
+            failure = await model.changeTask(task.id, "to-dos", ["to_dos": toDos])?.detail
             return failure == nil
         } content: {
-            Section(snapshot.name) {
+            Section(task.name) {
                 ForEach(toDos, id: \.self) { Text($0) }
                     .onDelete { toDos.remove(atOffsets: $0) }
                     .onMove { toDos.move(fromOffsets: $0, toOffset: $1) }
@@ -310,24 +323,22 @@ struct ToDosSheet: View {
 
 struct DueDateSheet: View {
     @Environment(AppModel.self) private var model
-    let taskID: Int
-    let snapshot: Snapshot
+    let task: TaskItem
     @State private var due: Date?
     @State private var failure: String?
 
-    init(taskID: Int, snapshot: Snapshot) {
-        self.taskID = taskID
-        self.snapshot = snapshot
-        _due = State(initialValue: snapshot.due)
+    init(task: TaskItem) {
+        self.task = task
+        _due = State(initialValue: task.due)
     }
 
     var body: some View {
-        EditSheet(title: "Due date", canSubmit: due != snapshot.due, failure: failure) {
-            failure = model.edit(taskID) { $0.due = due }?.detail
+        EditSheet(title: "Due date", canSubmit: due?.apiDay != task.due?.apiDay, failure: failure) {
+            failure = await model.changeTask(task.id, "due-date", ["due_date": due?.apiDay ?? NSNull()])?.detail
             return failure == nil
         } content: {
-            Section(snapshot.name) {
-                DatePicker("Due date", selection: Binding(get: { due ?? AppModel.today }, set: { due = $0 }), displayedComponents: .date)
+            Section(task.name) {
+                DatePicker("Due date", selection: Binding(get: { due ?? .now }, set: { due = $0 }), displayedComponents: .date)
                     .datePickerStyle(.graphical)
                 Button("Clear due date", role: .destructive) { due = nil }
                     .foregroundStyle(due == nil ? Color.textSecondary : Color.textDanger)
@@ -339,26 +350,25 @@ struct DueDateSheet: View {
 
 struct AssignSheet: View {
     @Environment(AppModel.self) private var model
-    let taskID: Int
-    let snapshot: Snapshot
+    let task: TaskItem
     @State private var assigned: Set<Int>
     @State private var failure: String?
 
-    init(taskID: Int, snapshot: Snapshot) {
-        self.taskID = taskID
-        self.snapshot = snapshot
-        _assigned = State(initialValue: Set(snapshot.assignees))
+    init(task: TaskItem) {
+        self.task = task
+        _assigned = State(initialValue: Set(task.assignees.map(\.id)))
     }
 
     var body: some View {
-        let roster = model.roster()
-        let unavailable = roster.filter { snapshot.audience == .executives && $0.position == .member && !assigned.contains($0.person.id) }
-        let available = roster.filter { entry in !unavailable.contains { $0.person.id == entry.person.id } }
-        EditSheet(title: "Assign people", canSubmit: assigned != Set(snapshot.assignees), failure: failure) {
-            failure = model.edit(taskID) { $0.assignees = Array(assigned) }?.detail
+        let current = Set(task.assignees.map(\.id))
+        let unavailable = model.roster.filter { task.audience == .executives && $0.position == .member && !assigned.contains($0.person.id) }
+        let available = model.roster.filter { entry in !unavailable.contains { $0.person.id == entry.person.id } }
+        EditSheet(title: "Assign people", canSubmit: assigned != current, failure: failure) {
+            let fields = ["add": Array(assigned.subtracting(current)), "remove": Array(current.subtracting(assigned))]
+            failure = await model.changeTask(task.id, "assignees", fields)?.detail
             return failure == nil
         } content: {
-            Section(snapshot.name) {
+            Section(task.name) {
                 ForEach(available, id: \.person.id) { entry in
                     Button {
                         if assigned.remove(entry.person.id) == nil { assigned.insert(entry.person.id) }
@@ -384,24 +394,30 @@ struct AssignSheet: View {
 struct HistoryScreen: View {
     @Environment(AppModel.self) private var model
     let taskID: Int
+    let taskName: String
+    @State private var history: [Snapshot] = []
     @State private var expanded: Set<Int> = []
 
     var body: some View {
-        if let task = model.task(taskID) {
-            let entries = Array(task.history.enumerated()).reversed()
+        LoadGate(load: reload) {
+            // The API lists the newest snapshot first, so each entry's previous state is the one after it.
             List {
-                Text(task.current.name).font(.titleSmall).foregroundStyle(Color.textPrimary)
+                Text(taskName).font(.titleSmall).foregroundStyle(Color.textPrimary)
                     .listRowSeparator(.hidden)
-                ForEach(entries, id: \.element.id) { index, entry in
-                    entryRow(entry, previous: index > 0 ? task.history[index - 1] : nil, isCurrent: index == task.history.count - 1)
+                ForEach(Array(history.enumerated()), id: \.element.id) { index, entry in
+                    entryRow(entry, previous: history.indices.contains(index + 1) ? history[index + 1] : nil, isCurrent: index == 0)
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("History")
-            .navigationBarTitleDisplayMode(.inline)
-        } else {
-            UnavailableScreen()
         }
+        .navigationTitle("History")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func reload() async -> APIError? {
+        let result = await model.taskHistory(taskID)
+        if case let .success(history) = result { self.history = history }
+        return result.failure
     }
 
     private func entryRow(_ entry: Snapshot, previous: Snapshot?, isCurrent: Bool) -> some View {
@@ -442,18 +458,21 @@ struct HistoryScreen: View {
 
     private func source(_ entry: Snapshot) -> String {
         let day = entry.recorded.shortDay
-        if let editor = entry.editorID { return "Edited by \(model.person(editor).fullName) · \(day)" }
-        return "\(model.meetingTitle(entry.meetingID) ?? "From a meeting") · \(day)"
+        if let editor = entry.editor { return "Edited by \(editor.fullName) · \(day)" }
+        return "\(entry.meetingTitle ?? "From a meeting") · \(day)"
     }
 
     private func changes(from old: Snapshot, to new: Snapshot) -> [String] {
         var lines: [String] = []
+        if old.name != new.name { lines.append("Name: \(new.name)") }
         if old.state != new.state { lines.append("State: \(old.state.rawValue) → \(new.state.rawValue)") }
         if old.overview != new.overview { lines.append("Overview updated") }
         if old.due != new.due { lines.append("Due date: \(old.due?.shortDay ?? "None") → \(new.due?.shortDay ?? "None")") }
         if old.toDos != new.toDos { lines.append("To-dos updated") }
         if old.audience != new.audience { lines.append("Who can see this: \(new.audience.rawValue)") }
-        if Set(old.assignees) != Set(new.assignees) { lines.append("People: \(new.assignees.isEmpty ? "No one" : model.shortNames(new.assignees))") }
+        if Set(old.assignees.map(\.id)) != Set(new.assignees.map(\.id)) {
+            lines.append("People: \(new.assignees.isEmpty ? "No one" : model.shortNames(new.assignees))")
+        }
         return lines.isEmpty ? ["No changes"] : lines
     }
 

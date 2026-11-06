@@ -76,41 +76,40 @@ struct ValueRow: View {
 
 struct TaskRow: View {
     @Environment(AppModel.self) private var model
-    let task: OrgTask
+    let task: TaskItem
     var showsState = false
 
-    private var snapshot: Snapshot { task.current }
     private var isOverdue: Bool {
-        snapshot.state == .todo && (snapshot.due.map { $0 < AppModel.today } ?? false)
+        task.state == .todo && (task.due.map { $0 < Calendar.current.startOfDay(for: .now) } ?? false)
     }
     private var dueText: String? {
-        snapshot.due.map { (isOverdue ? "Overdue " : "Due ") + $0.shortDay }
+        task.due.map { (isOverdue ? "Overdue " : "Due ") + $0.shortDay }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                Text(snapshot.name).font(.bodyStrong).foregroundStyle(Color.textPrimary)
+                Text(task.name).font(.bodyStrong).foregroundStyle(Color.textPrimary)
                 if model.isNewToMe(task) { TagLabel(title: "For you") }
             }
             HStack(spacing: 5) {
                 if showsState {
-                    Image(systemName: snapshot.state == .completed ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: task.state == .completed ? "checkmark.circle.fill" : "circle")
                         .font(.caption)
                         .foregroundStyle(Color.textSecondary)
                 }
                 if showsState {
-                    Text(snapshot.state.rawValue + (dueText == nil ? "" : " ·")).font(.metaRegular).foregroundStyle(Color.textSecondary)
+                    Text(task.state.rawValue + (dueText == nil ? "" : " ·")).font(.metaRegular).foregroundStyle(Color.textSecondary)
                 }
                 if let dueText {
                     Text(dueText).font(.metaRegular).foregroundStyle(isOverdue ? Color.textDanger : Color.textSecondary)
                 }
             }
             HStack(spacing: 7) {
-                Text(snapshot.assignees.isEmpty ? "No one assigned" : model.shortNames(snapshot.assignees))
+                Text(task.assignees.isEmpty ? "No one assigned" : model.shortNames(task.assignees))
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
-                if snapshot.audience == .executives { TagLabel(title: Audience.executives.rawValue) }
+                if task.audience == .executives { TagLabel(title: Audience.executives.rawValue) }
             }
         }
         .padding(.vertical, 2)
@@ -150,38 +149,36 @@ struct IndeterminateBar: View {
     }
 }
 
-// Sample loads stand in for the network until the information APIs exist.
+// Loads before showing its content, and offers a retry with the server's explanation when loading fails.
 struct LoadGate<Content: View>: View {
-    @Environment(AppModel.self) private var model
+    let load: () async -> APIError?
     @ViewBuilder var content: Content
-    @State private var phase = Phase.loading
-
-    private enum Phase { case loading, failed, loaded }
+    @State private var loaded = false
+    @State private var failure: String?
 
     var body: some View {
-        switch phase {
-        case .loaded:
+        if loaded {
             content
-        case .loading:
+        } else if let failure {
+            VStack(spacing: 8) {
+                Text("Couldn't load this.").font(.bodyRegular).foregroundStyle(Color.textPrimary)
+                Text(failure).font(.metaRegular).foregroundStyle(Color.textSecondary).multilineTextAlignment(.center)
+                Button("Try again") { self.failure = nil }
+                    .font(.bodyStrong)
+                    .buttonStyle(.bordered)
+                    .padding(.top, 8)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             ProgressView("Loading…")
                 .font(.metaRegular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .task { await load() }
-        case .failed:
-            VStack(spacing: 16) {
-                Text("Couldn't load this.").font(.bodyRegular).foregroundStyle(Color.textPrimary)
-                Button("Try again") { phase = .loading }
-                    .font(.bodyStrong)
-                    .buttonStyle(.bordered)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task {
+                    failure = await load()?.detail
+                    loaded = failure == nil
+                }
         }
-    }
-
-    private func load() async {
-        try? await Task.sleep(for: .milliseconds(250))
-        phase = model.nextLoadFails ? .failed : .loaded
-        model.nextLoadFails = false
     }
 }
 

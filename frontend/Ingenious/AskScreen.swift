@@ -47,14 +47,16 @@ struct AskScreen: View {
 
     private func bubble(_ line: ChatLine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(line.text.isEmpty ? "Answering…" : line.text)
-                .font(.bodyRegular)
-                .foregroundStyle(line.text.isEmpty ? Color.textSecondary : Color.textPrimary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(line.isQuestion ? Color.surfaceTag : Color.surfaceGrouped, in: .rect(cornerRadius: 12))
-            if line.failed { FailureLine(detail: "This answer couldn't be finished. Try again.") }
+            if !line.text.isEmpty || line.failure == nil {
+                Text(line.text.isEmpty ? "Answering…" : line.text)
+                    .font(.bodyRegular)
+                    .foregroundStyle(line.text.isEmpty ? Color.textSecondary : Color.textPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(line.isQuestion ? Color.surfaceTag : Color.surfaceGrouped, in: .rect(cornerRadius: 12))
+            }
+            if let failure = line.failure { FailureLine(detail: failure) }
         }
     }
 }

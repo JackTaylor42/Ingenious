@@ -2,30 +2,30 @@ import SwiftUI
 
 struct MeetingsScreen: View {
     @Environment(AppModel.self) private var model
+    @State private var failure: String?
 
     var body: some View {
-        let meetings = model.listedMeetings()
-        LoadGate {
-            List {
-                if meetings.isEmpty {
-                    Text("No meetings yet.").font(.bodyRegular).foregroundStyle(Color.textPrimary)
-                }
-                ForEach(meetings) { meeting in
-                    NavigationLink(value: meeting.id) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(meeting.title).font(.bodyStrong).foregroundStyle(Color.textPrimary)
-                            StatusLine(phase: meeting.phase)
-                            HStack(spacing: 7) {
-                                Text(meeting.time.dayAndTime).font(.caption).foregroundStyle(Color.textSecondary)
-                                if meeting.audience == .executives { TagLabel(title: Audience.executives.rawValue) }
-                            }
+        List {
+            if let failure { FailureLine(detail: failure) }
+            if model.meetings.isEmpty {
+                Text("No meetings yet.").font(.bodyRegular).foregroundStyle(Color.textPrimary)
+            }
+            ForEach(model.meetings) { meeting in
+                NavigationLink(value: meeting.id) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(meeting.title).font(.bodyStrong).foregroundStyle(Color.textPrimary)
+                        StatusLine(phase: meeting.phase)
+                        HStack(spacing: 7) {
+                            Text(meeting.time.dayAndTime).font(.caption).foregroundStyle(Color.textSecondary)
+                            if meeting.audience == .executives { TagLabel(title: Audience.executives.rawValue) }
                         }
-                        .padding(.vertical, 2)
                     }
+                    .padding(.vertical, 2)
                 }
             }
-            .listStyle(.plain)
         }
+        .listStyle(.plain)
+        .refreshable { failure = await model.loadMeetings()?.detail }
         .navigationTitle("Meetings")
         .navigationDestination(for: Int.self) { MeetingDetailScreen(meetingID: $0) }
     }
@@ -35,16 +35,23 @@ struct MeetingDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let meetingID: Int
+    @State private var meeting: Meeting?
     @State private var editingAudience = false
     @State private var confirmingDelete = false
     @State private var failure: String?
 
     var body: some View {
-        if let meeting = model.meeting(meetingID) {
-            content(meeting)
-        } else {
-            UnavailableScreen().navigationTitle("Meeting").navigationBarTitleDisplayMode(.inline)
+        LoadGate(load: reload) {
+            if let meeting { content(meeting) }
         }
+        .navigationTitle("Meeting")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func reload() async -> APIError? {
+        let result = await model.readMeeting(meetingID)
+        if case let .success(meeting) = result { self.meeting = meeting }
+        return result.failure
     }
 
     private func content(_ meeting: Meeting) -> some View {
@@ -60,7 +67,7 @@ struct MeetingDetailScreen: View {
             phaseContent(meeting)
 
             NavigationLink {
-                ProcessingDetailsScreen(meetingID: meetingID)
+                ProcessingDetailsScreen(meeting: meeting)
             } label: {
                 ValueRow(title: "Processing details")
             }
@@ -76,15 +83,18 @@ struct MeetingDetailScreen: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle("Meeting")
-        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { failure = await reload()?.detail }
         .navigationDestination(for: OrgTaskLink.self) { TaskDetailScreen(taskID: $0.id) }
-        .sheet(isPresented: $editingAudience) { MeetingAudienceSheet(meeting: meeting) }
+        .sheet(isPresented: $editingAudience, onDismiss: { Task { failure = await reload()?.detail } }) {
+            MeetingAudienceSheet(meeting: meeting)
+        }
         .alert("Delete \(meeting.title)?", isPresented: $confirmingDelete) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                failure = model.deleteMeeting(meetingID)?.detail
-                if failure == nil { dismiss() }
+                Task {
+                    failure = await model.deleteMeeting(meetingID)?.detail
+                    if failure == nil { dismiss() }
+                }
             }
         } message: {
             Text("This permanently deletes the meeting record. Its tasks and their history stay.")
@@ -118,7 +128,7 @@ struct MeetingDetailScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.surfaceGrouped, in: .rect(cornerRadius: 12))
         case .ready:
-            let linked = model.linkedTasks(meeting.id)
+            let linked = meeting.tasks ?? []
             if !linked.isEmpty {
                 Band(title: "Tasks from this meeting")
                 ForEach(linked) { task in
@@ -149,40 +159,35 @@ struct OrgTaskLink: Hashable {
 }
 
 struct ProcessingDetailsScreen: View {
-    @Environment(AppModel.self) private var model
-    let meetingID: Int
+    let meeting: Meeting
 
     var body: some View {
-        if let meeting = model.meeting(meetingID) {
-            List {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(meeting.title).font(.titleSmall).foregroundStyle(Color.textPrimary)
-                    Text(meeting.time.dayAndTime).font(.caption).foregroundStyle(Color.textSecondary)
-                }
-                .listRowSeparator(.hidden)
-                LabeledValue(label: "Transcript", lines: [transcriptText(meeting)]) { EmptyView() }
-                LabeledValue(label: "Summary", lines: [summaryText(meeting)]) { EmptyView() }
-                LabeledValue(label: "Tasks found", lines: ["\(meeting.tasksCreated) created, \(meeting.tasksUpdated) changed"]) { EmptyView() }
-                LabeledValue(label: "Registered by", lines: [model.person(meeting.registeredBy).fullName]) { EmptyView() }
-                Band(title: "Not applied")
-                if let notApplied = meeting.notApplied {
-                    if notApplied.isEmpty {
-                        Text("None").font(.bodyRegular).foregroundStyle(Color.textSecondary)
-                    }
-                    ForEach(notApplied) { ValueRow(title: $0.taskName ?? "Not linked to a task", note: $0.message) }
-                } else {
-                    Text("This isn't available right now.").font(.metaRegular).foregroundStyle(Color.textSecondary)
-                }
+        List {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(meeting.title).font(.titleSmall).foregroundStyle(Color.textPrimary)
+                Text(meeting.time.dayAndTime).font(.caption).foregroundStyle(Color.textSecondary)
             }
-            .listStyle(.plain)
-            .navigationTitle("Processing details")
-            .navigationBarTitleDisplayMode(.inline)
-        } else {
-            UnavailableScreen()
+            .listRowSeparator(.hidden)
+            LabeledValue(label: "Transcript", lines: [transcriptText]) { EmptyView() }
+            LabeledValue(label: "Summary", lines: [summaryText]) { EmptyView() }
+            LabeledValue(label: "Tasks found", lines: ["\(meeting.tasksCreated ?? 0) created, \(meeting.tasksUpdated ?? 0) changed"]) { EmptyView() }
+            LabeledValue(label: "Registered by", lines: [meeting.registeredBy.fullName]) { EmptyView() }
+            Band(title: "Not applied")
+            if let notApplied = meeting.notApplied {
+                if notApplied.isEmpty {
+                    Text("None").font(.bodyRegular).foregroundStyle(Color.textSecondary)
+                }
+                ForEach(notApplied, id: \.self) { ValueRow(title: $0.taskName ?? "Not linked to a task", note: $0.message) }
+            } else {
+                Text("This isn't available right now.").font(.metaRegular).foregroundStyle(Color.textSecondary)
+            }
         }
+        .listStyle(.plain)
+        .navigationTitle("Processing details")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func transcriptText(_ meeting: Meeting) -> String {
+    private var transcriptText: String {
         switch meeting.transcriptStatus {
         case .ready: "Stored"
         case .error: meeting.errorReason ?? "Failed"
@@ -190,7 +195,7 @@ struct ProcessingDetailsScreen: View {
         }
     }
 
-    private func summaryText(_ meeting: Meeting) -> String {
+    private var summaryText: String {
         switch meeting.summaryStatus {
         case .ready: "Done"
         case .error: "Failed"
@@ -204,6 +209,7 @@ struct MeetingAudienceSheet: View {
     let meeting: Meeting
     @State private var audience: Audience
     @State private var applyToLinked = false
+    @State private var preview: [VisibilityChange] = []
     @State private var failure: String?
 
     init(meeting: Meeting) {
@@ -212,9 +218,8 @@ struct MeetingAudienceSheet: View {
     }
 
     var body: some View {
-        let preview = model.visibilityPreview(meeting.id, audience)
         EditSheet(title: "Who can see this?", canSubmit: audience != meeting.audience || (applyToLinked && !preview.isEmpty), failure: failure) {
-            failure = model.setMeetingAudience(meeting.id, audience, applyToLinkedTasks: applyToLinked)?.detail
+            failure = await model.setMeetingVisibility(meeting.id, audience, applyToLinkedTasks: applyToLinked)?.detail
             return failure == nil
         } content: {
             Section(meeting.title) {
@@ -235,50 +240,53 @@ struct MeetingAudienceSheet: View {
             }
             if applyToLinked && !preview.isEmpty {
                 Section("These tasks also change") {
-                    ForEach(preview, id: \.task.id) { entry in
+                    ForEach(preview, id: \.taskID) { change in
                         ValueRow(
-                            title: entry.task.current.name,
-                            note: entry.removed.isEmpty ? "No one removed" : "Removes \(model.names(entry.removed))"
+                            title: change.taskName,
+                            note: change.removedAssignees.isEmpty ? "No one removed" : "Removes \(model.names(change.removedAssignees))"
                         )
                     }
                 }
             }
+        }
+        .task(id: audience) {
+            let result = await model.previewMeetingVisibility(meeting.id, audience)
+            preview = (try? result.get()) ?? []
+            failure = result.failure?.detail
         }
     }
 }
 
 struct TaskAudienceSheet: View {
     @Environment(AppModel.self) private var model
-    let taskID: Int
-    let snapshot: Snapshot
+    let task: TaskItem
     @State private var audience: Audience
     @State private var failure: String?
 
-    init(taskID: Int, snapshot: Snapshot) {
-        self.taskID = taskID
-        self.snapshot = snapshot
-        _audience = State(initialValue: snapshot.audience)
+    init(task: TaskItem) {
+        self.task = task
+        _audience = State(initialValue: task.audience ?? .everyone)
     }
 
     var body: some View {
-        let removed = audience == .executives ? model.removedByRestricting(snapshot) : []
-        EditSheet(title: "Who can see this?", canSubmit: audience != snapshot.audience, failure: failure) {
-            failure = model.setAudience(taskID, audience)?.detail
+        let removed = audience == .executives ? model.removedByRestricting(task) : []
+        EditSheet(title: "Who can see this?", canSubmit: audience != task.audience, failure: failure) {
+            failure = await model.changeTask(task.id, "visibility", ["task_visibility": audience.api])?.detail
             return failure == nil
         } content: {
-            Section(snapshot.name) {
+            Section(task.name) {
                 Picker("Who can see this", selection: $audience) {
                     ForEach(Audience.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                if audience != snapshot.audience {
+                if audience != task.audience {
                     Text(consequence(removed)).font(.metaRegular).foregroundStyle(Color.textSecondary)
                 }
             }
         }
     }
 
-    private func consequence(_ removed: [Int]) -> String {
+    private func consequence(_ removed: [Person]) -> String {
         switch audience {
         case .everyone: "Everyone in the organization will be able to read this task. People who were removed earlier are not put back."
         case .executives: (removed.isEmpty ? "No one will be removed." : "These members will be removed from this task: \(model.names(removed)).") + " The removal is recorded in the task's history."

@@ -4,73 +4,59 @@ struct OrganizationScreen: View {
     @Environment(AppModel.self) private var model
     @State private var confirmingLeave = false
     @State private var confirmingDelete = false
-    @State private var confirmingReset = false
     @State private var failure: String?
 
     var body: some View {
-        @Bindable var model = model
         let isLeader = model.myPosition == .leader
         let orgName = model.currentOrg?.name.capitalized ?? ""
-        return LoadGate {
-            List {
-                if let failure { FailureLine(detail: failure) }
-                Text("Signed in as \(model.me?.fullName ?? "") · \(model.myPosition.rawValue)")
-                    .font(.metaRegular).foregroundStyle(Color.textSecondary)
-                    .listRowSeparator(.hidden)
-                NavigationLink {
-                    PeopleScreen()
-                } label: {
-                    ValueRow(title: "People", value: "\(model.currentOrg?.everyone.count ?? 0)")
+        List {
+            if let failure { FailureLine(detail: failure) }
+            Text("Signed in as \(model.me?.fullName ?? "User \(model.userID ?? 0)") · \(model.myPosition.rawValue)")
+                .font(.metaRegular).foregroundStyle(Color.textSecondary)
+                .listRowSeparator(.hidden)
+            NavigationLink {
+                PeopleScreen()
+            } label: {
+                ValueRow(title: "People", value: "\(model.roster.count)")
+            }
+            NavigationLink {
+                OrganizationsScreen()
+            } label: {
+                ValueRow(title: "Switch organization")
+            }
+            NavigationLink {
+                AccountScreen()
+            } label: {
+                ValueRow(title: "Account")
+            }
+            if isLeader {
+                ValueRow(title: "Leave \(orgName)", titleColor: .textSecondary, note: "Transfer leadership first, in People.")
+                Button { confirmingDelete = true } label: {
+                    ValueRow(title: "Delete \(orgName)", titleColor: .textDanger)
                 }
-                NavigationLink {
-                    OrganizationsScreen()
-                } label: {
-                    ValueRow(title: "Switch organization")
-                }
-                NavigationLink {
-                    AccountScreen()
-                } label: {
-                    ValueRow(title: "Account")
-                }
-                if isLeader {
-                    ValueRow(title: "Leave \(orgName)", titleColor: .textSecondary, note: "Transfer leadership first, in People.")
-                    Button { confirmingDelete = true } label: {
-                        ValueRow(title: "Delete \(orgName)", titleColor: .textDanger)
-                    }
-                } else {
-                    Button { confirmingLeave = true } label: {
-                        ValueRow(title: "Leave \(orgName)", titleColor: .textDanger)
-                    }
-                }
-                Band(title: "Demo only")
-                Button { model.signOut() } label: {
-                    ValueRow(title: "Switch user", titleColor: .textAccent)
-                }
-                Toggle("Next change fails", isOn: $model.nextChangeFails).font(.bodyStrong)
-                Toggle("Next screen load fails", isOn: $model.nextLoadFails).font(.bodyStrong)
-                Toggle("Next answer fails", isOn: $model.nextAnswerFails).font(.bodyStrong)
-                Button { confirmingReset = true } label: {
-                    ValueRow(title: "Reset demo data", titleColor: .textAccent)
+            } else {
+                Button { confirmingLeave = true } label: {
+                    ValueRow(title: "Leave \(orgName)", titleColor: .textDanger)
                 }
             }
-            .listStyle(.plain)
+            Button { model.signOut() } label: {
+                ValueRow(title: "Sign out", titleColor: .textAccent)
+            }
         }
+        .listStyle(.plain)
+        .refreshable { failure = await model.loadRoster()?.detail }
         .navigationTitle(orgName)
         .alert("Leave \(orgName)?", isPresented: $confirmingLeave) {
             Button("Cancel", role: .cancel) {}
-            Button("Leave", role: .destructive) { failure = model.leaveCurrentOrg()?.detail }
+            Button("Leave", role: .destructive) { Task { failure = await model.leaveCurrentOrg()?.detail } }
         } message: {
             Text("You'll be removed from its tasks and lose access to it.")
         }
         .alert("Delete \(orgName)?", isPresented: $confirmingDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { failure = model.deleteCurrentOrg()?.detail }
+            Button("Delete", role: .destructive) { Task { failure = await model.deleteCurrentOrg()?.detail } }
         } message: {
             Text("This permanently deletes its meetings, tasks and history for everyone. It can't be restored.")
-        }
-        .alert("Restore the demo data?", isPresented: $confirmingReset) {
-            Button("Cancel", role: .cancel) {}
-            Button("Restore") { model.reset() }
         }
     }
 }
@@ -78,26 +64,28 @@ struct OrganizationScreen: View {
 struct PeopleScreen: View {
     @Environment(AppModel.self) private var model
     @State private var managing: Person?
+    @State private var failure: String?
 
     var body: some View {
-        let roster = model.roster()
         List {
-            section("Leader", roster.filter { $0.position == .leader })
-            section("Executives", roster.filter { $0.position == .executive })
-            section("Members", roster.filter { $0.position == .member })
+            if let failure { FailureLine(detail: failure) }
+            section("Leader", model.roster.filter { $0.position == .leader })
+            section("Executives", model.roster.filter { $0.position == .executive })
+            section("Members", model.roster.filter { $0.position == .member })
         }
         .listStyle(.plain)
+        .refreshable { failure = await model.loadRoster()?.detail }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $managing) { PersonSheet(person: $0) }
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ entries: [(person: Person, position: Position)]) -> some View {
+    private func section(_ title: String, _ entries: [RosterEntry]) -> some View {
         if !entries.isEmpty {
             Band(title: title)
             ForEach(entries, id: \.person.id) { entry in
-                let isMe = entry.person.id == model.currentUserID
+                let isMe = entry.person.id == model.userID
                 let manageable = canManage(entry.position) && !isMe
                 Button {
                     managing = entry.person
@@ -128,15 +116,15 @@ struct PersonSheet: View {
     let person: Person
     @State private var role = Position.member
     @State private var original = Position.member
+    @State private var affected: [RemovedAssignment] = []
     @State private var confirmingTransfer = false
     @State private var confirmingRemove = false
     @State private var failure: String?
 
     var body: some View {
         let isLeader = model.myPosition == .leader
-        let affected = model.roleChangePreview(person.id, to: role).filter { _ in role != original }
         EditSheet(title: person.fullName, canSubmit: isLeader && role != original, failure: failure) {
-            failure = model.changeRole(person.id, to: role)?.detail
+            failure = await model.changeRole(person.id, to: role)?.detail
             return failure == nil
         } content: {
             if isLeader {
@@ -153,9 +141,9 @@ struct PersonSheet: View {
                             .font(.metaRegular).foregroundStyle(Color.textSecondary)
                     }
                 }
-                if !affected.isEmpty {
+                if role != original && !affected.isEmpty {
                     Section("Removed from these tasks") {
-                        ForEach(affected) { Text($0.current.name).font(.bodyStrong) }
+                        ForEach(affected, id: \.taskID) { Text($0.taskName).font(.bodyStrong) }
                     }
                 }
                 Section {
@@ -177,15 +165,22 @@ struct PersonSheet: View {
             }
         }
         .onAppear {
-            guard let org = model.currentOrg else { return }
-            original = model.position(of: person.id, in: org) ?? .member
+            original = model.position(of: person.id) ?? .member
             role = original
+        }
+        .task(id: role) {
+            guard isLeader, role != original else { return affected = [] }
+            let result = await model.rolePreview(person.id, to: role)
+            affected = (try? result.get()) ?? []
+            failure = result.failure?.detail
         }
         .alert("Transfer leadership to \(person.fullName)?", isPresented: $confirmingTransfer) {
             Button("Cancel", role: .cancel) {}
             Button("Transfer", role: .destructive) {
-                failure = model.transferLeadership(to: person.id)?.detail
-                if failure == nil { dismiss() }
+                Task {
+                    failure = await model.transferLeadership(to: person.id)?.detail
+                    if failure == nil { dismiss() }
+                }
             }
         } message: {
             Text("\(person.shortName) becomes the leader and you stay an executive. Only the new leader can hand it back.")
@@ -193,8 +188,10 @@ struct PersonSheet: View {
         .alert("Remove \(person.fullName)?", isPresented: $confirmingRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
-                failure = model.removeMember(person.id)?.detail
-                if failure == nil { dismiss() }
+                Task {
+                    failure = await model.removeMember(person.id)?.detail
+                    if failure == nil { dismiss() }
+                }
             }
         } message: {
             Text("\(person.shortName) loses access to \(model.currentOrg?.name.capitalized ?? "the organization") and is removed from its tasks.")
@@ -208,13 +205,13 @@ struct OrganizationsScreen: View {
 
     var body: some View {
         List {
-            ForEach(model.memberships, id: \.org.id) { entry in
+            ForEach(model.memberships) { membership in
                 Button {
-                    model.currentOrgID = entry.org.id
+                    model.currentOrgID = membership.id
                 } label: {
                     HStack {
-                        ValueRow(title: entry.org.name.capitalized, note: entry.position.rawValue)
-                        if entry.org.id == model.currentOrgID { Image(systemName: "checkmark") }
+                        ValueRow(title: membership.name.capitalized, note: membership.position.rawValue)
+                        if membership.id == model.currentOrgID { Image(systemName: "checkmark") }
                     }
                 }
             }
@@ -230,6 +227,7 @@ struct OrganizationsScreen: View {
             }
         }
         .listStyle(.plain)
+        .refreshable { await model.loadMemberships() }
         .navigationTitle("Organizations")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $creating) { CreateOrganizationSheet() }
@@ -255,9 +253,14 @@ struct NoOrganizationsScreen: View {
                 Text("Create an organization").font(.bodyStrong).frame(maxWidth: .infinity, minHeight: 36)
             }
             .buttonStyle(.bordered)
-            Button("Switch user") { model.signOut() }
+            NavigationLink {
+                AccountScreen()
+            } label: {
+                Text("Account").font(.metaRegular)
+            }
+            .padding(.top, 8)
+            Button("Sign out") { model.signOut() }
                 .font(.metaRegular)
-                .padding(.top, 8)
         }
         .padding(16)
         .navigationTitle("Organizations")
@@ -269,10 +272,10 @@ struct NoOrganizationsScreen: View {
 struct JoinScreen: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    @State private var results: OrganizationSearch?
     @State private var failure: String?
 
     var body: some View {
-        let results = model.searchOrganizations(query)
         List {
             if let failure { FailureLine(detail: failure) }
             TextField("Organization name", text: $query)
@@ -281,13 +284,13 @@ struct JoinScreen: View {
                 .padding(12)
                 .background(Color.surfaceGrouped, in: .rect(cornerRadius: 12))
                 .listRowSeparator(.hidden)
-            if !results.found && !query.isEmpty {
+            if let results, !results.found && !query.isEmpty {
                 Text("No exact match. Names have to match in full, so here are all organizations.")
                     .font(.metaRegular).foregroundStyle(Color.textSecondary)
             }
-            ForEach(results.organizations) { org in
+            ForEach(results?.organizations ?? []) { org in
                 Button {
-                    failure = model.join(org.id)?.detail
+                    Task { failure = await model.join(org.id)?.detail }
                 } label: {
                     HStack {
                         Text(org.name.capitalized).font(.bodyStrong).foregroundStyle(Color.textPrimary)
@@ -300,6 +303,14 @@ struct JoinScreen: View {
         .listStyle(.plain)
         .navigationTitle("Join")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: query) {
+            // Each keystroke restarts this task, so only a pause in typing reaches the server.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let result = await model.searchOrganizations(query)
+            results = try? result.get()
+            failure = result.failure?.detail
+        }
     }
 }
 
@@ -310,7 +321,7 @@ struct CreateOrganizationSheet: View {
 
     var body: some View {
         EditSheet(title: "New organization", action: "Create", canSubmit: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, failure: failure) {
-            failure = model.registerOrganization(name)?.detail
+            failure = await model.registerOrganization(name)?.detail
             return failure == nil
         } content: {
             Section {
@@ -333,8 +344,10 @@ struct AccountScreen: View {
         List {
             if let failure { FailureLine(detail: failure) }
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.me?.fullName ?? "").font(.titleSmall).foregroundStyle(Color.textPrimary)
-                Text("@\(model.me?.userName ?? "")").font(.caption).foregroundStyle(Color.textSecondary)
+                Text(model.me?.fullName ?? "User \(model.userID ?? 0)").font(.titleSmall).foregroundStyle(Color.textPrimary)
+                if let userName = model.me?.userName {
+                    Text("@\(userName)").font(.caption).foregroundStyle(Color.textSecondary)
+                }
             }
             Button { confirmingDelete = true } label: {
                 ValueRow(title: "Delete account", titleColor: .textDanger)
@@ -345,7 +358,7 @@ struct AccountScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .alert("Delete your account?", isPresented: $confirmingDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { failure = model.deleteAccount()?.detail }
+            Button("Delete", role: .destructive) { Task { failure = await model.deleteAccount()?.detail } }
         } message: {
             Text("You will leave every organization and your chat history will be deleted.")
         }

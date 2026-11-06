@@ -51,4 +51,4 @@ All other style, secrets, dependency provisioning, bare-metal deployment, and pr
 
 ## User-approved frontend exception
 
-* **frontend/:** holds the native SwiftUI iOS 26 app for the meeting, task, organization and chat screens. This supersedes "There is no UI/UX in scope" and "No frontend screens or UI implementation are added" for frontend/ only; core/ remains backend only. Until the app calls the core/ APIs it runs on sample data that follows their rules, and its Welcome user picker and "Demo only" section are temporary.
+* **frontend/:** holds the native SwiftUI iOS 26 app for the meeting, task, organization and chat screens. This supersedes "There is no UI/UX in scope" and "No frontend screens or UI implementation are added" for frontend/ only; core/ remains backend only. The app calls the core/ APIs directly. Because the prototype backend doesn't authenticate callers, its sign-in screen only chooses the server address and the user_id every request carries.
