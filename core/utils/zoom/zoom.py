@@ -71,7 +71,7 @@ async def exchange_zoom_code(client, code):
     return dict(access_token=access_token, refresh_token=refresh_token, access_token_expires_at=expires_at)
 
 
-async def refresh_zoom_tokens(client, refresh_token):
+async def _exchange_zoom_refresh_token(client, refresh_token):
     """Refresh a complete token pair, returning None only for definite refresh rejection."""
     client_id = os.environ.get('ZOOM_CLIENT_ID', '')
     client_secret = os.environ.get('ZOOM_CLIENT_SECRET', '')
@@ -137,42 +137,46 @@ async def load_zoom_user_id(client, access_token):
     return identity
 
 
-async def check_zoom_access(pool, client, user_id, rejected_access_token=None):
-    """Return usable access, refreshing or deleting the locked identity group when required.
+async def check_zoom_access(pool, client, user_id):
+    """Return access_token and issuer_user_id, refreshing when one minute or less remains."""
+    async with pool.connection() as connection:
+        credential = await load_credential(connection, user_id, 'zoom')
+    if credential is None:
+        raise HTTPException(403, detail='Zoom authorization required.')
+    if credential['access_token_expires_at'] > datetime.now(UTC) + timedelta(minutes=1):
+        return dict(access_token=credential['access_token'], issuer_user_id=credential['issuer_user_id'])
+    return await refresh_zoom_tokens(pool, client, user_id)
 
-    rejected_access_token is the exact token a backend resource call rejected.
-    A newer valid replacement is reused after locking. Shared deletion must commit
-    before authorization-required 403 is raised; transient failures preserve credentials.
+
+async def refresh_zoom_tokens(pool, client, user_id):
+    """Refresh and commit shared credentials, returning access_token and issuer_user_id.
+
+    Explicit calls refresh regardless of expiration. Definite refresh rejection
+    deletes the shared group before raising 403; other failures preserve credentials.
     """
     async with pool.connection() as connection:
         credential = await load_credential(connection, user_id, 'zoom')
     if credential is None:
         raise HTTPException(403, detail='Zoom authorization required.')
-    if rejected_access_token is None and credential['access_token_expires_at'] > datetime.now(UTC) + timedelta(minutes=1):
-        return credential['access_token']
     # issuer_user_id identifies the shared Zoom account, not an Ingenious user.
     issuer_user_id = credential['issuer_user_id']
     async with pool.connection() as connection:
-        # Re-read after waiting: another caller may have refreshed or deleted this group.
+        # Read the current pair under the lock before sending a rotating refresh token.
         credentials = await lock_issuer_credentials(connection, 'zoom', issuer_user_id)
         credential = next((row for row in credentials if row['user_id'] == user_id), None)
         if credential is None:
             raise HTTPException(403, detail='Zoom authorization required.')
-        if (credential['access_token'] != rejected_access_token and
-                credential['access_token_expires_at'] > datetime.now(UTC) + timedelta(minutes=1)):
-            access_token = credential['access_token']
+        tokens = await _exchange_zoom_refresh_token(client, credential['refresh_token'])
+        if tokens is None:
+            await delete_issuer_credentials(connection, 'zoom', issuer_user_id)
+            access_token = None
         else:
-            tokens = await refresh_zoom_tokens(client, credential['refresh_token'])
-            if tokens is None:
-                await delete_issuer_credentials(connection, 'zoom', issuer_user_id)
-                access_token = None
-            else:
-                await update_issuer_credentials(connection, 'zoom', issuer_user_id, tokens)
-                access_token = tokens['access_token']
+            await update_issuer_credentials(connection, 'zoom', issuer_user_id, tokens)
+            access_token = tokens['access_token']
     # Raising within the connection context would roll back shared revocation.
     if access_token is None:
         raise HTTPException(403, detail='Zoom authorization required.')
-    return access_token
+    return dict(access_token=access_token, issuer_user_id=issuer_user_id)
 
 
 async def connect_zoom(pool, client, user_id, code):

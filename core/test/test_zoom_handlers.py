@@ -36,7 +36,7 @@ async def test_invalid_callback_is_controlled(query):
 
 
 def connect(monkeypatch):
-    module=load('handlers.zoom'); protocol=load('utils.zoom'); function(module,'handle_connect_zoom')
+    module=load('handlers.zoom'); protocol=load('utils.zoom.zoom'); function(module,'handle_connect_zoom')
     db=database(); issued=tokens(); client=object(); calls=[]
     async def parse(incoming,name):
         assert name=='zoom/connect'

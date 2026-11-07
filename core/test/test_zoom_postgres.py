@@ -112,30 +112,31 @@ async def test_native_group_locks_wait_and_return_committed_replacement(zoom_dat
 
 @pytest.mark.zoom(6)
 @pytest.mark.parametrize('outcome', ['success', 'rejected', 'temporary'])
-async def test_native_access_holds_group_locks_and_commits_before_return(zoom_database, monkeypatch, outcome):
+@pytest.mark.parametrize('operation', ['check_zoom_access', 'refresh_zoom_tokens'])
+async def test_native_access_holds_group_locks_and_commits_before_return(zoom_database, monkeypatch, outcome, operation):
     from fastapi import HTTPException
     from psycopg_pool import AsyncConnectionPool
     from zoom_support import freeze
     observer, dsn, users = zoom_database
-    module = load('utils.zoom'); sql = load('utils.db.credentials'); freeze(monkeypatch, module)
-    old, new = tokens(0), tokens()
+    module = load('utils.zoom.zoom'); sql = load('utils.db.credentials'); freeze(monkeypatch, module)
+    old, new, latest = tokens(0 if operation == 'check_zoom_access' else 3600), tokens(), tokens()
     for user_id, identity in zip(users, ['shared', 'shared', 'other']):
         await sql.upsert_credential(observer, user_id, 'zoom', identity, old)
     await observer.commit()
     entered, release = asyncio.Event(), asyncio.Event()
     calls = []
     async def refresh(client, refresh_token):
-        assert refresh_token == old['refresh_token']
+        assert refresh_token == (new['refresh_token'] if calls and outcome == 'success' else old['refresh_token'])
         calls.append(refresh_token); entered.set()
         await release.wait()
         if outcome == 'temporary':
             raise HTTPException(502, 'Unable to communicate with Zoom.')
-        return None if outcome == 'rejected' else new
-    monkeypatch.setattr(module, 'refresh_zoom_tokens', refresh)
+        return None if outcome == 'rejected' else new if len(calls) == 1 else latest
+    monkeypatch.setattr(module, '_exchange_zoom_refresh_token', refresh)
     async with AsyncConnectionPool(dsn, open=False, kwargs={'row_factory': dict_row}) as pool:
         async def access(user_id):
             try:
-                return await module.check_zoom_access(pool, object(), user_id)
+                return await getattr(module, operation)(pool, object(), user_id)
             except HTTPException as error:
                 return error.status_code
         async with asyncio.timeout(8), asyncio.TaskGroup() as group:
@@ -145,6 +146,8 @@ async def test_native_access_holds_group_locks_and_commits_before_return(zoom_da
             try:
                 async with asyncio.timeout(3):
                     while True:
+                        # PostgreSQL otherwise caches activity within this observer transaction.
+                        await observer.execute("SELECT pg_stat_clear_snapshot()")
                         blocked = (await (await observer.execute(
                             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() "
                             "AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid)) > 0) AS waiting"
@@ -159,14 +162,15 @@ async def test_native_access_holds_group_locks_and_commits_before_return(zoom_da
                     await observer.rollback()
             finally:
                 release.set()
-        expected = new['access_token'] if outcome == 'success' else 403 if outcome == 'rejected' else 502
-        assert first.result() == second.result() == expected
-        assert len(calls) == (2 if outcome == 'temporary' else 1)
+        expected = dict(access_token=new['access_token'],issuer_user_id='shared') if outcome == 'success' else 403 if outcome == 'rejected' else 502
+        assert first.result() == expected
+        assert second.result() == (dict(access_token=latest['access_token'],issuer_user_id='shared') if outcome == 'success' else expected)
+        assert len(calls) == (1 if outcome == 'rejected' else 2)
     rows = await (await observer.execute("SELECT * FROM credentials WHERE issuer='zoom' AND issuer_user_id='shared' ORDER BY user_id")).fetchall()
     if outcome == 'rejected':
         assert rows == []
     else:
-        pair = new if outcome == 'success' else old
+        pair = latest if outcome == 'success' else old
         assert len(rows) == 2 and all(all(row[key] == value for key, value in pair.items()) for row in rows)
     assert (await sql.load_credential(observer, users[2], 'zoom'))['access_token'] == old['access_token']
 
@@ -179,7 +183,7 @@ async def test_native_connect_rollback_and_deleted_actor(zoom_database, monkeypa
     from zoom_support import request
     observer, dsn, users = zoom_database
     handler, sql = load('handlers.zoom'), load('utils.db.credentials')
-    protocol = load('utils.zoom')
+    protocol = load('utils.zoom.zoom')
     old, new = tokens(), tokens()
     for user_id in users[:2]:
         await sql.upsert_credential(observer, user_id, 'zoom', 'shared', old)

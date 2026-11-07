@@ -21,9 +21,9 @@ def settings(monkeypatch):
     return values
 
 
-@pytest.mark.parametrize('name,grant', [('exchange_zoom_code','authorization_code'), ('refresh_zoom_tokens','refresh_token')])
+@pytest.mark.parametrize('name,grant', [('exchange_zoom_code','authorization_code'), ('_exchange_zoom_refresh_token','refresh_token')])
 async def test_token_exchange_form_authentication_and_expiry(name, grant, settings, monkeypatch, canary):
-    module = load('utils.zoom'); call = function(module, name); freeze(monkeypatch, module)
+    module = load('utils.zoom.zoom'); call = function(module, name); freeze(monkeypatch, module)
     access, refresh = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     calls = []
     def respond(request):
@@ -48,10 +48,10 @@ async def test_token_exchange_form_authentication_and_expiry(name, grant, settin
     assert len(calls)==1
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code','refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code','_exchange_zoom_refresh_token'])
 @pytest.mark.parametrize('bad', ['access','refresh','boolean','zero','negative','string','json','root'])
 async def test_malformed_tokens_are_controlled_and_not_saved(name, bad, settings, canary, caplog):
-    call = function(load('utils.zoom'), name)
+    call = function(load('utils.zoom.zoom'), name)
     payload = dict(access_token=secrets.token_urlsafe(24), refresh_token=secrets.token_urlsafe(24), expires_in=3600)
     if bad=='access': payload['access_token']=''
     elif bad=='refresh': payload.pop('refresh_token')
@@ -65,10 +65,10 @@ async def test_malformed_tokens_are_controlled_and_not_saved(name, bad, settings
     assert canary not in caplog.text and canary not in str(error.value.detail)
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code','refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code','_exchange_zoom_refresh_token'])
 @pytest.mark.parametrize('failure,status', [('timeout',504),('transport',502),(429,502),(500,502)])
 async def test_token_failures_do_not_retry_or_expose_provider_text(name, failure, status, settings, canary, caplog):
-    call = function(load('utils.zoom'), name); calls=[]
+    call = function(load('utils.zoom.zoom'), name); calls=[]
     def respond(request):
         calls.append(request)
         if failure=='timeout': raise httpx.ReadTimeout(canary, request=request)
@@ -119,11 +119,11 @@ ERROR_CASES = [
 ]
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code','refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code','_exchange_zoom_refresh_token'])
 @pytest.mark.parametrize('status,payload,exchange_status,refresh_status', ERROR_CASES)
 async def test_oauth_error_mapping_is_exact_and_controlled(name,status,payload,exchange_status,refresh_status,
                                                           settings,canary,caplog):
-    call=function(load('utils.zoom'),name);calls=[]
+    call=function(load('utils.zoom.zoom'),name);calls=[]
     expected=exchange_status if name=='exchange_zoom_code' else refresh_status
     explanations={422:'Zoom authorization code is invalid or expired.',
                   500:'Internal server error.',502:'Unable to communicate with Zoom.'}
@@ -145,7 +145,7 @@ async def test_oauth_error_mapping_is_exact_and_controlled(name,status,payload,e
 
 
 async def test_refresh_does_not_require_redirect_url(settings, monkeypatch, canary):
-    module=load('utils.zoom'); call=function(module,'refresh_zoom_tokens')
+    module=load('utils.zoom.zoom'); call=function(module,'_exchange_zoom_refresh_token')
     monkeypatch.delenv('ZOOM_REDIRECT_URL')
     def respond(request):
         return httpx.Response(200, json=dict(access_token=canary, refresh_token=secrets.token_urlsafe(24), expires_in=3600))
@@ -153,16 +153,16 @@ async def test_refresh_does_not_require_redirect_url(settings, monkeypatch, cana
         assert (await call(client, canary))['access_token']==canary
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code','refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code','_exchange_zoom_refresh_token'])
 async def test_cancellation_propagates(name, settings, canary):
-    call=function(load('utils.zoom'),name)
+    call=function(load('utils.zoom.zoom'),name)
     def respond(request): raise asyncio.CancelledError()
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(asyncio.CancelledError): await call(client,canary)
 
 
 async def test_profile_uses_me_and_returns_only_verified_id(canary):
-    call=function(load('utils.zoom'),'load_zoom_user_id'); calls=[]
+    call=function(load('utils.zoom.zoom'),'load_zoom_user_id'); calls=[]
     def respond(request):
         calls.append(request)
         assert str(request.url)=='https://api.zoom.us/v2/users/me'
@@ -175,13 +175,13 @@ async def test_profile_uses_me_and_returns_only_verified_id(canary):
 
 @pytest.mark.parametrize('payload', [{}, {'id':''}, {'id':7}, []])
 async def test_invalid_profile_is_controlled(payload, canary):
-    call=function(load('utils.zoom'),'load_zoom_user_id')
+    call=function(load('utils.zoom.zoom'),'load_zoom_user_id')
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request:httpx.Response(200,json=payload))) as client:
         with pytest.raises(HTTPException) as error: await call(client,canary)
     assert error.value.status_code==502
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code', 'refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code', '_exchange_zoom_refresh_token'])
 @pytest.mark.parametrize('setting', ['ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET'])
 async def test_missing_configuration_fails_before_http(name, setting, settings, monkeypatch, canary):
     monkeypatch.setenv(setting, ' ')
@@ -189,7 +189,7 @@ async def test_missing_configuration_fails_before_http(name, setting, settings, 
         pytest.fail('Invalid configuration must stop before HTTP')
     async with httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as client:
         with pytest.raises(HTTPException) as error:
-            await getattr(load('utils.zoom'), name)(client, canary)
+            await getattr(load('utils.zoom.zoom'), name)(client, canary)
     assert error.value.status_code == 500 and error.value.detail == 'Internal server error.'
 
 
@@ -201,7 +201,7 @@ async def test_invalid_redirect_configuration_is_controlled(settings, monkeypatc
         pytest.fail('Invalid redirect must stop before HTTP')
     async with httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as client:
         with pytest.raises(HTTPException) as error:
-            await load('utils.zoom').exchange_zoom_code(client, canary)
+            await load('utils.zoom.zoom').exchange_zoom_code(client, canary)
     assert error.value.status_code == 500
 
 
@@ -215,29 +215,29 @@ async def test_profile_failure_preserves_controlled_boundary(canary, failure, ex
         return httpx.Response(200, text=canary) if failure == 'json' else httpx.Response(failure, json={'id': canary})
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(HTTPException) as error:
-            await load('utils.zoom').load_zoom_user_id(client, canary)
+            await load('utils.zoom.zoom').load_zoom_user_id(client, canary)
     assert error.value.status_code == expected and canary not in error.value.detail
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code', 'refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code', '_exchange_zoom_refresh_token'])
 @pytest.mark.parametrize('failure', [httpx.InvalidURL, httpx.UnsupportedProtocol, httpx.LocalProtocolError, ValueError])
 async def test_client_configuration_exceptions_never_escape(name, failure, settings, canary):
     def respond(request):
         raise failure(canary)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(HTTPException) as error:
-            await getattr(load('utils.zoom'), name)(client, canary)
+            await getattr(load('utils.zoom.zoom'), name)(client, canary)
     assert error.value.status_code == 500 and error.value.detail == 'Internal server error.'
     assert error.value.__suppress_context__ and error.value.__cause__ is None
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code', 'refresh_zoom_tokens'])
+@pytest.mark.parametrize('name', ['exchange_zoom_code', '_exchange_zoom_refresh_token'])
 async def test_unrepresentable_expiration_is_unusable_response(name, settings, canary):
     def respond(request):
         return httpx.Response(200, json=dict(access_token=canary, refresh_token=secrets.token_urlsafe(24), expires_in=10**100))
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(HTTPException) as error:
-            await getattr(load('utils.zoom'), name)(client, canary)
+            await getattr(load('utils.zoom.zoom'), name)(client, canary)
     assert error.value.status_code == 502 and error.value.detail == 'Unable to communicate with Zoom.'
 
 
@@ -251,9 +251,9 @@ async def test_connection_diagnostics_only_report_operation_status_and_class(nam
         return httpx.Response(503, json={'error_description': canary})
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with caplog.at_level(logging.INFO), pytest.raises(HTTPException) as error:
-            await getattr(load('utils.zoom'), name)(client, canary)
+            await getattr(load('utils.zoom.zoom'), name)(client, canary)
     assert error.value.status_code == 502
-    records = [record for record in caplog.records if record.name == 'utils.zoom']
+    records = [record for record in caplog.records if record.name == 'utils.zoom.zoom']
     assert len(records) == 1 and records[0].operation == operation
     if transport_failure:
         assert records[0].error_type == 'ConnectError'

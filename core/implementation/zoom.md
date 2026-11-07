@@ -2,6 +2,8 @@
 
 ## Scope and authority
 
+Source-content decision (2026-11-06): later ingestion reads Zoom Meeting Summary with AI Companion, while Ingenious continues calling the source transcript. The source permission is meeting:read:summary and the notification is meeting.summary_completed. This replaces the earlier cloud-recording transcript source and recording.transcript_completed subscription. Connection, access checking, and their current implementation boundaries remain unchanged. The complete plain-language decisions are recorded in [zoom_description.md](zoom_description.md).
+
 User-approved Marketplace testing extension (2026-11-06): a callback with code and no state exchanges the code and persists credentials for the existing Ingenious user selected by server-only ZOOM_TEST_USER_ID. There is no default; this deployment explicitly selects user 1. Callbacks carrying state retain the iOS forwarding contract. This supersedes the earlier callback-only forwarding/no-SQL restriction for the code-only branch. No frontend implementation or schema change is added.
 
 Implement the agreed Zoom account connection and internal access check. This plan extends the current backend with GET /oauth/zoom/callback, POST /zoom/connect, and a credentials table. Account connection means connecting an existing Zoom account, not creating a Zoom or Ingenious user.
@@ -18,7 +20,7 @@ This document is an implementation plan, not a claim that connection or refresh 
 | --- | --- |
 | core/main.py | Register the two routes; lifespan owns a shared Zoom HTTP client; retain existing pool and error formatting |
 | core/handlers/zoom.py | handle_zoom_callback and handle_connect_zoom; frontend-facing validation, callback redirects, and connection orchestration |
-| core/utils/zoom.py | exchange_zoom_code, refresh_zoom_tokens, load_zoom_user_id, check_zoom_access, and connect_zoom; fixed Zoom endpoints, controlled upstream failures, refresh reasoning, and caller-owned database transactions |
+| core/utils/zoom/zoom.py | exchange_zoom_code, refresh_zoom_tokens, load_zoom_user_id, check_zoom_access, and connect_zoom; fixed Zoom endpoints, controlled upstream failures, refresh reasoning, and owned connection/refresh transactions |
 | core/utils/db/credentials.py | load_credential, lock_issuer_credentials, upsert_credential, update_issuer_credentials, and delete_issuer_credentials; parameterized SQL only |
 | core/utils/verify/verify.py | parse_api_request with common envelope/user validation and metadata-only request logging |
 | core/db/create.sql | Declare credentials and its shared-identity index after users exists |
@@ -27,7 +29,7 @@ This document is an implementation plan, not a claim that connection or refresh 
 | core/API usage.md | Document callback and connect contracts when implemented; no access-check endpoint |
 | core/README.md | Document environment-variable names and Zoom callback configuration when implemented |
 
-Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Add no additional parser or error formatter for this feature.
+Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Add no additional parser or error formatter for this feature.
 
 ## Configuration and frontend boundary
 
@@ -76,7 +78,7 @@ Zoom can invalidate older tokens when the same Zoom user authorizes the same app
 
 Use SELECT ... ORDER BY user_id FOR NO KEY UPDATE to lock every existing credential row matching (issuer, issuer_user_id) before refresh. Lock the group directly, not the caller's row first: different Ingenious users must acquire the shared rows in the same order. Ordinary reuse of a token with more than one minute remaining does not acquire these row locks or call Zoom. There is no application-owned Zoom guard.
 
-Use the actor's row returned by the locking query, not the earlier unlocked read, to decide whether refresh is still needed. Under the existing default Read Committed isolation, a waiting query returns updated rows, or omits rows deleted by the preceding transaction. If the actor's association is absent, return authorization-required 403. Different-user refreshes of the same Zoom identity therefore reuse the first successful replacement rather than refreshing the old pair again. Hold the locks through token refresh, shared update or deletion, and transaction completion.
+Use the actor's row returned by the locking query, not the earlier unlocked read, as the source of the current refresh token. Under the existing default Read Committed isolation, a waiting query returns updated rows, or omits rows deleted by the preceding transaction. If the actor's association is absent, return authorization-required 403. Different-user refreshes of the same Zoom identity run sequentially, each exchanging the current refresh token even if a preceding caller already refreshed. Hold the locks through token refresh, shared update or deletion, and transaction completion.
 
 Refresh deliberately holds its database connection and transaction during the Zoom call so the row locks remain held. Use that same connection for the subsequent shared update or deletion. A failed refresh's deletion must commit before raising the authorization-required HTTPException; raising inside its database connection context would roll it back. Likewise return a saved replacement token only after successful transaction completion.
 
@@ -158,7 +160,7 @@ Every function receives connection first, returns native data, and never acquire
 
 ## Zoom support function catalog
 
-### exchange_zoom_code — core/utils/zoom.py
+### exchange_zoom_code — core/utils/zoom/zoom.py
 
 Exchange an authorization code for its initial token pair.
 
@@ -168,23 +170,25 @@ Exchange an authorization code for its initial token pair.
 
 Use the exact OAuth token error classification below: code rejection returns 422 only for its accepted response match; client/request configuration errors return controlled 500, unmatched failures return 502, and timeout returns 504. Preserve existing credentials on all exchange failures. Cancellation propagates. The connection handler owns identity lookup and credential persistence after this function succeeds.
 
-### refresh_zoom_tokens — core/utils/zoom.py
+### refresh_zoom_tokens — core/utils/zoom/zoom.py
 
-Exchange the stored refresh token for a renewed token pair.
+Refresh and persist credentials for an existing Ingenious user.
 
-- **Inputs:** client; refresh_token: stored refresh-token string. Read ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET from the environment; no redirect URI is needed.
-- **Modifies:** POST https://zoom.us/oauth/token with HTTP Basic client authentication and application/x-www-form-urlencoded data containing grant_type=refresh_token and refresh_token. Put the token in the form body, never query parameters. Capture datetime.now(UTC) immediately before the request. No database work or profile lookup.
-- **Output:** Internal tokens dictionary with the same validation and expiration calculation specified for exchange_zoom_code. Return None only for the two explicitly accepted refresh-rejection matches in the OAuth token error classification below. check_zoom_access owns committed shared deletion and the eventual 403. Client/request configuration failures return controlled 500; unmatched responses and transport failures return 502; timeouts return 504. These failures preserve credentials. Cancellation propagates.
+- **Inputs:** pool; client; user_id. Read the saved credential in a short connection context; missing credentials return controlled 403. No caller-supplied refresh token.
+- **Modifies:** Lock the shared identity group in user_id order and re-read the actor. Call _exchange_zoom_refresh_token using the current locked refresh token while holding the transaction, then update every shared association with the complete token pair and commit. Direct calls refresh regardless of saved expiration. Definite refresh rejection deletes the shared group and commits before raising 403. Other failures and cancellation roll back.
+- **Output:** Dictionary containing access_token and issuer_user_id from the same locked identity, or a controlled error. This function owns the whole database transaction; callers never persist its result themselves.
 
-Both functions require the approved response's access token, refresh token, and expires_in. A missing refresh token is an unusable upstream response, not permission to save a partial pair. A successful refresh saves all three token fields even if the refresh-token string is unchanged. Keep the two protocol functions direct; do not retain a grant_type-dispatching request_zoom_tokens wrapper.
+The private _exchange_zoom_refresh_token(client, refresh_token) performs only the OAuth HTTP exchange. It uses HTTP Basic client authentication and form data grant_type=refresh_token and refresh_token, never query parameters. It reads ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET; no redirect URI is needed. Capture datetime.now(UTC) immediately before the request. Return a complete validated token dictionary, or None for the two accepted rejection matches below. Configuration errors return 500, unmatched responses/transport failures 502, and timeouts 504. Cancellation propagates. No profile lookup.
+
+Code exchange and refresh both require nonempty access/refresh tokens and positive integer expires_in. Persist all three fields even when the refresh-token string is unchanged. Keep the two HTTP exchanges direct without a grant_type-dispatching wrapper.
 
 ## OAuth token error classification
 
 Apply this mapping only to responses from POST https://zoom.us/oauth/token. Evaluate the HTTP status and the exact top-level JSON fields together, using the known operation (code exchange or refresh). Parse a JSON object; do not coerce types, normalize case, search substrings, or infer rejection from HTTP status alone. The first matching row below wins.
 
-| Upstream status and JSON match | exchange_zoom_code | refresh_zoom_tokens |
+| Upstream status and JSON match | exchange_zoom_code | _exchange_zoom_refresh_token |
 | --- | --- | --- |
-| 400 and error is the string invalid_grant | Raise controlled 422: Zoom authorization code is invalid or expired. | Return None; check_zoom_access commits shared deletion, then raises authorization-required 403 |
+| 400 and error is the string invalid_grant | Raise controlled 422: Zoom authorization code is invalid or expired. | Private exchange returns None; refresh_zoom_tokens commits shared deletion, then raises authorization-required 403 |
 | 401 and error is invalid_request and reason is exactly Invalid Token! | Raise controlled 502: Unable to communicate with Zoom. | Return None; caller commits shared deletion, then raises 403 |
 | 400 or 401 and error is one of invalid_client, unauthorized_client, unsupported_grant_type, invalid_scope | Raise controlled 500: Internal server error. Preserve credentials | Same |
 | Other 400 or 401 responses whose error is invalid_request | Raise controlled 500: Internal server error. Preserve credentials | Same |
@@ -208,7 +212,7 @@ These are backend-owned classifications. Never return or log the provider body, 
 
 Sources: [Zoom-maintained OAuth error guidance](https://github.com/zoom/skills/blob/main/skills/rest-api/concepts/authentication-flows.md), [Zoom confirmation of the HTTP 401 invalid_request/Invalid Token! refresh response](https://devforum.zoom.us/t/invalid-token-when-trying-to-refresh-token-to-get-a-new-access-token-refresh-token-pair/41813), and [Zoom numeric error table](https://developers.zoom.us/docs/integrations/oauth-error-messages/). The mapping is the approved MVP contract, not a claim that these sources enumerate every response Zoom can return.
 
-### load_zoom_user_id — core/utils/zoom.py
+### load_zoom_user_id — core/utils/zoom/zoom.py
 
 - **Inputs:** client; newly issued access_token.
 - **Modifies:** GET https://api.zoom.us/v2/users/me with Authorization: Bearer. The Zoom app needs the user-level user:read:user scope. No database work.
@@ -216,17 +220,26 @@ Sources: [Zoom-maintained OAuth error guidance](https://github.com/zoom/skills/b
 
 This call occurs once per successful connection attempt after code exchange. It is necessary to establish the verified shared identity; allowing duplicates removes the duplicate rejection, not this lookup. Token reuse and refresh already know issuer_user_id and do not call /users/me. See Get a user in the [Zoom Users API](https://developers.zoom.us/docs/api/users/).
 
-### check_zoom_access — core/utils/zoom.py
+### check_zoom_access — core/utils/zoom/zoom.py
 
-Return a usable access token to a backend operation. This is an internal async function, not another API or periodic task.
+Return usable access_token and issuer_user_id together to a backend operation. This is an internal async function, not another API or periodic task.
 
-- **Inputs:** pool; client; user_id: existing actor ID from the calling operation; rejected_access_token: optional string, default None, supplied internally only after Zoom rejects the token actually used by that operation. Never take this value from frontend args.
-- **Modifies:** Read the actor's zoom credential in a short connection context. If absent, raise authorization-required 403. With no rejected token, return a saved token with more than one minute remaining without row locking, calling Zoom, or writing. Otherwise open an action connection and call lock_issuer_credentials for the identity from the initial read. Select the actor's credential from the returned locked rows; if absent, raise 403. Refresh when that token has one minute or less remaining, or equals rejected_access_token regardless of stored expiration. If another operation already replaced the rejected token and the replacement has more than one minute remaining, return it without refreshing again. Otherwise call refresh_zoom_tokens while holding the transaction. On success, update_issuer_credentials using that same connection, commit, then return the new token. On definite refresh rejection, delete_issuer_credentials on that connection, exit successfully to commit and release locks, then raise authorization-required 403.
-- **Output:** Access-token string for backend use only, or the approved controlled HTTP error. Temporary failures leave rows unchanged. Waiting callers reuse a token refreshed by the preceding mutation. No profile lookup, request logging, conversation message, or frontend response is produced by the function itself.
+- **Inputs:** pool; client; user_id: existing actor ID from the calling operation.
+- **Modifies:** Read the actor's zoom credential in a short connection context. If absent, raise authorization-required 403. Return saved access with more than one minute remaining without locking, Zoom requests, or writes. Otherwise delegate to refresh_zoom_tokens(pool, client, user_id), which owns locking, the HTTP refresh, and committed shared update/deletion.
+- **Output:** Dictionary containing access_token and issuer_user_id for backend use only, or a controlled HTTP error. No profile lookup, request logging, conversation message, or frontend response.
 
-An unexpired token can still be rejected upstream. Future Zoom resource callers first obtain a token through check_zoom_access. If Zoom explicitly rejects that access token as invalid/expired, they call check_zoom_access again with rejected_access_token set to the exact token used, then retry the rejected resource request once with the returned token. This is a response to definite authentication rejection, not a retry after an uncertain timeout or transport failure. Use each endpoint's documented structured status/error combination; Zoom documents invalid access token code 124, while other errors can indicate missing scopes or permissions. Do not treat every 400/401/403 as expiration or refresh on permission, rate-limit, or server errors. See [Zoom access-token errors](https://developers.zoom.us/blog/access-token-change-faq/) and [API errors](https://developers.zoom.us/docs/api/errors/).
+### Recommended workflow for future Zoom resource APIs
 
-The caller owns its resource request and the one retry; check_zoom_access neither executes it nor adds a general HTTP wrapper. If the retried request again rejects the replacement access token, stop with the existing controlled 502 and preserve credentials. Only definite refresh-token rejection triggers shared deletion and 403. No resource endpoint is implemented in this milestone; the internal rejected-token path and its future caller contract are included. Initial /users/me lookup still uses the newly exchanged connection tokens before a credential association exists and retains its connection failure contract.
+This is the agreed caller workflow for future resource handlers; no resource endpoint or resource-response classifier is implemented in this milestone.
+
+1. Call check_zoom_access(pool, client, user_id) and use its access_token and issuer_user_id internally. Saved access with more than one minute remaining is reused without row locking or a Zoom request.
+2. When one minute or less remains, check_zoom_access delegates to refresh_zoom_tokens. Refresh locks all existing credential rows for the shared Zoom identity in user_id order, reads the actor's current refresh token under that lock, and performs the exchange. Every admitted refresh performs the exchange, even if another caller refreshed while it waited.
+3. On refresh success, update the shared token fields, commit, and release the locks before continuing. On definite refresh-token rejection, delete the shared credentials, commit and release the locks, then raise HTTPException(403, detail='Zoom authorization required.'). Other refresh failures preserve credentials, release locks through transaction rollback, and retain the existing controlled 500/502/504 classification. They do not automatically require sign-in.
+4. Make the resource request using the returned access token after the credential transaction has completed. If Zoom explicitly identifies that access token as invalid or expired, return HTTPException(403, detail='Zoom authorization required.') directly. Do not refresh again, retry the resource request, or delete credentials solely because of this resource response. Classify token rejection using the resource endpoint's documented status/error fields; a generic 400/401/403 is insufficient. Permission, scope, rate-limit, transport, and server errors retain their appropriate controlled handling.
+5. On 403 with the exact detail Zoom authorization required., the frontend starts Zoom authorization. connect_zoom exchanges the new code and verifies /users/me before acquiring database locks. It then locks the verified identity group, upserts the actor, updates shared tokens, commits, and releases the locks before reporting success. The frontend may then start a new resource request.
+
+Database locks are transaction-scoped: commit, rollback, or cancellation cleanup releases them. There is no persistent lock flag to disable, and no lock is held while the user signs in. Existing credentials can remain after resource-token rejection until reauthorization replaces them; later resource attempts may return the same authorization-required 403. The initial connection /users/me verification retains its existing controlled error contract because it precedes credential persistence.
+
 
 ## Handler catalog and exact API contracts
 
@@ -238,7 +251,7 @@ The caller owns its resource request and the one retry; check_zoom_access neithe
 
 ZOOM_TEST_USER_ID is an explicit test-only mapping, not authentication or per-tester identity isolation. Each successful code-only authorization may replace that test user's previous Zoom association. Only use this branch while intentionally testing that shared Ingenious account. An absent setting disables successful code-only connection; supplying an empty state cannot bypass the stateful contract.
 
-### connect_zoom — core/utils/zoom.py
+### connect_zoom — core/utils/zoom/zoom.py
 
 Shared connection orchestration used by the callback and POST handler. Inputs: pool, client, existing user_id, original code. Exchange the code and verify /users/me before opening the write transaction. Then lock the verified identity group, upsert the actor, and update shared tokens in the same connection context. Commit before returning None. Preserve created_at, rollback behavior, precise actor-foreign-key translation, controlled provider failures, and cancellation. The callers validate their own user source and code; this helper neither parses HTTP nor returns a response.
 
@@ -254,7 +267,7 @@ Shared connection orchestration used by the callback and POST handler. Inputs: p
 | --- | --- | --- |
 | Callback success or user denial | 302 | Fixed iOS redirect with encoded protocol values |
 | Connection saved | 204 | Empty body |
-| Missing credentials or definitively rejected refresh token | 403 | detail: Zoom authorization required. |
+| Missing credentials, definitively rejected refresh token, or explicit resource access-token rejection (future handlers) | 403 | detail: Zoom authorization required. |
 | Invalid/expired authorization code | 422 | detail: Zoom authorization code is invalid or expired. |
 | Invalid callback | 422 | detail: Invalid Zoom authorization callback. |
 | Missing/invalid args.code | 422 | detail: code must be a nonempty string. |
@@ -277,12 +290,12 @@ Complete the request-logging conversion in [request_logging.md](request_logging.
 | 1 | credentials declaration, index, and database document | With Requests removed, fresh explicit SQL setup contains eight tables; user deletion cascades only that user's credentials |
 | 2 | Five SQL helpers | Group locking orders rows by user_id; upsert preserves created_at; shared update/deletion affect only the specified issuer/identity; different users may share that identity |
 | 3 | Request-logging plan integration and launcher access-log changes | zoom/connect logs metadata while its handler receives the original code; no Request is inserted; callback query strings are not logged |
-| 4 | HTTP resource lifetime and three Zoom network helpers | exchange_zoom_code, refresh_zoom_tokens, and load_zoom_user_id work through controlled error boundaries; invalid grants are distinguished from outages and client-configuration failures |
+| 4 | HTTP resource lifetime and three Zoom network helpers | exchange_zoom_code, _exchange_zoom_refresh_token, and load_zoom_user_id work through controlled error boundaries; invalid grants are distinguished from outages and client-configuration failures |
 | 5 | Two handlers and explicit routes | Callback encodes values and returns 302 to the exact app URI; connect commits the actor association and shared credentials before empty 204 |
-| 6 | Internal check_zoom_access | Valid reuse makes no HTTP call/write; the one-minute boundary or explicit token rejection refreshes; shared refresh/deletion commits correctly; waiting mutations reuse replacements rather than refreshing a rejected old token again |
+| 6 | Internal check_zoom_access | Valid reuse makes no HTTP call/write; the one-minute boundary delegates to transactional refresh; explicit refresh always exchanges using the current locked token; shared update/deletion commits correctly; results pair access_token with issuer_user_id |
 | 7 | API/configuration documentation and development verification | Contracts match implementation; Local Test completes through the iOS callback and backend token exchange without logging credentials |
 
-Use existing pytest/pytest-asyncio and native PostgreSQL support for meaningful implementation checks. Use controlled generated token/code values and mocked httpx responses, never real credentials in fixtures. Verify transactional rollback of upsert plus shared update, shared deletion surviving the returned 403, and preserved credentials on provider failure. With two native database connections, verify that group refreshes wait for the existing transaction and reuse its replacement, deleted rows produce 403, unrelated identities do not block each other, and locks remain held during the mocked refresh call. Concurrent initial connection/reconnection remains an accepted limitation, not a guaranteed serialization case. Include boundary checks at more than, exactly, and less than one minute remaining. Check that explicit rejection refreshes a matching unexpired token, while a concurrently replaced valid token is reused; future resource callers must allow at most one retry and distinguish token rejection from permission and transport failures. Verify callback denial/encoding and metadata-only logging without codes or tokens. Real OAuth testing uses user-provisioned environment settings without displaying secrets. No tests are added by writing this plan.
+Use existing pytest/pytest-asyncio and native PostgreSQL support for meaningful implementation checks. Use controlled generated token/code values and mocked httpx responses, never real credentials in fixtures. Verify transactional rollback of upsert plus shared update, shared deletion surviving the returned 403, and preserved credentials on provider failure. With two native database connections, verify that group refreshes wait for the existing transaction and exchange its replacement refresh token, deleted rows produce 403, unrelated identities do not block each other, and locks remain held during the mocked refresh call. Concurrent initial connection/reconnection remains an accepted limitation, not a guaranteed serialization case. Include boundary checks at more than, exactly, and less than one minute remaining. Check that explicit refresh exchanges even an unexpired or concurrently replaced token, using the latest refresh token under the lock. Assert that both access and refresh helpers return access_token and issuer_user_id together. Future resource callers must distinguish token rejection from permission and transport failures. Verify callback denial/encoding and metadata-only logging without codes or tokens. Real OAuth testing uses user-provisioned environment settings without displaying secrets. No tests are added by writing this plan.
 
 Schema changes remain explicit through create.sql/psql; do not silently recreate a deployed database or run schema setup at startup. Existing databases require a separately reviewed additive application of the agreed table/index definition, without deleting data. Run the existing regression checks when implementing shared-verifier, lifespan, or launcher changes. Do not claim skipped/native-database cases passed.
 
@@ -292,4 +305,4 @@ No Zoom user creation, account-disconnection/revocation API, connection-status e
 
 Do not persist scope, updated_at, refresh-token expiration, pending authorization attempts, callback states, connection errors, or raw Zoom responses. Zoom documents refresh-token expiry and rotation; this MVP detects unusable refresh tokens through the controlled refresh response instead of storing a separate expiry. See [Zoom OAuth](https://developers.zoom.us/docs/integrations/oauth/).
 
-Do not add application/advisory guards for missing identities, automatic retries of token exchange/refresh calls, crash recovery, compensation for remote issuance, background refresh, or a live token validity probe. The single resource retry after explicit access-token rejection is the only added retry contract. PostgreSQL group row locks serialize refreshes of existing associations; normal token reuse remains independent. Concurrent initial authorization/reconnection is deliberately accepted for the MVP and can require authorization again.
+Do not add application/advisory guards for missing identities, automatic retries of token exchange/refresh calls, crash recovery, compensation for remote issuance, background refresh, or a live token validity probe. Future resource handlers return authorization-required 403 directly on explicit access-token rejection; they do not refresh or retry the rejected resource request. PostgreSQL group row locks serialize refreshes of existing associations; normal token reuse remains independent. Concurrent initial authorization/reconnection is deliberately accepted for the MVP and can require authorization again.

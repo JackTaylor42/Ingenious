@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, Request
 from starlette.responses import RedirectResponse, Response
 from utils.verify.verify import parse_api_request
-from utils.zoom import connect_zoom
+from utils.zoom.zoom import connect_zoom
 from utils.db.users import check_user
 
 logger = logging.getLogger(__name__)

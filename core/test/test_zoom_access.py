@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -11,14 +11,14 @@ pytestmark = pytest.mark.zoom(6)
 
 
 def access(monkeypatch, *, seconds=3600, locked=None, replacement=None):
-    module=load('utils.zoom'); function(module,'check_zoom_access'); freeze(monkeypatch,module)
+    module=load('utils.zoom.zoom'); function(module,'check_zoom_access'); freeze(monkeypatch,module)
     db=database(); original=credential(seconds=seconds)
     read=AsyncMock(return_value=original)
     lock=AsyncMock(return_value=[original] if locked is None else locked)
     refresh=AsyncMock(return_value=tokens() if replacement is None else replacement)
     update=AsyncMock(return_value=2); delete=AsyncMock(return_value=2)
     for name,value in [('load_credential',read),('lock_issuer_credentials',lock),
-                       ('refresh_zoom_tokens',refresh),('update_issuer_credentials',update),
+                       ('_exchange_zoom_refresh_token',refresh),('update_issuer_credentials',update),
                        ('delete_issuer_credentials',delete)]:
         bind(monkeypatch,module,name,value)
     return module,db,original,read,lock,refresh,update,delete
@@ -26,7 +26,7 @@ def access(monkeypatch, *, seconds=3600, locked=None, replacement=None):
 
 async def test_valid_access_never_locks_or_refreshes(monkeypatch):
     module,db,row,read,lock,refresh,update,delete=access(monkeypatch)
-    assert await module.check_zoom_access(db,object(),7)==row['access_token']
+    assert await module.check_zoom_access(db,object(),7)==dict(access_token=row['access_token'],issuer_user_id=row['issuer_user_id'])
     read.assert_awaited_once()
     for call in (lock,refresh,update,delete): call.assert_not_awaited()
 
@@ -43,34 +43,20 @@ async def test_one_minute_boundary_and_shared_update(monkeypatch,seconds,needed)
     assert refresh.await_count==update.await_count==int(needed)
     if needed:
         lock.assert_awaited_once_with(db,'zoom','shared')
-        assert result==update.await_args.args[-1]['access_token']
+        assert result==dict(access_token=update.await_args.args[-1]['access_token'],issuer_user_id='shared')
         assert update.await_args.args[:3]==(db,'zoom','shared')
         assert db.events[-2:]==['commit','lease_exit']
-    else: assert result==row['access_token']
+    else: assert result==dict(access_token=row['access_token'],issuer_user_id=row['issuer_user_id'])
     delete.assert_not_awaited()
 
 
-async def test_rejected_unexpired_token_forces_refresh(monkeypatch):
-    module,db,row,read,lock,refresh,update,delete=access(monkeypatch)
-    result=await module.check_zoom_access(db,object(),7,rejected_access_token=row['access_token'])
-    refresh.assert_awaited_once()
-    assert result==update.await_args.args[-1]['access_token']
-    delete.assert_not_awaited()
-
-
-async def test_replaced_rejected_token_is_reused_after_lock(monkeypatch):
-    newer=credential()
-    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,locked=[newer])
-    result=await module.check_zoom_access(db,object(),7,rejected_access_token=row['access_token'])
-    assert result==newer['access_token']; lock.assert_awaited_once()
-    for call in (refresh,update,delete): call.assert_not_awaited()
-
-
-async def test_waiter_uses_locked_replacement_instead_of_stale_read(monkeypatch):
+async def test_waiter_refreshes_using_current_locked_refresh_token(monkeypatch):
     newer=credential()
     module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0,locked=[newer])
-    assert await module.check_zoom_access(db,object(),7)==newer['access_token']
-    refresh.assert_not_awaited(); update.assert_not_awaited(); delete.assert_not_awaited()
+    result=await module.check_zoom_access(db,object(),7)
+    refresh.assert_awaited_once_with(ANY,newer['refresh_token'])
+    assert result==dict(access_token=update.await_args.args[-1]['access_token'],issuer_user_id='shared')
+    delete.assert_not_awaited()
 
 
 @pytest.mark.parametrize('missing_at_lock',[False,True])
@@ -131,9 +117,9 @@ async def test_other_users_locked_row_is_not_callers_identity(monkeypatch):
 ])
 async def test_real_refresh_classification_controls_shared_deletion(monkeypatch,canary,status,payload,expected,removed):
     import httpx
-    module=load('utils.zoom');protocol=function(module,'refresh_zoom_tokens')
+    module=load('utils.zoom.zoom');protocol=function(module,'_exchange_zoom_refresh_token')
     module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
-    bind(monkeypatch,module,'refresh_zoom_tokens',protocol)
+    bind(monkeypatch,module,'_exchange_zoom_refresh_token',protocol)
     for name in ('ZOOM_CLIENT_ID','ZOOM_CLIENT_SECRET'):monkeypatch.setenv(name,canary)
     def respond(request):
         assert db.events[-1]=='lease_enter' and lock.await_count==1
@@ -149,3 +135,22 @@ async def test_real_refresh_classification_controls_shared_deletion(monkeypatch,
     else:
         delete.assert_not_awaited()
         assert db.events[-2:]==['rollback','lease_exit']
+
+
+async def test_explicit_refresh_renews_unexpired_access_and_commits(monkeypatch):
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch)
+    result=await module.refresh_zoom_tokens(db,object(),7)
+    refresh.assert_awaited_once_with(ANY,row['refresh_token'])
+    assert result==dict(access_token=update.await_args.args[-1]['access_token'],issuer_user_id='shared')
+    assert db.events[-2:]==['commit','lease_exit']
+    delete.assert_not_awaited()
+
+
+async def test_explicit_refresh_uses_current_pair_even_after_replacement(monkeypatch):
+    newer=credential()
+    module,db,row,read,lock,refresh,update,delete=access(monkeypatch,locked=[newer])
+    result=await module.refresh_zoom_tokens(db,object(),7)
+    refresh.assert_awaited_once_with(ANY,newer['refresh_token'])
+    assert result==dict(access_token=update.await_args.args[-1]['access_token'],issuer_user_id='shared')
+    lock.assert_awaited_once()
+    delete.assert_not_awaited()
