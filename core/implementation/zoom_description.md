@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-This document records the agreed Zoom behavior in plain language. It combines the current [connection and access plan](zoom.md) with the later meeting-registration, ended-meeting, and summary-receiving decisions. It describes what the features must do; it does not claim that every feature has been implemented or tested.
+This document records the agreed Zoom behavior in plain language. It combines the current [connection and access plan](zoom.md) with the meeting-registration and manual session-selection/summary-retrieval decisions. The former webhook design is retained below as deprecated reference. It describes what the features must do; it does not claim that every feature has been implemented or tested.
 
 The current zoom.md contains later changes to testing callbacks, refresh ownership, and access-token rejection. Those current choices take precedence over earlier alternatives from the discussion. Meeting registration adds the two APIs described here; the older statement that registration is outside the connection milestone still describes that milestone, rather than a rejection of this new work.
 
@@ -43,14 +43,14 @@ The backend receives configuration from its existing launcher and environment.
 | ZOOM_CLIENT_SECRET | Backend-only application secret used during token exchange and refresh. |
 | ZOOM_REDIRECT_URL | Complete HTTPS address of the backend callback, with path /oauth/zoom/callback. |
 | ZOOM_TEST_USER_ID | Optional existing Ingenious user selected by the server for code-only Marketplace tests. |
-| ZOOM_WEBHOOK_SECRET_TOKEN | Application-wide secret for verifying signed notifications at both webhook endpoints. |
+| ZOOM_WEBHOOK_SECRET_TOKEN | Deprecated webhook-only setting; not required by the manual APIs. |
 | TRANSCRIPT_DIRECTORY | Transcript file directory; resolve a configured relative path under core/, independently of the process working directory. |
 
 ZOOM_REDIRECT_URL is the final setting name; it replaces the earlier name ZOOM_REDIRECT_URI. Users share the application's configured callback address. The URL registered with Zoom, the URL used by iOS to start authorization, and the value sent during code exchange must match. Add the same URL to Zoom's OAuth allow list and use exact URL matching.
 
 Zoom's optional IP-address field concerns the public address used by our backend for outgoing Zoom API calls. A server behind a gateway may use the gateway's address. This field is separate from the callback URL. It can remain empty during development unless the testing account requires IP restrictions.
 
-The connected-user profile lookup uses user:read:user. Meeting lookup uses meeting:read:list_meetings and meeting:read:meeting. Reading the Zoom-generated summary uses meeting:read:summary. These are the user-level permissions, without admin or master suffixes. Selecting the summary-completed event may also select its corresponding permissions in Zoom's app builder. After adding permissions, users authorize again to grant the new access.
+The connected-user profile lookup uses user:read:user. Registration lookup uses meeting:read:list_meetings and meeting:read:meeting. Manual actual-session listing uses meeting:read:list_past_instances and meeting:read:past_meeting. Reading the Zoom-generated summary uses meeting:read:summary. These are user-level permissions, without admin or master suffixes. The manual MVP requires no event subscription or webhook endpoint. After adding permissions, users authorize again to grant the new access.
 
 ## Public HTTPS and certificate renewal
 
@@ -243,13 +243,96 @@ Within one organization, at most one row for a given zoom_number may have has_ha
 
 Different organizations may each register the same Zoom number while their meetings are pending. They have distinct internal meeting IDs and may select the same or different scheduled entries or occurrences. Do not enforce pending uniqueness globally across organizations or separately by Ingenious user or Zoom host.
 
-This pending org_id and zoom_number rule replaces the earlier org_id, api_meeting_id, and nullable occurrence_id duplicate rule. API meeting and occurrence IDs remain stored for registration verification, but they do not select which pending rows an ended webhook completes.
+This pending org_id and zoom_number rule replaces the earlier org_id, api_meeting_id, and nullable occurrence_id duplicate rule. API meeting and occurrence IDs remain stored for registration verification. The manual APIs use a frontend-selected actual session UUID and verify its Zoom number and connected host before associating the selected meeting.
 
-The earlier globally unique meeting UUID is incompatible with these separate records. When the actual session UUID is saved, it may appear on rows in multiple organizations. The ended handler ignores already recorded UUIDs; the summary handler intentionally rewrites every row matching its UUID on every delivery.
+The earlier globally unique meeting UUID is incompatible with these separate records. When the actual session UUID is saved, it may appear on rows in multiple organizations. The manual retrieval handler updates only the selected internal meeting ID. A matching UUID in another organization does not prevent or automatically receive that manual update.
 
 Normal meeting display continues to show the user-defined title and zoom_number. Actual start time remains a separate value from the scheduled time. Existing meeting reads display actual start time when available, otherwise scheduled time.
 
-## Zoom webhook endpoints and shared handling
+## Listing actual sessions: POST /zoom/meeting/sessions
+
+The frontend sends the usual user_id envelope with org_id and the internal meeting_id. The caller must currently be an Executive or Leader in that organization, and the meeting must belong to it. Use the caller's current Zoom connection through check_zoom_access.
+
+Read zoom_number from the registered meeting, rather than trusting another frontend-supplied number. Call /v2/past_meetings/{zoom_number}/instances to obtain ended-session UUIDs. Then retrieve /v2/past_meetings/{uuid} for each instance to obtain actual start and end times. Use normal Zoom UUID URL encoding. Only return sessions whose returned Zoom number matches the registration and whose host_id matches issuer_user_id from the caller's Credentials row joined by user_id.
+
+Return HTTP 200 with a sessions collection containing uuid, start_time, and end_time, ordered by actual start time. An empty collection means no eligible ended session was found. The frontend lets the user select the intended actual session. This is read-only: do not save a UUID, mark the meeting happened, or store a transcript during listing.
+
+The same PMI or recurring series can have many actual sessions. Selection is explicit; do not infer the intended session from a scheduled UUID, occurrence ID, closest scheduled time, or most recent session. Each organization selects independently.
+
+## Retrieving a selected transcript: POST /zoom/meeting/transcript
+
+The frontend sends user_id and args containing org_id, internal meeting_id, and the selected uuid. Only a current Executive or Leader in that organization may perform this operation. The meeting must belong to that organization. This endpoint is both the initial manual retrieval path and the manual error-retry path.
+
+First call check_zoom_access for the caller. Its issuer_user_id is the actual connected Zoom user ID, not account_id. Fetch /v2/past_meetings/{uuid} and verify the returned actual UUID, host_id against that issuer_user_id, and meeting id against the registration's zoom_number. Do not trust a UUID merely because it was returned by an earlier sessions request, and do not add a stored Zoom host-ID column.
+
+After successful session verification, recheck current organization authority and save the selected meeting_zoom_uuid and actual_time in a database transaction for this one internal meeting_id. The meeting is now happened, using the existing actual_time-based has_happened value. Commit this association before retrieving the summary. Summary unavailability or failure does not undo the verified happened state. The session's actual start time comes from Zoom; the scheduled time and frontend-defined title stay unchanged.
+
+Retrieve /v2/meetings/{uuid}/meeting_summary using the usable access token. If needed after the earlier request, use check_zoom_access again before summary retrieval. Require its returned content to concern the selected UUID and use summary_content as the transcript. Use Zoom's user-level meeting:read:summary permission. A host must have an assigned eligible paid license, enable Meeting Summary with AI Companion, and start summarization manually or configure automatic start. Meetings without a generated summary can remain without a ready transcript; E2EE meetings are not supported by that source.
+
+This manual request updates only the selected internal meeting_id. Do not update other organizations' registrations or other rows merely because they share the Zoom number or UUID. A later authorized request may select a different valid session and replace this meeting's association and transcript. The existing pending uniqueness rule remains one not-yet-happened meeting per organization and Zoom number.
+
+### Manual transcript storage and failures
+
+Keep TRANSCRIPT_DIRECTORY resolved under core/ for a relative setting, independently of the working directory. Save the original summary_content as UTF-8 Markdown in {meeting_id}.md directly under that directory. Use a temporary file and atomic replacement. Offload blocking filesystem work using the existing asyncio.to_thread convention. Do not add a per-meeting transcript-storage wrapper or an organization-specific directory.
+
+After the file is saved, update this meeting's transcript_status to ready in a database transaction, committing before returning empty HTTP 204. Do not mark the separate summary_status ready. No task processing or newly generated Ingenious summary is included.
+
+Process every authorized manual request regardless of transcript_status. Existing files can be replaced, including after ready or error states. Do not skip the request as a duplicate or compare Zoom summary modification times. Overlapping requests have no guaranteed request-arrival ordering.
+
+Retain the earlier storage failure rules for this single selected meeting. After the session has been verified and associated, missing, non-string, or blank summary_content records transcript_status error where possible and returns controlled HTTP 400. File or database failures return controlled HTTP 500 and attempt error status in a separate transaction after rollback. If the database is unavailable, status recording is not guaranteed. Already written files may remain after a failed status update; their existence alone does not prove successful receipt for that request.
+
+Confirmed summary unavailability returns controlled HTTP 503, records transcript error where possible, and preserves the happened state; the frontend can request retrieval again later. Provider authorization, transport, timeout, and unrecognized-response failures retain the existing controlled Zoom error policy. The exact upstream response matches still need the meeting-resource error mapping described below. Session/host/number mismatch is controlled HTTP 422 before changing the meeting association or transcript. Missing Zoom access returns the existing authorization-required 403.
+
+## Ideas retained for later
+
+Free DNS hostnames, HTTPS tunnels, and managed OAuth services remain possible future deployment or connection options. None is required or selected for the manual MVP. The following webhook design is retained as deprecated reference, not an implementation instruction.
+
+## Request parsing and logging
+
+Frontend APIs use parse_api_request to check the shared user_id and args shape, verify the caller exists, and log safe request information. The request ID is generated for logging and request ownership in memory.
+
+The log includes the request identifier, fixed operation name, known user ID, arrival time, and HTTP status or exception class when available. Request bodies, prompts, authorization codes, state values, tokens, secrets, raw Zoom responses, callback query strings, and redirect response addresses stay out of these request logs.
+
+The callback has its own small query-handling path because it receives browser query parameters. Both manual APIs use parse_api_request. The separate webhook parser belongs only to the deprecated webhook design.
+
+The removal of permanent request auditing is a complete change described in [request_logging.md](request_logging.md). It includes direct user ownership of chat messages, chat history reads and writes, database conversion, and regression updates. Renaming the parser alone does not complete it. Chat messages remain permanent user-owned conversation history.
+
+Expected Zoom failures are translated to the approved fixed messages before shared error logging. The existing rule allowing an unexpected HTTP failure's original exception and traceback once still applies; routine Zoom failures use controlled explanations.
+
+## Responses and frontend actions
+
+| Situation | HTTP result | Frontend behavior or fixed explanation |
+| --- | --- | --- |
+| Normal iOS callback success or denial | 302 | Return to the fixed iOS callback address. |
+| Successful code-only test callback | 204 | Empty response after saving for the configured test user. |
+| Successful POST /zoom/connect | 204 | Connection is saved; tokens remain on the backend. |
+| Successful meeting check | 200 | Display the candidate collection for selection. |
+| Successful meeting add | 201 | Retain the returned internal meeting_id. |
+| Successful manual session list | 200 | sessions containing uuid, start_time, and end_time; an empty list is valid. |
+| Successful manual transcript retrieval | 204 | Empty response after file storage and ready-status commit. |
+| Manual session does not match the registered number or connected host | 422 | No association/transcript change. |
+| Missing, non-string, or blank summary_content after manual association | 400 | Attempt transcript error; preserve happened state. |
+| Confirmed unavailable summary | 503 | Attempt transcript error; preserve happened state and allow a later manual request. |
+| Manual transcript file/configuration/database failure | 500 | Attempt transcript error where possible; preserve verified session association. |
+| Malformed frontend JSON | 400 | Existing controlled malformed-request explanation. |
+| Missing credentials, definitively rejected refresh token, or explicitly rejected access token from a resource API | 403 | Zoom authorization required. The frontend starts authorization again. |
+| Invalid or expired authorization code under the accepted match | 422 | Zoom authorization code is invalid or expired. |
+| Invalid callback | 422 | Invalid Zoom authorization callback. |
+| Missing or blank connection code | 422 | code must be a nonempty string. |
+| Unknown Ingenious user | 422 | User not found. |
+| Invalid registration arguments, insufficient authority, unavailable meeting, ambiguous selection, or required occurrence missing | 422 | Controlled explanation for the failed validation. |
+| Existing pending registration of the same Zoom number in the organization | 409 | Controlled duplicate-registration explanation. |
+| Missing configuration, recognized client/request configuration errors, or unexpected backend failure | 500 | Internal server error. |
+| Unrecognized or unusable Zoom response, rate limit, temporary server failure, or non-timeout connection failure | 502 | Unable to communicate with Zoom. |
+| Zoom timeout | 504 | Zoom request timed out. |
+
+Error responses contain one detail string. Meeting resource errors still need their endpoint-specific matching rules; the token-endpoint table is not automatically reused for other Zoom endpoints. Reauthorization is triggered by the exact authorization-required explanation, rather than by every permission or server error.
+
+## Deprecated webhook design
+
+Retained for reference only. Do not implement, register, or configure these routes for the current manual MVP. Their multi-organization matching, signatures, challenges, and response codes do not govern manual APIs. The old IP-only notification addresses are unverified against Zoom's documented domain-name requirement; free DNS/tunnel ideas are deferred.
+
+### Deprecated: Zoom webhook endpoints and shared handling
 
 Use two separate HTTPS POST endpoints on the backend:
 
@@ -268,7 +351,7 @@ Receiving and verifying these events does not require a host access-token lookup
 
 These handlers process their file and database changes directly. Their acknowledged outcome follows the transactions below. Durable notices, outgoing-work records, workers, and downstream task processing are outside this webhook design.
 
-## Recording an ended meeting
+### Deprecated: Recording an ended meeting
 
 POST /webhook/zoom/end_meeting receives meeting.ended. Zoom's payload.object supplies id, uuid, host_id, start_time, and end_time, along with other meeting information. The id is the Zoom number used for matching, including the PMI for a personal-room session. The uuid identifies the actual session; start_time supplies the actual start time. The handler does not require a scheduled occurrence ID.
 
@@ -280,7 +363,7 @@ Each organization has at most one pending registration for that number, but diff
 
 Once a registration is completed or deleted, its organization can register that Zoom number again. A registered meeting that never happens must be deleted before another pending registration for that organization and number can be added. An unseen delayed event or an unrelated session using the same number can complete a pending registration; the rule accepts that consequence.
 
-## Receiving a completed summary as the transcript
+### Deprecated: Receiving a completed summary as the transcript
 
 The source is Zoom's Meeting Summary with AI Companion. Ingenious calls this source content a transcript, including its transcript_status and TRANSCRIPT_DIRECTORY names. The separate summary_status and SUMMARY_DIRECTORY continue to refer to later Ingenious processing output; receiving Zoom's summary does not mark that later processing complete.
 
@@ -296,7 +379,7 @@ If no UUID matches, treat the transcript as not arrived. Leave meeting states un
 
 Process every matching summary delivery regardless of the current transcript_status. Pending, ready, and error rows are all eligible. Repeated deliveries replace files and update the database again, including rows that already have a transcript. Do not reject an older delivery based on Zoom's summary timestamps: arrival order determines the content retained.
 
-### Transcript files and database completion
+#### Deprecated: Transcript files and database completion
 
 TRANSCRIPT_DIRECTORY is supplied through the existing environment and launcher. Resolve its configured relative path under the backend root core/, independently of the working directory. With data/transcript/ configured, the resulting directory is core/data/transcript/. Do not hard-code an alternative directory or read .env inside application code.
 
@@ -310,7 +393,7 @@ Then, in one database transaction, update transcript_status to ready for all mat
 
 If a file write or the database update fails, no selected row is committed as successfully received by that delivery. Files already written may remain, but a file alone does not count as arrival: the database is the authority. Subsequent webhook deliveries can overwrite those files and try the database update again. No filesystem rollback or cleanup is required here.
 
-### Summary failures
+#### Deprecated: Summary failures
 
 After identifying the matching meetings, any failure in validation, file storage, or database completion records transcript_status error for the selected meetings where the database permits. Failure handling must not leave a partially committed set of ready states for that delivery. If the success transaction fails, roll it back before attempting to record error status separately.
 
@@ -318,50 +401,9 @@ A missing, non-string, or blank summary_content produces HTTP 400 and error stat
 
 These state changes also apply when a prior delivery had already marked the transcript ready: the current delivery is processed again and can record error. A later valid webhook can replace the content and restore ready. Stored transcript text, secrets, and raw event payloads remain excluded from logs.
 
-## Request parsing and logging
-
-Frontend APIs use parse_api_request to check the shared user_id and args shape, verify the caller exists, and log safe request information. The request ID is generated for logging and request ownership in memory.
-
-The log includes the request identifier, fixed operation name, known user ID, arrival time, and HTTP status or exception class when available. Request bodies, prompts, authorization codes, state values, tokens, secrets, raw Zoom responses, callback query strings, and redirect response addresses stay out of these request logs.
-
-The callback has its own small query-handling path because it receives browser query parameters. The webhook parser is also separate because it verifies signed Zoom events rather than accepting the frontend's user_id and args shape.
-
-The removal of permanent request auditing is a complete change described in [request_logging.md](request_logging.md). It includes direct user ownership of chat messages, chat history reads and writes, database conversion, and regression updates. Renaming the parser alone does not complete it. Chat messages remain permanent user-owned conversation history.
-
-Expected Zoom failures are translated to the approved fixed messages before shared error logging. The existing rule allowing an unexpected HTTP failure's original exception and traceback once still applies; routine Zoom failures use controlled explanations.
-
-## Responses and frontend actions
-
-| Situation | HTTP result | Frontend behavior or fixed explanation |
-| --- | --- | --- |
-| Normal iOS callback success or denial | 302 | Return to the fixed iOS callback address. |
-| Successful code-only test callback | 204 | Empty response after saving for the configured test user. |
-| Successful POST /zoom/connect | 204 | Connection is saved; tokens remain on the backend. |
-| Successful meeting check | 200 | Display the candidate collection for selection. |
-| Successful meeting add | 201 | Retain the returned internal meeting_id. |
-| Malformed frontend JSON | 400 | Existing controlled malformed-request explanation. |
-| Missing credentials, definitively rejected refresh token, or explicitly rejected access token from a resource API | 403 | Zoom authorization required. The frontend starts authorization again. |
-| Invalid or expired authorization code under the accepted match | 422 | Zoom authorization code is invalid or expired. |
-| Invalid callback | 422 | Invalid Zoom authorization callback. |
-| Missing or blank connection code | 422 | code must be a nonempty string. |
-| Unknown Ingenious user | 422 | User not found. |
-| Invalid registration arguments, insufficient authority, unavailable meeting, ambiguous selection, or required occurrence missing | 422 | Controlled explanation for the failed validation. |
-| Existing pending registration of the same Zoom number in the organization | 409 | Controlled duplicate-registration explanation. |
-| Successful or ignored ended event, or successfully stored summary event | 204 | Empty response after any required commit. |
-| Invalid webhook signature or expired request timestamp | 401 | Controlled webhook authentication error. |
-| Malformed webhook JSON or missing required event fields | 400 | Controlled webhook validation error. |
-| Missing, non-string, or blank summary_content after matching UUID | 400 | Record transcript error for matching meetings where possible. |
-| Summary UUID has no matching meeting | 503 | Leave states unchanged; permit Zoom delivery retry. |
-| Webhook file-storage or database failure | 500 | Record transcript error where applicable and possible; do not acknowledge success. |
-| Missing configuration, recognized client/request configuration errors, or unexpected backend failure | 500 | Internal server error. |
-| Unrecognized or unusable Zoom response, rate limit, temporary server failure, or non-timeout connection failure | 502 | Unable to communicate with Zoom. |
-| Zoom timeout | 504 | Zoom request timed out. |
-
-Error responses contain one detail string. Meeting resource errors still need their endpoint-specific matching rules; the token-endpoint table is not automatically reused for other Zoom endpoints. Reauthorization is triggered by the exact authorization-required explanation, rather than by every permission or server error.
-
 ## Decisions still open
 
-Webhook matching, separate routes, pending-registration uniqueness, transcript storage, replacement on every summary delivery, and their HTTP outcomes are decided above. The separate manual-retry API, later task processing, and artifact cleanup and retention remain outside this design.
+Manual selection and retrieval are the active design, including host/number verification, happened-state commit before summary retrieval, and replacement/retry of the selected meeting. Automatic delivery, polling, later task processing, and artifact cleanup/retention are not included.
 
 The meeting implementation plan also needs exact Zoom response matches for missing meetings, invalid occurrences, permission failures, and rejected access tokens. The agreed frontend outcomes above remain the intended behavior.
 
@@ -427,7 +469,7 @@ The meeting implementation plan also needs exact Zoom response matches for missi
 - Decided to not enforce one pending Zoom number globally across organizations or across host/user identities.
 - Decided to not keep global meeting-UUID uniqueness or deduplicate transcript files across organizations.
 
-### Ended-meeting and summary webhooks
+### Deprecated ended-meeting and summary webhooks
 
 - Decided to not receive Zoom event notifications at /oauth/zoom/callback or /zoom/connect.
 - Decided to not use the earlier single /zoom/webhook route; the two chosen routes are /webhook/zoom/end_meeting and /webhook/zoom/meeting_summary.
@@ -456,6 +498,23 @@ The meeting implementation plan also needs exact Zoom response matches for missi
 - Decided to not add a durable notice table, outgoing-work record, worker, or queue to these direct webhook handlers.
 - Decided to not mark the separate summary_status ready merely because Zoom's summary was stored as the transcript.
 - Decided to not record failure as a successful empty 204 or promise an error-status write when the database is unavailable.
+
+### Manual session selection and transcript retrieval
+
+- Decided to not implement or register the deprecated webhook routes, parser, subscriptions, or automatic ended-session association in the manual MVP.
+- Decided to not require a purchased domain, tunnel service, managed OAuth service, or webhook secret for these manual APIs.
+- Decided to not run periodic polling or a background synchronization worker.
+- Decided to not choose the newest or closest session automatically; the frontend supplies an explicitly selected actual UUID.
+- Decided to not accept a selected UUID without rechecking its host and Zoom number through Zoom's past-meeting details.
+- Decided to not use account_id in place of the caller's issuer_user_id or store an additional Zoom host-ID field.
+- Decided to not let ordinary members select sessions or retrieve/replace transcripts.
+- Decided to not mark a meeting happened during sessions listing or before verification in transcript retrieval.
+- Decided to not wait for successful summary storage before recording that a verified session happened.
+- Decided to not clear the verified UUID or actual time merely because summary retrieval or file storage fails.
+- Decided to not fan out a manual selection or transcript replacement to other meeting IDs, organizations, or rows sharing a UUID.
+- Decided to not skip manual requests because the transcript is already ready or error.
+- Decided to not roll back a completed file replacement when a later database status update fails.
+- Decided to not implement downstream task processing or mark the separate summary_status ready in this retrieval API.
 
 ### Logging and later pipeline work
 

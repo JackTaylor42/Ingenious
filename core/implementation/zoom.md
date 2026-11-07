@@ -1,12 +1,12 @@
-# Zoom connection, meeting registration, and webhook implementation plan
+# Zoom connection, meeting registration, and manual transcript implementation plan
 
 ## Scope and authority
 
-Implement the final decisions in [zoom_description.md](zoom_description.md), including account connection, access checking, meeting registration, ended-meeting association, and saving Zoom Meeting Summary with AI Companion as the transcript. The summary notification is meeting.summary_completed; use its summary_content directly. These user-approved synchronous webhook contracts supersede the earlier deferred-webhook, once-only-summary, and durable-notice/outbox requirements for these handlers. Connection and token-refresh contracts below remain unchanged.
+Implement the final decisions in [zoom_description.md](zoom_description.md): account connection, access checking, meeting registration, manual actual-session selection, and retrieval of Zoom Meeting Summary with AI Companion as the transcript. The same manual retrieval API supplies error retry. Retain the former webhook design as deprecated reference only; do not implement or register it in this MVP. Existing connection and token-refresh contracts remain unchanged.
 
 User-approved Marketplace testing extension (2026-11-06): a callback with code and no state exchanges the code and persists credentials for the existing Ingenious user selected by server-only ZOOM_TEST_USER_ID. There is no default; this deployment explicitly selects user 1. Callbacks carrying state retain the iOS forwarding contract. This supersedes the earlier callback-only forwarding/no-SQL restriction for the code-only branch. No frontend implementation or schema change is added.
 
-Extend the backend with GET /oauth/zoom/callback, POST /zoom/connect, POST /zoom/meeting/check, POST /zoom/meeting/add, POST /webhook/zoom/end_meeting, and POST /webhook/zoom/meeting_summary. Account connection connects an existing Zoom user to an existing Ingenious user. The later sections specify organization-owned registration and session-associated transcript files, without downstream task processing.
+Extend the backend with GET /oauth/zoom/callback, POST /zoom/connect, POST /zoom/meeting/check, POST /zoom/meeting/add, POST /zoom/meeting/sessions, and POST /zoom/meeting/transcript. Manual operations require current Executive/Leader authority and the caller's usable Zoom connection. They update only the selected organization-owned meeting, without automatic polling or downstream processing.
 
 The decisions confirmed during the Zoom design discussion govern this extension. They replace the earlier exclusion of Zoom connection APIs in [information_description.md](information_description.md) and the environment-only credential rule only for user-issued OAuth tokens. Zoom app credentials remain environment-only. [Request parsing and logging](request_logging.md) removes Requests, gives Messages direct user ownership, and replaces request auditing with metadata-only logging. With Credentials added, the resulting schema has eight tables. Organization, task, and chat contracts remain unchanged except for the explicitly listed meeting schema/read extensions.
 
@@ -19,18 +19,18 @@ This document is an implementation plan, not a claim that connection or refresh 
 | File | Responsibility |
 | --- | --- |
 | core/main.py | Register the six explicit routes; lifespan owns the shared Zoom HTTP client; retain existing pool and error formatting |
-| core/handlers/zoom.py | Callback/connect, meeting check/add, and both webhook handlers; own request validation, file-write loop, and transaction completion |
-| core/utils/zoom/zoom.py | Existing connection/access helpers plus load_zoom_meeting_candidates and load_zoom_registration_meeting; Zoom requests and controlled response validation |
+| core/handlers/zoom.py | Callback/connect, check/add, manual sessions/transcript handlers; own validation, selected-session association, file replacement, and transaction completion |
+| core/utils/zoom/zoom.py | Existing connection/access helpers; registration lookups; load_zoom_past_session, load_zoom_past_sessions, load_zoom_meeting_summary; controlled Zoom requests |
 | core/utils/db/credentials.py | load_credential, lock_issuer_credentials, upsert_credential, update_issuer_credentials, and delete_issuer_credentials; parameterized SQL only |
-| core/utils/verify/verify.py | parse_api_request for frontend calls; separate parse_zoom_webhook for original-body signature verification and safe event logging |
-| core/utils/db/meetings.py | insert_zoom_meeting, complete_zoom_meetings, load_zoom_session_meetings, set_zoom_transcript_status; preserve existing meeting query helpers |
+| core/utils/verify/verify.py | parse_api_request for all active frontend calls; webhook parser retained only in the deprecated design |
+| core/utils/db/meetings.py | insert_zoom_meeting, associate_zoom_meeting_session, set_zoom_transcript_status; preserve existing meeting query helpers |
 | core/db/create.sql | Credentials plus additive meeting columns, nullable/nonunique UUID, pending partial unique index, and UUID lookup index |
 | core/bin/start.sh, core/bin/start_local.sh | Prevent access logs from retaining OAuth callback query strings |
 | core/implementation/database.md | Document the new table and token-sharing rules when implemented |
 | core/API usage.md | Document the six route contracts when implemented; no standalone access-check endpoint |
 | core/README.md | Document environment-variable names and Zoom callback configuration when implemented |
 
-Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Reuse the common error formatter. The only additional parser is the Zoom-specific signature-first parser below; it does not replace the frontend parser.
+Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Reuse the common error formatter. No additional parser is required by the manual MVP. The retained Zoom signature parser is deprecated.
 
 ## Configuration and frontend boundary
 
@@ -40,7 +40,7 @@ Use the existing namespace-package layout without __init__.py or re-exports. Dat
 | ZOOM_CLIENT_SECRET | Backend-only Zoom application's client secret |
 | ZOOM_REDIRECT_URL | Full HTTPS backend callback URL, with path /oauth/zoom/callback |
 | ZOOM_TEST_USER_ID | Optional server-only existing Ingenious user ID for code-only Marketplace testing; no default |
-| ZOOM_WEBHOOK_SECRET_TOKEN | Shared secret for original-body signature checks and validation challenges at both webhook endpoints |
+| ZOOM_WEBHOOK_SECRET_TOKEN | Deprecated webhook-only setting; not required by the manual MVP |
 | TRANSCRIPT_DIRECTORY | Transcript destination, resolved under core/ for a relative setting; one {meeting_id}.md file per matching registration |
 
 The existing launcher exports these settings; application code never reads .env. Validate required settings before making an exchange or refresh request. Missing or invalid backend configuration produces a fixed generic 500 without exposing settings. Chat startup does not require Zoom credentials to be configured.
@@ -51,7 +51,7 @@ The iOS application owns opening Zoom authorization through ASWebAuthenticationS
 
 The current prototype's top-level user_id identifies an existing caller without application authentication. This feature does not implement sign-in or change that convention. Once application authentication is added, user_id must be bound to the authenticated caller. No organization membership, role, or visibility is involved in these user-owned credentials. Registration separately requires current Executive/Leader membership in the selected organization.
 
-Meeting lookup requires user-level meeting:read:list_meetings and meeting:read:meeting. The summary subscription uses meeting.summary_completed; retain the configured meeting:read:summary permission for this source. A meeting host needs an eligible assigned paid license and Meeting Summary with AI Companion enabled; inviting a Basic user into a Pro account does not assign that user a paid license. Participants do not each need paid host licenses. Configure the two distinct webhook addresses with a publicly trusted certificate and validate each address in Zoom. No cloud-recording setup or extra past-instance/report/master scopes are required by this final workflow.
+Meeting registration uses user-level meeting:read:list_meetings and meeting:read:meeting. Manual session selection additionally needs meeting:read:list_past_instances and meeting:read:past_meeting. Summary retrieval uses meeting:read:summary. Reauthorize after adding scopes. No report/admin/master scopes or webhook subscription is required. The host needs an assigned eligible paid license, Meeting Summary with AI Companion enabled and actually started, or automatic summary start configured. E2EE meetings are unsupported. A Basic user invited into a Pro account is not automatically licensed; participants need no paid host license.
 
 ## Database schema
 
@@ -87,14 +87,14 @@ Keep the existing organization ownership, historical user_id, title, visibility,
 | meeting_zoom_number | Existing bigint; public zoom_number uses this value |
 | api_meeting_id | Required bigint for new registrations; Zoom's selected scheduled-entry id |
 | zoom_occurrence_id | Nullable text; public occurrence_id uses this value without numeric/date conversion |
-| actual_time | Existing nullable timestamptz; null until meeting.ended supplies actual start_time |
+| actual_time | Existing nullable timestamptz; null until manual transcript selection verifies the session's actual start_time |
 | has_happened | Preserve the existing derived value actual_time IS NOT NULL; do not add a second stored Boolean |
 | Pending uniqueness | Unique index on (org_id, meeting_zoom_number) restricted to actual_time IS NULL |
-| UUID lookup | Nonunique index on meeting_zoom_uuid for session lookup and duplicate ended-event checks |
+| UUID lookup | Nonunique index on meeting_zoom_uuid; multiple organization-owned rows may refer to the same actual session |
 
-The partial unique index is the final duplicate rule. It replaces proposed uniqueness on API meeting/occurrence or a global pending Zoom number. Translate only that index's UniqueViolation to controlled HTTP 409. Completed historical rows do not prevent another pending registration. Different organizations may select different occurrences of the same number, and the next ended event completes all their pending rows.
+The partial unique index is the final duplicate rule. It replaces proposed uniqueness on API meeting/occurrence or a global pending Zoom number. Translate only that index's UniqueViolation to controlled HTTP 409. Completed historical rows do not prevent another pending registration. Different organizations may select different occurrences of the same number, and each organization's manual selection independently completes its selected row.
 
-An insertion saves the verified scheduled entry, selected occurrence, fresh scheduled time and join URL, frontend title, org_id, actor user_id, and meeting_visibility. Start actual_time and meeting_zoom_uuid null, with transcript_status and summary_status pending. Preserve the existing user-defined title throughout webhook processing.
+An insertion saves the verified scheduled entry, selected occurrence, fresh scheduled time and join URL, frontend title, org_id, actor user_id, and meeting_visibility. Start actual_time and meeting_zoom_uuid null, with transcript_status and summary_status pending. Preserve the existing user-defined title throughout manual session association and transcript retrieval.
 
 Existing databases need a reviewed, data-preserving conversion: drop UUID NOT NULL/global uniqueness, add the identifiers, resolve conflicting pending rows before creating the partial index, and preserve current rows and statuses. A missing historic API ID cannot safely be filled from a PMI. Leave unresolved historic identifiers nullable during conversion until verified; require complete identifiers in the new registration path. Do not fabricate an occurrence ID, destroy existing data, or rebuild a deployed database automatically.
 
@@ -138,11 +138,11 @@ Follow [request_logging.md](request_logging.md): replace parse_api_input with pa
 
 For the fixed backend-supplied request_api_name zoom/connect, log only the generated request ID, operation, verified user ID, and arrival timestamp. Return the original args in memory for handler validation and exchange. Never log the authorization code, arbitrary extra fields, or frontend state. The same metadata-only rule applies to other frontend APIs; no Zoom-only audit exception or save_request call remains. Invalid codes may produce controlled error logs but never a Requests row.
 
-The GET callback does not use this verifier: its state branch has no Ingenious actor ID, its code-only branch uses the configured test actor, and its code is carried in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. Zoom webhooks use parse_zoom_webhook with their own signature-first logging workflow, not the frontend envelope parser.
+The GET callback does not use this verifier: its state branch has no Ingenious actor ID, its code-only branch uses the configured test actor, and its code is carried in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. The sessions and transcript APIs also use parse_api_request with fixed operation names. The separate signature-first webhook workflow is deprecated.
 
 ### lifespan and route registration — core/main.py
 
-Add the HTTP-client context to the existing lifespan without altering pool, runner, or chat-guard behavior. Register the six routes listed in Scope and authority directly with app.add_api_route; keep OAuth callback, frontend registration, and provider notifications as separate handlers. Reuse the existing HTTP error handler and generic unexpected-error middleware. Register handlers accepting Request only so framework validation does not echo OAuth query values.
+Add the HTTP-client context to the existing lifespan without altering pool, runner, or chat-guard behavior. Register the six routes listed in Scope and authority directly with app.add_api_route; keep OAuth callback, frontend registration, and manual retrieval as separate handlers. Do not register the deprecated webhook routes. Reuse the existing HTTP error handler and generic unexpected-error middleware. Register handlers accepting Request only so framework validation does not echo OAuth query values.
 
 ### Logging — core/bin/start.sh and start_local.sh
 
@@ -190,24 +190,16 @@ Every function receives connection first, returns native data, and never acquire
 - **Modifies:** INSERT one pending meeting using the existing columns and the new Zoom identifiers; rely on the pending partial unique index for the final duplicate check.
 - **Output:** New integer meeting_id through RETURNING. The handler translates the specific duplicate-index violation after rollback.
 
-### complete_zoom_meetings — core/utils/db/meetings.py
+### associate_zoom_meeting_session — core/utils/db/meetings.py
 
-- **Inputs:** connection; zoom_number; actual session uuid; actual start_time.
-- **Modifies:** Check whether meeting_zoom_uuid already records this session. If recorded, change nothing. Otherwise UPDATE all rows whose meeting_zoom_number matches and actual_time IS NULL, setting meeting_zoom_uuid and actual_time together. This changes the derived has_happened value to true. Do not restrict by org_id, registrant, host, API ID, or occurrence.
-- **Output:** Updated meeting IDs, or an empty list for an already recorded UUID or no pending match. Caller owns transaction completion and returns the same empty 204 for these outcomes.
-
-Use one caller-owned transaction for duplicate detection and the bulk update. Existing pending rows may be locked in meeting_id order and rechecked after waiting to avoid replacing an association completed by an overlapping delivery. Do not add an application guard, advisory lock, notice table, or missing-row reservation for this workflow.
-
-### load_zoom_session_meetings — core/utils/db/meetings.py
-
-- **Inputs:** connection; actual session uuid.
-- **Modifies:** Read all rows matching meeting_zoom_uuid, ordered by meeting_id. Return every match regardless of actual_time or transcript_status.
-- **Output:** Meeting row dictionaries sufficient to identify each internal meeting_id. No organization permission filtering applies to this verified provider event.
+- **Inputs:** connection; org_id; internal meeting_id; verified actual uuid and start_time.
+- **Modifies:** UPDATE only the selected organization's meeting, setting meeting_zoom_uuid and actual_time. Preserve scheduled_time, title, ownership, and separate summary_status. The existing derived has_happened becomes true.
+- **Output:** Affected row count. The handler owns the permission recheck and transaction, and verifies the selected row still exists before commit.
 
 ### set_zoom_transcript_status — core/utils/db/meetings.py
 
 - **Inputs:** connection; selected meeting_ids; status ready or error.
-- **Modifies:** Bulk UPDATE transcript_status for the selected IDs in the caller's transaction. Preserve summary_status, UUID, times, title, and organization ownership.
+- **Modifies:** UPDATE transcript_status for the selected IDs in the caller's transaction; manual retrieval supplies only its one verified meeting ID. Preserve summary_status, UUID, times, title, and organization ownership.
 - **Output:** Affected row count. The success caller checks that every selected row was updated before committing. This helper neither writes files nor owns a transaction.
 
 ## Zoom support function catalog
@@ -309,15 +301,23 @@ The list may include live entries even under an upcoming filter; explicitly comp
 
 When occurrence_id is absent, the presence of an occurrences field is sufficient to reject with 422 requiring selection, even if the array is empty or has one item. When present, require the selected occurrence to be represented by the response. Use fresh Zoom schedule/link information rather than trusting the earlier check response. Do not save Zoom's topic over the frontend title.
 
-### parse_zoom_webhook — core/utils/verify/verify.py
+### load_zoom_past_session — core/utils/zoom/zoom.py
 
-- **Inputs:** Request; backend-supplied fixed operation name. Read ZOOM_WEBHOOK_SECRET_TOKEN from the environment.
-- **Modifies:** Read the original bytes once. Generate a request-local correlation ID and safe operation metadata. Verify x-zm-request-timestamp and x-zm-signature against an HMAC-SHA256 digest of the version, timestamp, and original body, with the v0 protocol prefix and constant-time comparison. Do not reserialize JSON for signature verification. Reject missing/malformed signature headers and expired timestamps with controlled 401; use a five-minute request-age boundary. Decode and validate the JSON object only after authentication.
-- **Output:** Verified event dictionary. Malformed JSON or missing required event fields returns controlled 400; missing server secret returns generic 500. No frontend user_id/args envelope, actor lookup, access-token request, or durable request record.
+- **Inputs:** client; usable access_token; actual uuid.
+- **Modifies:** GET /v2/past_meetings/{uuid}. Encode the UUID as a path component and double encode when Zoom requires it for leading slash or double-slash UUIDs. Do not use the scheduled meeting-detail endpoint.
+- **Output:** Validated actual-session dictionary containing uuid, id, host_id, start_time, and end_time. Calling handlers compare the actual UUID, Zoom number, and connected issuer_user_id. Translate provider and malformed-response failures through the resource error policy; never log raw responses or credentials.
 
-Both routes use this parser and their own event-name/field validation. Only backend-selected operation names, request ID, arrival time, numeric response status, and exception class may enter webhook logs. Do not log raw bytes, parsed payloads, transcript text, signature headers, challenge values, secrets, or original provider content in exceptions. Translate expected parsing, filesystem, and database failures to controlled HTTP errors before the shared unexpected-error formatter can retain sensitive values.
+### load_zoom_past_sessions — core/utils/zoom/zoom.py
 
-For endpoint.url_validation, require payload.plainToken as a nonempty string. Each handler returns HTTP 200 with plainToken and encryptedToken, where encryptedToken is the hexadecimal HMAC-SHA256 of plainToken using the webhook secret. This is the only ordinary protocol response that is not empty 204. The challenge does not access the database or write transcript files. See [Zoom webhook verification and validation](https://developers.zoom.us/docs/api/webhooks/).
+- **Inputs:** client; access_token; issuer_user_id; registered zoom_number.
+- **Modifies:** GET /v2/past_meetings/{zoom_number}/instances, then use load_zoom_past_session for every returned actual UUID to obtain both times and verify host and number. Do not limit selection to the latest session or infer occurrence IDs.
+- **Output:** Native session dictionaries with uuid, start_time, end_time ordered by actual start time; only sessions belonging to the connected Zoom host and registered number qualify. An empty list is valid. Do not return partial results as a complete successful list if a required provider lookup fails.
+
+### load_zoom_meeting_summary — core/utils/zoom/zoom.py
+
+- **Inputs:** client; usable access_token; verified actual uuid.
+- **Modifies:** GET /v2/meetings/{uuid}/meeting_summary using the same UUID encoding rule.
+- **Output:** Summary dictionary for that UUID; the handler validates nonblank summary_content after association so content failures record transcript error. Reject a mismatched response UUID. Confirmed unavailability is controlled 503; explicit access-token rejection is authorization-required 403; timeout is 504 and unmatched provider failures are controlled 502. Finalize the exact provider response matches before runtime implementation.
 
 ## Handler catalog and exact API contracts
 
@@ -353,35 +353,35 @@ Shared connection orchestration used by the callback and POST handler. Inputs: p
 
 Do not create a meeting in Zoom. The title is always frontend-defined. The current Zoom user ID is the id from /users/me, not its account_id. check relies on the host's list; add explicitly verifies host_id against check_zoom_access's issuer_user_id. Neither registration stores an additional host-ID column.
 
-### handle_zoom_end_meeting — POST /webhook/zoom/end_meeting
+### handle_zoom_meeting_sessions — POST /zoom/meeting/sessions
 
-- **Inputs:** Request only; verified meeting.ended event. Require payload.object.id as the Zoom number, uuid as a nonempty actual-session identifier, and start_time as a valid timezone-aware datetime. Accept Zoom's documented decimal string meeting-number representation and normalize to a positive bigint. Ignore host_id/end_time for matching and persistence.
-- **Modifies:** parse_zoom_webhook with fixed operation webhook/zoom/end_meeting. Handle the validation challenge; acknowledge unrelated authenticated event names without mutation. For meeting.ended, use complete_zoom_meetings in one database transaction to associate the session with all matching pending registrations. Do not call check_zoom_access or any Zoom meeting lookup.
-- **Output:** Empty HTTP 204 after commit for updates, already recorded UUIDs, or no pending match. Signature/timestamp errors return 401, malformed relevant fields 400, and database failures controlled 500. Never acknowledge a failed transaction as success.
+- **Inputs:** Request only; normal user_id/args envelope with org_id and internal meeting_id. Validate supported integer IDs using existing conventions.
+- **Modifies:** parse_api_request with fixed operation zoom/meeting/sessions. Verify current Executive/Leader membership and meeting ownership using existing organization/meeting helpers. Call check_zoom_access for the caller and load_zoom_past_sessions with the registration's stored meeting_zoom_number. Do not insert or update meeting or transcript state.
+- **Output:** HTTP 200 with sessions containing uuid, start_time, and end_time in actual-start order. Empty sessions is valid; invalid organization authority or unavailable meeting is controlled 422. Provider failures keep the controlled Zoom error policy.
 
-Match solely by Zoom number. Different organizations may have selected different occurrences or scheduled PMI entries. Accept that the next actual session can complete those pending rows regardless of scheduled time. Completed rows stay unchanged. Detect an already stored session UUID before it could complete a newer registration. New sessions after a restart have their own UUIDs and can complete newly added pending registrations. An unseen delayed event or unrelated session may still match; no time window or scheduled-occurrence reconstruction is added.
+### handle_zoom_meeting_transcript — POST /zoom/meeting/transcript
 
-### handle_zoom_meeting_summary — POST /webhook/zoom/meeting_summary
+- **Inputs:** Request only; normal user_id/args envelope with org_id, internal meeting_id, and nonempty uuid string. Current Executive or Leader authority in that organization is required.
+- **Modifies:** parse_api_request with fixed operation zoom/meeting/transcript. Verify meeting ownership and caller role, then call check_zoom_access. Use the returned issuer_user_id from the caller's credential association, not account_id or a frontend host ID. Fetch load_zoom_past_session and require its UUID, host_id, and numeric id to match the selected UUID, connected user, and stored Zoom number. A mismatch returns controlled 422 without changing the registration.
+- **Output:** Empty HTTP 204 after verified association, successful summary/file retrieval, and ready-status commit. No credentials or transcript content in the response.
 
-- **Inputs:** Request only; verified meeting.summary_completed event. Require payload.object.meeting_uuid as a nonempty session identifier. The content source is payload.object.summary_content, a nonblank string containing Markdown.
-- **Modifies:** parse_zoom_webhook with fixed operation webhook/zoom/meeting_summary. Handle the challenge and acknowledge unrelated authenticated events without mutation. Read all meeting IDs matching meeting_uuid through load_zoom_session_meetings. Apply no has_happened, transcript_status, host, organization, meeting-number, or occurrence filter. If none match, change nothing and return 503.
-- **Output:** Empty HTTP 204 only after every required file copy is replaced and all selected rows are committed as transcript_status ready. Use the failure handling below for all other outcomes. No tokens or summary text are returned.
+After successful Zoom verification, lock the organization using the existing mutation convention, recheck current Executive/Leader membership and selected meeting ownership, and call associate_zoom_meeting_session in one transaction. Commit the selected UUID and actual start before asking for summary content. This records happened even if no summary has been produced yet. Recheck the selected row under that transaction rather than applying verification to a different/deleted meeting.
 
-Read TRANSCRIPT_DIRECTORY from the environment and resolve a relative value against core/ derived from the source location, never the working directory. Missing/blank configuration is controlled 500; do not select a fallback directory or read .env. Preserve the configured directory's existing access model; do not expose it as a public static mount.
+Use check_zoom_access before summary retrieval, reusing the valid token through its normal fast path or refreshing if it reached the one-minute boundary. Confirm the current issuer_user_id still matches the verified host; do not retrieve with a newly changed connection belonging to another host. Then call load_zoom_meeting_summary for the selected actual UUID.
 
-After UUID matching, validate summary_content. Preserve its content, using whitespace stripping only to reject blank input. In the handler, use a for loop over the selected meeting IDs to write UTF-8 Markdown files named {meeting_id}.md directly under that directory. Use standard-library pathlib and temporary files plus atomic replacement within the target directory. Create the configured directory if needed. Do not add a per-meeting transcript-storage function, organization subdirectories, or raw-UUID paths.
+After association, require a nonblank string summary_content, preserving its original text. Resolve TRANSCRIPT_DIRECTORY under core/ when relative; missing/blank configuration is controlled 500. Write UTF-8 {meeting_id}.md directly inside that directory, using a temporary file and atomic replacement. Use asyncio.to_thread for the blocking filesystem operation, following the existing summary reader. Do not add a per-meeting storage helper, external dependency, queue, or organization subdirectory.
 
-Finish every file write before opening the success write transaction. In one transaction, call set_zoom_transcript_status for all selected IDs with ready, check the affected count, and commit before returning. Do not set summary_status ready: that means later Ingenious summary generation and task processing, not Zoom content arrival.
+Only this selected meeting is processed; do not use load_zoom_session_meetings or bulk-update other rows with the UUID. After saving the file, perform the single selected ready-status update in one transaction and commit before 204. Preserve summary_status, scheduled time, title, and other meeting rows.
 
-Every delivery is processed again, whether current transcript_status is pending, ready, or error. Do not compare summary modification times or skip duplicate notifications. Arrival order determines retained content. Each organization-owned meeting gets a separate physical copy, even when content and UUID are identical. Concurrent delivery ordering beyond the completed file/database sequence is not strengthened by a queue or application lock.
+Every manual request runs regardless of current transcript_status, allowing initial retrieval, replacement, and retry through the same API. There is no strict request-arrival ordering guarantee. A successful authorized selection may replace a previously associated UUID with another verified session of the same host and number.
 
-After selecting the meeting IDs, validation, filesystem, and persistence failures attempt to mark every selected row transcript_status error in one separate transaction. Roll back any failed success transaction before attempting the error write. Missing/non-string/blank content returns controlled 400 after error recording; file/configuration/database/unexpected processing failures return controlled 500. If error recording also fails, preserve the original controlled failure and do not claim that error status was stored. Cancellation propagates through normal cleanup, rather than being converted into a success.
+Keep the former webhook storage error rules for this one meeting: after verified association, invalid/blank summary_content returns 400 and attempts transcript_status error; confirmed not-yet-available summary returns 503 and attempts error; filesystem/configuration/database failures return 500 and attempt error. Provider failures use controlled 403/502/504 as applicable and also attempt error after association. Roll back any failed status transaction before the separate error transaction. Failure to record error must not hide the original controlled failure or be reported as success. Preserve actual_time and meeting_zoom_uuid when retrieval fails.
 
-Files already replaced may remain after later failure. The database remains authoritative: a saved file alone is not received/ready. Do not roll back successful filesystem replacements or delete earlier copies. Later deliveries can overwrite the same paths and attempt the complete database update again. This also applies when a failed delivery overwrites a previously ready transcript or changes its status to error.
+A file replaced before a later status failure may remain. Do not roll it back or delete it. A later request can replace it and restore ready; a previously ready row can become error after a failed retry. Cancellation propagates rather than being translated into successful receipt; filesystem operations already running in a thread may finish after the request is cancelled. No cross-request file/database publication guarantee or cancellation rollback is added.
 
 ## Meeting resource error decisions still required before runtime work
 
-The fixed local API outcomes are specified above. Finalize the small endpoint-specific response mapping for missing meetings, invalid occurrence selections, insufficient Zoom permissions, and explicit access-token rejection before implementing Zoom resource calls. Do not infer a token rejection from every 400, 401, or 403, and do not apply the token-exchange invalid_grant table to meeting APIs. Keep the approved 403 authorization-required path, controlled 422 for a verified unavailable selection, 502 for unrecognized/unusable upstream responses, and 504 for timeouts.
+The fixed local API outcomes are specified above. Finalize the small endpoint-specific response mapping for missing meetings, invalid occurrence selections, insufficient Zoom permissions, and explicit access-token rejection before implementing Zoom resource calls. Include past-session lookup and confirmed missing/not-yet-available summary responses in that mapping; the manual summary-unavailable outcome is 503 after verified happened-state commit. Do not infer a token rejection from every 400, 401, or 403, and do not apply the token-exchange invalid_grant table to meeting APIs. Keep the approved 403 authorization-required path, controlled 422 for a verified unavailable selection, 502 for unrecognized/unusable upstream responses, and 504 for timeouts.
 
 ## HTTP responses and frontend behavior
 
@@ -391,16 +391,14 @@ The fixed local API outcomes are specified above. Finalize the small endpoint-sp
 | Connection saved | 204 | Empty body |
 | Meeting check succeeds | 200 | meetings candidates with Zoom title, scheduled start, number, API ID, and nullable occurrence ID |
 | Meeting registration commits | 201 | Internal meeting_id |
+| Manual session list | 200 | sessions with uuid, start_time, and end_time; empty list is valid |
+| Selected meeting transcript saved | 204 | Empty after file replacement and ready-status commit |
+| UUID, host, or registered Zoom number mismatch | 422 | Controlled validation failure before association |
+| Missing/non-string/blank summary_content after association | 400 | Attempt error status; retain UUID and actual_time |
+| Confirmed unavailable summary | 503 | Attempt error status; retain happened state for later manual retry |
+| Manual file/configuration/database failure | 500 | Controlled failure and best-effort error state |
 | No eligible match, invalid occurrence selection, or insufficient organization authority | 422 | Controlled selection/permission explanation |
 | Another pending registration in the organization uses the same Zoom number | 409 | Controlled duplicate-registration explanation |
-| Webhook endpoint validation | 200 | plainToken and encryptedToken protocol response |
-| Ended event committed, duplicate ended UUID, no pending ended match, or unrelated authenticated event | 204 | Empty body |
-| All matching transcript files saved and status update committed | 204 | Empty body |
-| Invalid webhook signature or expired timestamp | 401 | Controlled webhook authentication explanation |
-| Malformed event JSON or required fields | 400 | Controlled webhook validation explanation |
-| Missing/non-string/blank summary_content after UUID matching | 400 | Attempt error status for every selected meeting |
-| Summary UUID has no registered match | 503 | No arrival/state change; allow Zoom redelivery |
-| Webhook storage or database failure | 500 | Controlled failure; attempt transcript error where applicable |
 | Missing credentials, definitively rejected refresh token, or explicit resource access-token rejection | 403 | detail: Zoom authorization required. |
 | Invalid/expired authorization code | 422 | detail: Zoom authorization code is invalid or expired. |
 | Invalid callback | 422 | detail: Invalid Zoom authorization callback. |
@@ -430,10 +428,10 @@ Complete the request-logging conversion in [request_logging.md](request_logging.
 | 7 | API/configuration documentation and development verification | Contracts match implementation; Local Test completes through the iOS callback and backend token exchange without logging credentials |
 | 8 | Meeting schema and current meeting reads | UUID is nullable/nonunique; new registration IDs are stored; partial pending uniqueness uses org_id and meeting_zoom_number with actual_time null; existing has_happened derivation and read permissions remain intact |
 | 9 | Registration lookup helpers and check/add handlers | Paginated host list and recurring expansion select future entries; direct add verifies host, selection, title, fresh schedule/link, and current organization authority; duplicate races become 409 |
-| 10 | Signature-first webhook parser and both routes | Both validated HTTPS endpoints support their challenge, fixed 401/400/500 errors, and ignored-event 204 without frontend-envelope parsing or sensitive logs |
-| 11 | Ended-event database handling | One session updates all pending organizations by number in one transaction; completed rows and previously recorded UUIDs do not complete newer registrations |
-| 12 | Summary file loop and bulk status transaction | Every matching UUID row gets its own replaced Markdown file before one committed ready update; every delivery is processed; no match is 503; validation/write/database failures retain the approved status and error behavior |
-| 13 | Configuration/API/database documentation | Document six routes, per-user paid host eligibility, core-relative transcript directory, error responses, and accepted matching/replacement behavior without adding runtime workers or test history |
+| 10 | Manual past-session lookups and sessions route | Current Executive/Leader authority; connected host and stored number filter; actual UUID/start/end list without mutation |
+| 11 | Verified session association and summary request | Transcript route calls check_zoom_access, verifies selected UUID/host/number, commits happened state, then fetches summary by UUID |
+| 12 | Manual file replacement and status/error transaction | Only selected meeting is written; all transcript states permit retry; file precedes ready commit; failures preserve verified session association |
+| 13 | Configuration/API/database documentation | Document the six active routes, past-session scopes, paid host setup, core-relative transcript directory, and deprecated webhook design |
 
 Use existing pytest/pytest-asyncio and native PostgreSQL support for meaningful implementation checks. Use controlled generated token/code values and mocked httpx responses, never real credentials in fixtures. Verify transactional rollback of upsert plus shared update, shared deletion surviving the returned 403, and preserved credentials on provider failure. With two native database connections, verify that group refreshes wait for the existing transaction and exchange its replacement refresh token, deleted rows produce 403, unrelated identities do not block each other, and locks remain held during the mocked refresh call. Concurrent initial connection/reconnection remains an accepted limitation, not a guaranteed serialization case. Include boundary checks at more than, exactly, and less than one minute remaining. Check that explicit refresh exchanges even an unexpired or concurrently replaced token, using the latest refresh token under the lock. Assert that both access and refresh helpers return access_token and issuer_user_id together. Future resource callers must distinguish token rejection from permission and transport failures. Verify callback denial/encoding and metadata-only logging without codes or tokens. Real OAuth testing uses user-provisioned environment settings without displaying secrets. No tests are added by writing this plan.
 
@@ -441,13 +439,65 @@ Schema changes remain explicit through create.sql/psql; do not silently recreate
 
 ## Deferred work and known limitations
 
-Connection/reconnection before shared-row locking can invalidate remotely issued tokens; retain the accepted recovery through reauthorization and the earlier credential transaction rules. No runtime worker, queue, durable event/outbox table, token refresh scheduler, or token compensation is added.
+Manual listing and selection replace automatic event association and periodic polling. Session verification uses the connected caller's actual Zoom user ID and registered number; no exact recurring occurrence or scheduled-PMI mapping is inferred. The frontend chooses the intended actual session. Only the selected internal meeting ID is changed, even when other organizations share the number or UUID.
 
-Webhook association deliberately uses the next ended session for each pending organization's Zoom number. It can assign an unrelated or delayed session to a selected recurring occurrence or PMI appointment. Deleting or completing a registration releases that organization's pending number; other organizations remain independent. Already recorded UUID detection prevents ordinary duplicate ended notifications from completing a new registration, without adding a permanent event-history table.
+The verified session association commits before summary retrieval, so happened can be true while transcript_status is pending or error. No summary may have been generated. A later authorized manual request can retrieve or replace the transcript using the same API. File replacement and the status transaction remain separate: files can remain after failure, and overlapping requests have no guaranteed arrival ordering. Do not add a queue, recovery daemon, or filesystem rollback.
 
-Summary arrival may precede ended-event association; unmatched UUID returns 503 rather than recording arrival. Zoom redelivery can be exhausted. Every matching summary delivery overwrites current files/status without a freshness comparison; it can replace newer content with an older delivery. Files and PostgreSQL do not share a transaction, and files may remain after failure. Preserve these accepted limits instead of adding workers, recovery jobs, or filesystem rollback.
+Keep the accepted credential connection/reconnection limits. Later task/Ingenious-summary processing, artifact cleanup/retention, and publication remain deferred. Meeting resource error-response matching remains a prerequisite. Do not add live test history to these documents.
 
-A separate manual retry, downstream Ingenious summary/task processing, artifact cleanup/retention, and Zoom publication workflow remain deferred. Meeting API error-response matches remain the explicit prerequisite identified above. Do not include live test payloads, results, session identifiers, or test history in this plan.
+## Deprecated webhook design
+
+Retained for reference only. These functions and routes are not part of the active manual MVP, its route registration, configuration requirements, or implementation steps. Their all-UUID fan-out and number-based automatic association must not be applied to manual requests. The former IP-only addresses remain unverified against Zoom's domain-name requirement; free DNS, tunnels, and managed OAuth are deferred ideas.
+
+#### Deprecated: complete_zoom_meetings — core/utils/db/meetings.py
+
+- **Inputs:** connection; zoom_number; actual session uuid; actual start_time.
+- **Modifies:** Check whether meeting_zoom_uuid already records this session. If recorded, change nothing. Otherwise UPDATE all rows whose meeting_zoom_number matches and actual_time IS NULL, setting meeting_zoom_uuid and actual_time together. This changes the derived has_happened value to true. Do not restrict by org_id, registrant, host, API ID, or occurrence.
+- **Output:** Updated meeting IDs, or an empty list for an already recorded UUID or no pending match. Caller owns transaction completion and returns the same empty 204 for these outcomes.
+
+Use one caller-owned transaction for duplicate detection and the bulk update. Existing pending rows may be locked in meeting_id order and rechecked after waiting to avoid replacing an association completed by an overlapping delivery. Do not add an application guard, advisory lock, notice table, or missing-row reservation for this workflow.
+
+#### Deprecated: load_zoom_session_meetings — core/utils/db/meetings.py
+
+- **Inputs:** connection; actual session uuid.
+- **Modifies:** Read all rows matching meeting_zoom_uuid, ordered by meeting_id. Return every match regardless of actual_time or transcript_status.
+- **Output:** Meeting row dictionaries sufficient to identify each internal meeting_id. No organization permission filtering applies to this verified provider event.
+
+#### Deprecated: parse_zoom_webhook — core/utils/verify/verify.py
+
+- **Inputs:** Request; backend-supplied fixed operation name. Read ZOOM_WEBHOOK_SECRET_TOKEN from the environment.
+- **Modifies:** Read the original bytes once. Generate a request-local correlation ID and safe operation metadata. Verify x-zm-request-timestamp and x-zm-signature against an HMAC-SHA256 digest of the version, timestamp, and original body, with the v0 protocol prefix and constant-time comparison. Do not reserialize JSON for signature verification. Reject missing/malformed signature headers and expired timestamps with controlled 401; use a five-minute request-age boundary. Decode and validate the JSON object only after authentication.
+- **Output:** Verified event dictionary. Malformed JSON or missing required event fields returns controlled 400; missing server secret returns generic 500. No frontend user_id/args envelope, actor lookup, access-token request, or durable request record.
+
+Both routes use this parser and their own event-name/field validation. Only backend-selected operation names, request ID, arrival time, numeric response status, and exception class may enter webhook logs. Do not log raw bytes, parsed payloads, transcript text, signature headers, challenge values, secrets, or original provider content in exceptions. Translate expected parsing, filesystem, and database failures to controlled HTTP errors before the shared unexpected-error formatter can retain sensitive values.
+
+For endpoint.url_validation, require payload.plainToken as a nonempty string. Each handler returns HTTP 200 with plainToken and encryptedToken, where encryptedToken is the hexadecimal HMAC-SHA256 of plainToken using the webhook secret. This is the only ordinary protocol response that is not empty 204. The challenge does not access the database or write transcript files. See [Zoom webhook verification and validation](https://developers.zoom.us/docs/api/webhooks/).
+
+#### Deprecated: handle_zoom_end_meeting — POST /webhook/zoom/end_meeting
+
+- **Inputs:** Request only; verified meeting.ended event. Require payload.object.id as the Zoom number, uuid as a nonempty actual-session identifier, and start_time as a valid timezone-aware datetime. Accept Zoom's documented decimal string meeting-number representation and normalize to a positive bigint. Ignore host_id/end_time for matching and persistence.
+- **Modifies:** parse_zoom_webhook with fixed operation webhook/zoom/end_meeting. Handle the validation challenge; acknowledge unrelated authenticated event names without mutation. For meeting.ended, use complete_zoom_meetings in one database transaction to associate the session with all matching pending registrations. Do not call check_zoom_access or any Zoom meeting lookup.
+- **Output:** Empty HTTP 204 after commit for updates, already recorded UUIDs, or no pending match. Signature/timestamp errors return 401, malformed relevant fields 400, and database failures controlled 500. Never acknowledge a failed transaction as success.
+
+Match solely by Zoom number. Different organizations may have selected different occurrences or scheduled PMI entries. Accept that the next actual session can complete those pending rows regardless of scheduled time. Completed rows stay unchanged. Detect an already stored session UUID before it could complete a newer registration. New sessions after a restart have their own UUIDs and can complete newly added pending registrations. An unseen delayed event or unrelated session may still match; no time window or scheduled-occurrence reconstruction is added.
+
+#### Deprecated: handle_zoom_meeting_summary — POST /webhook/zoom/meeting_summary
+
+- **Inputs:** Request only; verified meeting.summary_completed event. Require payload.object.meeting_uuid as a nonempty session identifier. The content source is payload.object.summary_content, a nonblank string containing Markdown.
+- **Modifies:** parse_zoom_webhook with fixed operation webhook/zoom/meeting_summary. Handle the challenge and acknowledge unrelated authenticated events without mutation. Read all meeting IDs matching meeting_uuid through load_zoom_session_meetings. Apply no has_happened, transcript_status, host, organization, meeting-number, or occurrence filter. If none match, change nothing and return 503.
+- **Output:** Empty HTTP 204 only after every required file copy is replaced and all selected rows are committed as transcript_status ready. Use the failure handling below for all other outcomes. No tokens or summary text are returned.
+
+Read TRANSCRIPT_DIRECTORY from the environment and resolve a relative value against core/ derived from the source location, never the working directory. Missing/blank configuration is controlled 500; do not select a fallback directory or read .env. Preserve the configured directory's existing access model; do not expose it as a public static mount.
+
+After UUID matching, validate summary_content. Preserve its content, using whitespace stripping only to reject blank input. In the handler, use a for loop over the selected meeting IDs to write UTF-8 Markdown files named {meeting_id}.md directly under that directory. Use standard-library pathlib and temporary files plus atomic replacement within the target directory. Create the configured directory if needed. Do not add a per-meeting transcript-storage function, organization subdirectories, or raw-UUID paths.
+
+Finish every file write before opening the success write transaction. In one transaction, call set_zoom_transcript_status for all selected IDs with ready, check the affected count, and commit before returning. Do not set summary_status ready: that means later Ingenious summary generation and task processing, not Zoom content arrival.
+
+Every delivery is processed again, whether current transcript_status is pending, ready, or error. Do not compare summary modification times or skip duplicate notifications. Arrival order determines retained content. Each organization-owned meeting gets a separate physical copy, even when content and UUID are identical. Concurrent delivery ordering beyond the completed file/database sequence is not strengthened by a queue or application lock.
+
+After selecting the meeting IDs, validation, filesystem, and persistence failures attempt to mark every selected row transcript_status error in one separate transaction. Roll back any failed success transaction before attempting the error write. Missing/non-string/blank content returns controlled 400 after error recording; file/configuration/database/unexpected processing failures return controlled 500. If error recording also fails, preserve the original controlled failure and do not claim that error status was stored. Cancellation propagates through normal cleanup, rather than being converted into a success.
+
+Files already replaced may remain after later failure. The database remains authoritative: a saved file alone is not received/ready. Do not roll back successful filesystem replacements or delete earlier copies. Later deliveries can overwrite the same paths and attempt the complete database update again. This also applies when a failed delivery overwrites a previously ready transcript or changes its status to error.
 
 ## Excluded design choices
 
@@ -512,7 +562,7 @@ A separate manual retry, downstream Ingenious summary/task processing, artifact 
 - Decided to not enforce one pending Zoom number globally across organizations or across host/user identities.
 - Decided to not keep global meeting-UUID uniqueness or deduplicate transcript files across organizations.
 
-### Ended-meeting and summary webhooks
+### Deprecated ended-meeting and summary webhooks
 
 - Decided to not receive Zoom event notifications at /oauth/zoom/callback or /zoom/connect.
 - Decided to not use the earlier single /zoom/webhook route; the two chosen routes are /webhook/zoom/end_meeting and /webhook/zoom/meeting_summary.
@@ -541,6 +591,23 @@ A separate manual retry, downstream Ingenious summary/task processing, artifact 
 - Decided to not add a durable notice table, outgoing-work record, worker, or queue to these direct webhook handlers.
 - Decided to not mark the separate summary_status ready merely because Zoom's summary was stored as the transcript.
 - Decided to not record failure as a successful empty 204 or promise an error-status write when the database is unavailable.
+
+### Manual session selection and transcript retrieval
+
+- Decided to not implement or register the deprecated webhook routes, parser, subscriptions, or automatic ended-session association in the manual MVP.
+- Decided to not require a purchased domain, tunnel service, managed OAuth service, or webhook secret for these manual APIs.
+- Decided to not run periodic polling or a background synchronization worker.
+- Decided to not choose the newest or closest session automatically; the frontend supplies an explicitly selected actual UUID.
+- Decided to not accept a selected UUID without rechecking its host and Zoom number through Zoom's past-meeting details.
+- Decided to not use account_id in place of the caller's issuer_user_id or store an additional Zoom host-ID field.
+- Decided to not let ordinary members select sessions or retrieve/replace transcripts.
+- Decided to not mark a meeting happened during sessions listing or before verification in transcript retrieval.
+- Decided to not wait for successful summary storage before recording that a verified session happened.
+- Decided to not clear the verified UUID or actual time merely because summary retrieval or file storage fails.
+- Decided to not fan out a manual selection or transcript replacement to other meeting IDs, organizations, or rows sharing a UUID.
+- Decided to not skip manual requests because the transcript is already ready or error.
+- Decided to not roll back a completed file replacement when a later database status update fails.
+- Decided to not implement downstream task processing or mark the separate summary_status ready in this retrieval API.
 
 ### Logging and later pipeline work
 
