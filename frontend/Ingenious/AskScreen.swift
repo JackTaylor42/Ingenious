@@ -48,7 +48,7 @@ struct AskScreen: View {
     private func bubble(_ line: ChatLine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !line.text.isEmpty || line.failure == nil {
-                Text(line.text.isEmpty ? "Answering…" : line.text)
+                Text(line.text.isEmpty ? AttributedString("Answering…") : line.isQuestion ? AttributedString(line.text) : answer(line.text))
                     .font(.bodyRegular)
                     .foregroundStyle(line.text.isEmpty ? Color.textSecondary : Color.textPrimary)
                     .padding(.horizontal, 14)
@@ -58,5 +58,10 @@ struct AskScreen: View {
             }
             if let failure = line.failure { FailureLine(detail: failure) }
         }
+    }
+
+    // The agent writes Markdown emphasis; inline parsing keeps its own line breaks, and an unclosed marker mid-stream stays literal until it closes.
+    private func answer(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }
