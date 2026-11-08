@@ -559,6 +559,8 @@ final class AppModel {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // Tool rounds can leave the stream silent for most of the agent's 120-second budget, longer than the default 60-second idle limit.
+        request.timeoutInterval = 150
         request.httpBody = try JSONSerialization.data(withJSONObject: ["user_id": userID, "args": ["prompt": prompt]])
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
