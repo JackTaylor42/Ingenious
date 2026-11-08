@@ -74,12 +74,16 @@ All scripts load their environment through `source.sh`. The managed backend load
 
 ## API overview
 
-The backend exposes 31 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
+The backend exposes 35 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
 
 | Endpoint | Description | Success status |
 | --- | --- | --- |
 | `/oauth/zoom/callback` (GET) | Forward the authorization result to the fixed iOS callback URI. | 302 |
 | `/zoom/connect` | Connect the caller to their verified Zoom identity. | 204 |
+| `/zoom/meeting/check` | Find future scheduled Zoom meetings and occurrences. | 200 |
+| `/zoom/meeting/add` | Register a selected meeting in an organization. | 201 |
+| `/zoom/meeting/sessions` | List verified actual sessions from the past month. | 200 |
+| `/zoom/meeting/transcript` | Retrieve, retry, or replace the selected session's transcript. | 204 |
 | `/chat` | Send a prompt using the caller's saved conversation and stream the assistant's response. | 200 (SSE) |
 | `/organizations/read` | Read organization details and its people. | 200 |
 | `/organizations/list` | List organizations the caller belongs to. | 200 |
@@ -131,7 +135,7 @@ Use a Zoom user-managed General App with the confidential authorization-code flo
 
 Both launchers omit Granian access logging. Any ingress/proxy must also omit query strings and Location headers before live OAuth testing. Tokens are stored in user-owned Credentials rows; matching Zoom identities share one current token pair after committed changes. Backend operations use the internal `check_zoom_access`; there is no access-check, connection-status, disconnect, refresh-scheduler, or webhook endpoint.
 
-Existing databases use explicit SQL with writers stopped: review/run `core/db/convert_request_logging.sql` to preserve message ownership while discarding Requests, then review/run `core/db/add_zoom_credentials.sql` to add Credentials. Use `psql` with the configured application connection. These scripts run once against the old schema; they do not recreate the database, run at startup, or record migration history. Fresh setup remains `core/db/create.sql`.
+The current prototype setup reconstructs its database explicitly from core/db/create.sql through the existing delete/create SQL workflow. That file already declares Credentials and the Zoom meeting columns and pending-number index. Historical conversion/addition scripts are not required for this current setup. Reconstruction removes saved data and Zoom credentials; authorize again afterward. Startup never performs schema changes.
 
 ## Code-only Marketplace testing (user-approved extension)
 
@@ -140,3 +144,33 @@ GET /oauth/zoom/callback with a nonblank code and **no state parameter** now cal
 Set server-only ZOOM_TEST_USER_ID to an existing Ingenious integer user ID. There is no default. This server explicitly uses **1**, configured by /etc/systemd/system/ingenious.service.d/zoom-marketplace-test.conf. This setting is independent of Zoom credentials and does not modify the credential file. Each successful Marketplace authorization replaces that Ingenious test user's Zoom connection; separate testers do not get separate Ingenious ownership through this branch. Missing/malformed/out-of-range configuration returns generic 500; an unknown configured user returns 422 before any Zoom exchange. Remove the setting to disable successful code-only testing.
 
 Callbacks **containing state** keep the original iOS redirect flow. Empty state, repeated protocol fields, code/error mixtures, and denial without state remain 422. Do not add a fabricated state to a Marketplace callback. Start a fresh Marketplace authorization attempt; the new branch exchanges its newly issued code directly. Existing code/refresh OAuth error classification and metadata-only logging remain unchanged.
+
+
+## Manual Zoom workflow
+
+Connection/access, meeting registration, manual session listing, and guarded transcript retrieval are implemented. Deployment requires the current create.sql schema; startup never updates an existing database. No webhook route or polling worker is registered.
+
+| Route | Input in args | Success |
+| --- | --- | --- |
+| /zoom/meeting/check | zoom_number | 200 with future scheduled candidates |
+| /zoom/meeting/add | org_id, meeting_visibility, title, zoom_number, api_meeting_id, optional occurrence_id | 201 with internal meeting_id |
+| /zoom/meeting/sessions | meeting_id | 200 with actual uuid/start_time/end_time candidates from the past month |
+| /zoom/meeting/transcript | meeting_id, uuid | 204 after summary content is saved as the transcript |
+
+All use the existing user_id envelope. Manual routes derive org_id from the internal meeting ID and require Executive/Leader authority. Transcript retrieval checks summary_status alongside access and rejects ready with 409. A separate process-local meeting guard prevents overlapping retrieval for the same internal meeting; it does not block chat.
+
+After checking Zoom access and verifying the selected session's host and number, reject with 409 if a different internal meeting in the same organization already uses that UUID, regardless of its artifact statuses. Check under the existing short organization lock before committing the UUID, actual start, and transcript_status pending. Retries on the same internal meeting and reuse across organizations remain allowed. Release the organization lock before fetching the summary. Save summary_content to core-relative TRANSCRIPT_DIRECTORY/{meeting_id}.md, then commit ready. Failures preserve the happened state and attempt error status. Only that internal meeting changes; already generated Ingenious summaries/tasks are protected by the summary_status ready rejection.
+
+The manual workflow additionally needs user-level meeting:read:list_meetings, meeting:read:meeting, meeting:read:list_past_instances, meeting:read:past_meeting, and meeting:read:summary; users reauthorize after scope changes. The host needs an assigned paid license and actual summarization started manually or automatically. Participants may be Basic users. Use the complete [API contracts](API%20usage.md), [design decisions](implementation/zoom_description.md), and [implementation plan](implementation/zoom.md) for the complete contracts.
+
+Meeting-resource HTTP 401 becomes authorization-required 403. Missing meeting/session or invalid occurrence becomes 422 with Zoom meeting is unavailable.; missing summary after verification becomes 422 with Zoom summary is unavailable. Other failures use fixed step-specific 502 or timeout 504. Do not inspect numeric Zoom resource codes or forward provider error text. Token exchange retains its own implemented classification.
+
+## Excluded Zoom choices
+
+- Decided to not implement the retained deprecated webhook design, periodic polling, or automatic session selection in this MVP.
+- Decided to not require a purchased domain or select the deferred free-DNS/tunnel/managed-OAuth ideas for manual retrieval.
+- Decided to not add frontend org_id to manual requests or expose the current selected UUID in normal reads.
+- Decided to not assign an actual UUID to another internal meeting in the same organization.
+- Decided to not replace processed meetings, fan out transcript changes to other organizations, or allow same-meeting concurrent retrieval.
+- Decided to not add downstream processing, distributed guards, legacy-data conversion, or a separate schema-update program.
+- Deployment and test results are recorded separately in test/validation.md; the full exclusion list remains at the end of the Zoom design document.

@@ -1,5 +1,7 @@
 # Server and chat implementation
 
+Current Zoom scope: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern the planned registration/manual retrieval extension. Manual sessions/transcript derive organization from internal meeting_id, use a separate meeting guard for retrieval, and reject already processed summaries. Webhooks remain deprecated; existing Information/chat endpoints and their own response fields/guards remain unchanged. Current database setup reconstructs from create.sql instead of requiring the historical conversion steps below.
+
 The [request parsing and logging plan](request_logging.md) is implemented: parse_api_request generates string correlation/guard IDs, logs safe metadata, and gives Messages direct user ownership. [Zoom](zoom.md) extends lifespan with a shared HTTP client and adds callback/connection routes; provider execution remains unchanged.
 
 ## Scope and authority

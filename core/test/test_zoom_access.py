@@ -107,9 +107,9 @@ async def test_other_users_locked_row_is_not_callers_identity(monkeypatch):
 
 @pytest.mark.parametrize('status,payload,expected,removed', [
     pytest.param(400, {'error':'invalid_grant'}, 403, True, id='invalid-grant-deletes'),
-    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token!'}, 403, True, id='legacy-rejection-deletes'),
-    pytest.param(401, {'error':'invalid_request','reason':'different'}, 500, False, id='request-error-preserves'),
-    pytest.param(400, {'error':'invalid_scope'}, 500, False, id='scope-error-preserves'),
+    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token!'}, 502, False, id='legacy-response-preserves'),
+    pytest.param(401, {'error':'invalid_request','reason':'different'}, 502, False, id='request-error-preserves'),
+    pytest.param(400, {'error':'invalid_scope'}, 502, False, id='scope-error-preserves'),
     pytest.param(400, {'code':4711}, 502, False, id='numeric-scope-preserves'),
     pytest.param(400, {'code':4737}, 502, False, id='numeric-authentication-preserves'),
     pytest.param(503, {'error':'invalid_grant'}, 502, False, id='outage-preserves'),
@@ -154,3 +154,17 @@ async def test_explicit_refresh_uses_current_pair_even_after_replacement(monkeyp
     assert result==dict(access_token=update.await_args.args[-1]['access_token'],issuer_user_id='shared')
     lock.assert_awaited_once()
     delete.assert_not_awaited()
+
+
+async def test_direct_refresh_missing_credentials_stops_before_lock_or_http(monkeypatch):
+    module=load('utils.zoom.zoom');db=database()
+    read=AsyncMock(return_value=None);lock=AsyncMock();exchange=AsyncMock()
+    bind(monkeypatch,module,'load_credential',read)
+    bind(monkeypatch,module,'lock_issuer_credentials',lock)
+    bind(monkeypatch,module,'_exchange_zoom_refresh_token',exchange)
+    with pytest.raises(HTTPException) as error:
+        await module.refresh_zoom_tokens(db,object(),7)
+    assert error.value.status_code==403 and error.value.detail=='Zoom authorization required.'
+    read.assert_awaited_once_with(db,7,'zoom')
+    lock.assert_not_awaited();exchange.assert_not_awaited()
+    assert db.events==['lease_enter','commit','lease_exit']

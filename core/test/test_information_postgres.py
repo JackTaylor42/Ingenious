@@ -13,14 +13,15 @@ pytestmark=[pytest.mark.database,pytest.mark.integration]
 
 
 async def add_meeting(p,org,**changes):
-    row=dict(meeting_title='Meeting',meeting_zoom_uuid=uuid.uuid4().hex,meeting_zoom_number=98765432101,
+    p.meeting_number=getattr(p,'meeting_number',98765432100)+1
+    row=dict(meeting_title='Meeting',meeting_zoom_uuid=None,meeting_zoom_number=p.meeting_number,
              meeting_zoom_link='https://example.invalid/meeting',scheduled_time=NOW,actual_time=None,
-             meeting_visibility='all',org_id=org,user_id=p.user,transcript_status='pending',summary_status='pending')|changes
+             meeting_visibility='all',org_id=org,user_id=p.user,transcript_status='pending',summary_status='pending',api_meeting_id=p.meeting_number,zoom_occurrence_id=None)|changes
     async with p.pool.connection() as c:
         result=await (await c.execute(
           'INSERT INTO meetings (meeting_title,meeting_zoom_uuid,meeting_zoom_number,meeting_zoom_link,scheduled_time,'
-          'actual_time,meeting_visibility,org_id,user_id,transcript_status,summary_status) '
-          'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING meeting_id',tuple(row.values()))).fetchone()
+          'actual_time,meeting_visibility,org_id,user_id,transcript_status,summary_status,api_meeting_id,zoom_occurrence_id) '
+          'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING meeting_id',tuple(row.values()))).fetchone()
     return result['meeting_id']
 
 
@@ -159,7 +160,7 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
         assert rows[1]['meeting_time']==NOW+timedelta(days=3)
         assert rows[-1]['registered_by']==dict(user_id=registrant,user_name=None,first_name=None,last_name=None)
         assert rows[1]['transcript_status']=='ready' and rows[1]['summary_status']=='error'
-        assert rows[0]['meeting_zoom_number']==98765432101
+        assert rows[0]['meeting_zoom_number']==98765432103
         assert not {'user_id','user_name','first_name','last_name'} & rows[0].keys()
         assert await meetings.load_organization_meetings(c,org,-1)==[]
         assert [r['meeting_id'] for r in await meetings.load_organization_meetings(c,org,second)]==[second]

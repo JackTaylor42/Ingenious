@@ -29,3 +29,40 @@ async def delete_meeting(connection, meeting_id):
     """Delete a meeting while retaining historical task source IDs."""
     cursor = await connection.execute('DELETE FROM meetings WHERE meeting_id = %s', (meeting_id,))
     return cursor.rowcount
+
+
+async def load_zoom_meeting(connection, meeting_id):
+    cursor = await connection.execute('SELECT * FROM meetings WHERE meeting_id = %s', (meeting_id,))
+    return await cursor.fetchone()
+
+
+async def insert_zoom_meeting(connection, org_id, user_id, title, meeting_visibility, zoom_number,
+                              api_meeting_id, occurrence_id, scheduled_time, join_url):
+    cursor = await connection.execute(
+        'INSERT INTO meetings (org_id, user_id, meeting_title, meeting_visibility, meeting_zoom_number, '
+        'api_meeting_id, zoom_occurrence_id, scheduled_time, meeting_zoom_link) '
+        'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING meeting_id',
+        (org_id, user_id, title, meeting_visibility, zoom_number, api_meeting_id, occurrence_id, scheduled_time, join_url),
+    )
+    return (await cursor.fetchone())['meeting_id']
+
+
+async def associate_zoom_meeting_session(connection, org_id, meeting_id, uuid, start_time):
+    cursor = await connection.execute(
+        'SELECT meeting_id FROM meetings WHERE org_id = %s AND meeting_zoom_uuid = %s AND meeting_id <> %s LIMIT 1',
+        (org_id, uuid, meeting_id),
+    )
+    if await cursor.fetchone() is not None:
+        return None
+    cursor = await connection.execute(
+        "UPDATE meetings SET meeting_zoom_uuid = %s, actual_time = %s, transcript_status = 'pending' "
+        'WHERE org_id = %s AND meeting_id = %s', (uuid, start_time, org_id, meeting_id),
+    )
+    return cursor.rowcount
+
+
+async def set_zoom_transcript_status(connection, meeting_ids, status):
+    cursor = await connection.execute(
+        'UPDATE meetings SET transcript_status = %s WHERE meeting_id = ANY(%s::integer[])', (status, meeting_ids),
+    )
+    return cursor.rowcount

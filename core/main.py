@@ -22,7 +22,8 @@ from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_t
 from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility,
                               handle_change_meeting_visibility, handle_delete_meeting)
 from handlers.users import handle_delete_user
-from handlers.zoom import handle_zoom_callback, handle_connect_zoom
+from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
+                           handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
 from utils.harness.runners import load_runners
 
 
@@ -46,6 +47,7 @@ async def lifespan(app):
         app.state.pool = pool
         app.state.runners = runners
         app.state.guards = {}
+        app.state.meeting_guards = {}
         yield
 
 
@@ -82,6 +84,10 @@ async def handle_unexpected_error(request, call_next):
 
 app.add_api_route('/oauth/zoom/callback', handle_zoom_callback, methods=['GET'], status_code=302)
 app.add_api_route('/zoom/connect', handle_connect_zoom, methods=['POST'], status_code=204)
+app.add_api_route('/zoom/meeting/check', handle_check_zoom_meeting, methods=['POST'], status_code=200)
+app.add_api_route('/zoom/meeting/add', handle_add_zoom_meeting, methods=['POST'], status_code=201)
+app.add_api_route('/zoom/meeting/sessions', handle_zoom_meeting_sessions, methods=['POST'], status_code=200)
+app.add_api_route('/zoom/meeting/transcript', handle_zoom_meeting_transcript, methods=['POST'], status_code=204)
 app.add_api_route('/chat', handle_chat, methods=['POST'])
 app.add_api_route('/organizations/read', handle_read_organization, methods=['POST'], status_code=200)
 app.add_api_route('/organizations/list', handle_list_organizations, methods=['POST'], status_code=200)

@@ -6,7 +6,7 @@ The suite has three implementation stages:
 | --- | --- | --- |
 | Server and Chat | [plan.md](plan.md) | Default suite; implemented runtime |
 | Information | [information.md](information.md) | Enable through `--information-step 1` to `--information-step 12` |
-| Zoom connection/access | [zoom.md](zoom.md) | Enable through `--zoom-step 1` to `--zoom-step 6` |
+| Zoom connection/access and meeting contracts | [zoom.md](zoom.md) | All runtime stages through 12 are implemented and selected through `--zoom-step 12` |
 
 Information tests follow the 12 implementation steps in the design document. Each step includes unit tests for its functions and integration tests once their dependencies exist. Earlier steps remain selected as later ones are enabled. Missing selected functions fail; future steps are explicitly deselected. The default preserves the Server and Chat regression suite while Information is implemented.
 
@@ -16,7 +16,7 @@ Run from the repository root using the existing environment:
 - Both stages through Information step 5: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 5 -q`
 - All unit cases: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 -m "not integration" -q`
 - Integration cases: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 -m integration --database -q`
-- Full coverage: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 --database --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing`
+- Full coverage: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 --zoom-step 12 --database --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing`
 
 Native database tests use only an explicitly supplied dedicated `TEST_DATABASE_DSN`. Without `--database` they skip. The direct pytest commands above require the selected test schema to be initialized already; the workflow below prepares a fresh schema from the current SQL before running them. Offline tests prohibit external network connections and require no credentials. Pytest fixtures never create a database, replace an existing schema, install dependencies, or call a live model provider.
 

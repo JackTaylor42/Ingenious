@@ -10,8 +10,8 @@ from support import Database, state
 
 
 def pytest_addoption(parser):
-    parser.addoption('--zoom-step', type=int, choices=range(7), default=0,
-                     help='Include Zoom connection contracts through step 1–6')
+    parser.addoption('--zoom-step', type=int, choices=range(13), default=0,
+                     help='Include Zoom contracts through implementation step 1–12 (all implemented)')
     parser.addoption('--database', action='store_true', help='Use dedicated TEST_DATABASE_DSN')
     parser.addoption('--information-step', type=int, choices=range(13), default=0,
                      help='Include Information contracts through implementation step 1–12 (default: Server and Chat only)')

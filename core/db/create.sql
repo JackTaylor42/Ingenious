@@ -72,13 +72,15 @@ CREATE TABLE messages (
     CHECK (error OR err_msg IS NULL)
 );
 
--- A Zoom instance is unique across organizations; reused rooms remain valid.
+-- DEPRECATED: A Zoom instance is unique across organizations; reused rooms remain valid.
 CREATE TABLE meetings (
     meeting_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     meeting_title text NOT NULL,
     -- Zoom instance identity remains independent of the supplied title.
-    meeting_zoom_uuid text NOT NULL UNIQUE,
+    meeting_zoom_uuid text,
     meeting_zoom_number bigint NOT NULL,
+    api_meeting_id bigint NOT NULL,
+    zoom_occurrence_id text,
     -- Join links and room numbers may recur across separate meeting instances.
     meeting_zoom_link text NOT NULL,
     scheduled_time timestamptz NOT NULL,
@@ -93,6 +95,9 @@ CREATE TABLE meetings (
     user_id integer NOT NULL,
     meeting_registered_time timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE UNIQUE INDEX meetings_pending_org_zoom_number_unique
+    ON meetings (org_id, meeting_zoom_number) WHERE actual_time IS NULL;
 
 -- DEPRECATED: Tasks keep stable ownership and visibility; changing state lives in snapshots.
 -- Stable task ownership survives revisions, including changes in visibility.

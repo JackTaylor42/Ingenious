@@ -2,11 +2,13 @@
 
 ## Scope and authority
 
-Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, verifies the existing caller, and logs safe request metadata. Keep conversation messages as permanent user-owned history. Zoom webhook requests will use a separate parser and logging workflow because they do not carry the frontend user_id/args envelope.
+Implementation status: logging-only parsing and direct user-owned Messages are already implemented. Historical conversion instructions below describe the original transition; current prototype setup reconstructs the database directly from create.sql. The planned manual Zoom endpoints reuse this completed foundation.
+
+Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, verifies the existing caller, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
 
 This user-approved design supersedes the Request table, Request-before-guard ordering, database-generated request IDs, and original-args audit requirements in [database.md](database.md), [server_chat.md](server_chat.md), [information.md](information.md), [information_description.md](information_description.md), and the project instructions. It also supersedes the earlier Zoom-only empty-args audit exception. Other chat, organization, meeting, task, and Zoom connection decisions remain in effect.
 
-This plan changes documentation only. Runtime code, database setup, existing databases, tests, and deployed logging remain unchanged until implementation. No database is recreated or altered as part of writing the plan.
+The parser/message changes below are implemented. This document update does not alter runtime code or reconstruct a database. Adding the planned manual Zoom APIs reuses this foundation.
 
 ## Folder and function ownership
 
@@ -20,7 +22,7 @@ This plan changes documentation only. Runtime code, database setup, existing dat
 | core/handlers/organizations.py, members.py, meetings.py, tasks.py, users.py | Rename parser imports/calls; retain existing action transactions, permissions, and account-deletion coordination |
 | core/main.py | Retain shared error formatting and request_id metadata; no request database writer, request logging middleware, or completion logger |
 | core/db/create.sql | Remove requests; replace Messages.request_id with user_id and the matching direct-user index |
-| core/implementation/zoom.md | Apply logging-only parsing to POST /zoom/connect; retain distinct callback and future webhook handling |
+| core/implementation/zoom.md | Apply logging-only parsing to all active frontend Zoom APIs; retain the distinct callback and deprecated webhook reference |
 | core/API usage.md, core/README.md | Update request persistence and account-deletion descriptions when implementation is complete |
 | core/test/ | Update existing parser, message ownership, chat guard, account deletion, SQL, and integration expectations during implementation |
 
@@ -74,7 +76,7 @@ Parse the common frontend request and log safe metadata before the action.
 
 All current frontend handlers adopt the new name and retain the same two input arguments. No compatibility alias, second frontend parser, or extra audit flag is needed. The Zoom code remains available in memory for token exchange but is never included in logging metadata. There is no Zoom-specific empty request_args record anymore.
 
-### parse_zoom_webhook — future webhook support
+### Deprecated reference: parse_zoom_webhook — future webhook support
 
 This function belongs to the later webhook implementation and is not implemented by the connection/access milestone.
 
@@ -82,9 +84,9 @@ This function belongs to the later webhook implementation and is not implemented
 - **Modifies:** Verify the Zoom signature and timestamp against raw bytes before decoding, trusting event metadata, logging accepted-event information, or executing an action. After verification, parse the event envelope and attach a locally generated correlation ID for safe diagnostics. Log a fixed webhook operation and allowlisted event name with correlation ID; do not log the payload, download URLs, signed content, secrets, or arbitrary event text. Recognize signature rejection through controlled fixed diagnostics, not raw header/body output.
 - **Output:** Validated event data for the future handler, or controlled verification/parsing failure. Do not call parse_api_request, require a frontend user_id, create a Requests row, or save chat messages.
 
-The eventual placement and complete event contract belong to the webhook plan. It is intentionally a different function because signature verification and the payload shape differ. It does not establish a separate logger subsystem or duplicate HTTP error formatter.
+This signature-first parser is deprecated reference, not an active manual-MVP implementation requirement. Manual sessions/transcript use parse_api_request with fixed operation names and the existing formatter. The retained webhook contract does not establish a separate logger subsystem.
 
-Removing generic Requests does not remove the broader project's specified webhook notice/outbox transaction, idempotency keys, or acknowledgement behavior. Those future domain records are not generic API audit rows. Zoom's endpoint-validation challenge also remains part of that later design.
+The user-approved manual Zoom design supersedes notice/outbox and event acknowledgement requirements for the current MVP: there is no webhook ingestion, queue, or durable event table to implement. Those broader pipeline requirements and endpoint-validation behavior remain relevant only to separately revived webhook/worker work. They do not apply to frontend-triggered manual retrieval.
 
 ### OAuth callback logging
 
@@ -111,11 +113,11 @@ lock_user and release_user keep their existing ownership comparison and cleanup 
 
 Retain the existing per-user guard coordination, sorted organization locks, leadership rejection, and assignment cleanup. Use the generated request ID as guard owner. Delete the user last in the action transaction; direct foreign keys cascade messages and credentials. No Request cleanup remains. The existing chat existence recheck after guard acquisition continues to prevent generation for a successfully deleted user.
 
-## Existing-database conversion
+## Historical existing-database conversion
 
-The implementation must update fresh create.sql and separately prepare an explicit, reviewable SQL conversion for an existing database. Do not drop Requests before preserving message ownership and do not recreate the database to apply this change.
+This section records the original history-preserving transition. It is retained as historical reference, not an instruction for current setup. The approved prototype setup now reconstructs the database explicitly from create.sql; no new conversion or backfill is required for Zoom.
 
-For an existing database, stop writers and perform the conversion in one transaction:
+The original conversion stopped writers and performed these steps in one transaction:
 
 1. Verify every message resolves to an existing Request and User and that message-bearing Requests belong to chat. Stop on inconsistent ownership rather than deleting or silently admitting unexpected records into history.
 2. Add Messages.user_id, backfill it from Requests.user_id, and verify row counts and ownership before and after the backfill. Add NOT NULL and the direct users foreign key with ON DELETE CASCADE.
@@ -123,23 +125,32 @@ For an existing database, stop writers and perform the conversion in one transac
 4. Drop requests and its own index without an indiscriminate DROP CASCADE. Confirm no other schema object still depends on it, then commit.
 5. Deploy the matching runtime and start writers again. Verify that existing chat history loads and newly saved messages receive direct ownership.
 
-Dropping Requests deliberately discards stored API arguments and request history after message ownership is preserved. Do not export those sensitive args into logs or create a replacement archive as part of the conversion. No existing database is changed until implementation and explicit execution of this conversion.
+Dropping Requests deliberately discards stored API arguments and request history after message ownership is preserved. Do not export those sensitive args into logs or create a replacement archive as part of the conversion. No existing database is changed by updating this document.
 
-## Implementation order and verification
+## Completed implementation order and verification
 
 | Step | Work | Completion condition |
 | --- | --- | --- |
-| 1 | Fresh schema and reviewed existing-database conversion | Messages have direct owners; no Requests definition or request indexes remain; history can be preserved without recreating the database |
+| 1 | Fresh schema and original history-preserving conversion | Messages have direct owners; no Requests definition or request indexes remain; current setup uses create.sql directly |
 | 2 | Message SQL helpers and removal of save_request | Reads/writes use user_id; no production import of the removed audit writer remains |
 | 3 | parse_api_request and call-site rename | All frontend callers use the same envelope/user checks and metadata-only logging; malformed requests still have local correlation IDs |
 | 4 | Chat message saves and guard identity | Generated IDs protect guard ownership and current-message selection; message_id alone determines conversation order |
 | 5 | Information/account and Zoom plan integration | Domain transactions stay independent of logs; user deletion cascades messages; Zoom codes remain excluded from diagnostics |
 | 6 | Existing test expectations and usage documentation | Tests and API documentation reflect logging-only requests, direct ownership, and removed JSONB-audit-only failures |
 
-During implementation, update existing tests rather than preserving obsolete Request fixtures. Verify user isolation, direct cascade deletion, ordered history, rejected/busy calls producing no messages, guard ownership and reuse, initial-input persistence after failure, final-batch rollback, generated correlation IDs on malformed requests, and absence of prompt/code/token canaries in accepted-request logs. Cover conversion with representative existing history and verify unchanged message IDs/payloads. Check native database cases in the existing dedicated test workflow; do not claim skipped integration cases passed.
+Existing tests were updated rather than preserving obsolete Request fixtures. Verify user isolation, direct cascade deletion, ordered history, rejected/busy calls producing no messages, guard ownership and reuse, initial-input persistence after failure, final-batch rollback, generated correlation IDs on malformed requests, and absence of prompt/code/token canaries in accepted-request logs. The original conversion checks covered representative existing history and unchanged message IDs/payloads; they are not work to repeat for manual Zoom. Check native database cases in the existing dedicated test workflow; do not claim skipped integration cases passed.
 
 ## Scope boundaries
 
-No runtime or schema changes are performed by writing this plan. Do not edit archived descriptions or historical validation reports to imply that past runs used this design. The older test plans describe current pre-change behavior until their assertions are updated during implementation.
+No runtime or schema changes are performed by writing this plan. Do not edit archived descriptions or historical validation reports to imply that past runs used this design. Historical validation reports retain their original dates and results; current test contracts use logging-only parsing and direct message ownership.
 
 No new request ID header, frontend response field, request logging endpoint, log ingestion service, request outcome table, message grouping column, retention system, distributed chat guard, or webhook runtime is introduced. UUIDs are local correlation/guard identifiers, not a new database primary-key scheme. Existing controlled HTTP/SSE errors and user-owned conversation semantics remain required.
+
+
+## Current Zoom scope and exclusions
+
+The manual APIs and separate meeting retrieval guard are specified in [zoom.md](zoom.md). They log fixed operation/correlation metadata through the existing parser and formatter, never UUID-bearing provider bodies, transcript text, tokens, or secrets. The meeting guard is independent of chat guard ownership.
+
+- Decided to not add Requests persistence or a separate logger subsystem for manual Zoom requests.
+- Decided to not implement the deprecated webhook parser, notice/outbox records, or signature logging for the manual MVP.
+- Decided to not repeat completed parser/message conversion work when adding manual Zoom APIs.

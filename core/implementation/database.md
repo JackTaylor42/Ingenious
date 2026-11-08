@@ -1,6 +1,6 @@
 # Database implementation
 
-The [request parsing and logging plan](request_logging.md) and [Zoom plan](zoom.md) are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. Existing databases use explicit conversion/addition SQL; startup never applies schema changes.
+Request logging and Zoom connection/access are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. core/db/create.sql also declares the meeting schema for the current [Zoom plan](zoom.md); registration and guarded manual retrieval are implemented. The prototype database is reconstructed explicitly from that file rather than converted from legacy meeting rows; startup never applies schema changes.
 
 ## Scope and authority
 
@@ -18,7 +18,7 @@ Paths are relative to the repository root. Runtime Python files live under core/
 | core/db/delete.sql | Drop the named application database from a maintenance connection; fail if connections remain |
 | core/utils/db/users.py | Existing-user checks and account SQL |
 | core/utils/db/credentials.py | Credential reads, ordered group locks, upsert, shared update/deletion |
-| core/db/convert_request_logging.sql | Explicit one-time conversion of old request-linked chat ownership |
+| core/db/convert_request_logging.sql | Historical one-time conversion of old request-linked chat ownership; not required by current fresh setup |
 | core/db/add_zoom_credentials.sql | Explicit additive Credentials setup for an existing database |
 | core/utils/db/harness_db.py | Conversation reads and ordered prepared-row writes using caller-owned connections |
 | core/archive/db_description.md | Database behavioral contracts |
@@ -109,8 +109,10 @@ Successful messages have NULL err_msg. Error messages may lack an explanation. J
 | --- | --- | --- |
 | meeting_id | integer | Identity primary key |
 | meeting_title | text | No default or declared length limit; empty text allowed |
-| meeting_zoom_uuid | text | Globally UNIQUE Zoom instance identifier |
-| meeting_zoom_number | bigint | Not unique |
+| meeting_zoom_uuid | text, nullable | Actual selected Zoom session UUID; not globally unique |
+| meeting_zoom_number | bigint | Recognizable Zoom number, including PMI when used |
+| api_meeting_id | bigint | Required Zoom scheduled-entry identifier |
+| zoom_occurrence_id | text, nullable | Selected scheduled recurring occurrence; preserve as a string |
 | meeting_zoom_link | text | Not unique |
 | scheduled_time | timestamptz | Supplied explicitly |
 | actual_time | timestamptz, nullable | Actual Zoom start time |
@@ -120,6 +122,10 @@ Successful messages have NULL err_msg. Error messages may lack an explanation. J
 | org_id | integer | References organizations.org_id ON DELETE CASCADE |
 | user_id | integer | Historical registrant ID; no foreign key |
 | meeting_registered_time | timestamptz | DEFAULT CURRENT_TIMESTAMP |
+
+has_happened remains derived from actual_time IS NOT NULL. The partial unique index meetings_pending_org_zoom_number_unique permits at most one row per (org_id, meeting_zoom_number) while actual_time IS NULL. Completed meetings and registrations in separate organizations do not conflict with that rule. No UUID-only index or legacy-conversion code is added.
+
+For manual retrieval, load organization identity and summary_status alongside meeting access; reject summary_status ready before changing the association/file. In the short association transaction, acquire the existing organization row lock and check for another meeting with the same org_id and actual UUID, excluding the selected meeting_id and without filtering by file statuses. Reject a match with 409 and Zoom session is already assigned to another meeting in this organization. without mutations. Retries on the same meeting and reuse across organizations remain allowed. After this check succeeds, save the verified meeting_zoom_uuid, actual_time, and transcript_status pending in that transaction. Release the organization lock before summary retrieval or file writing. After saving its file, commit ready, or attempt error on failure. A separate process-local meeting guard owns the whole retrieval; it does not require a persistent database lock or new table. Manual APIs derive org_id from the internal meeting ID rather than requiring it from the frontend.
 
 The file statuses are independent, including summary ready while transcript is not ready. For transcript_status, ready means the transcript file was saved and is available. For summary_status, ready means both summary generation and task processing are complete; file availability alone is insufficient. error means the corresponding download or processing failed. There are no cross-column transition constraints or retry/error-detail fields.
 
@@ -202,7 +208,7 @@ The five credential SQL helpers take caller-owned connections and never commit o
 
 These contracts govern future consumers; meeting/task runtime code is outside the chat milestone.
 
-- One meeting row represents one actual Zoom instance. Registration verifies the authenticated registrant is its host and validates organization and visibility. Advance registration and recurring-instance binding are deferred; reused rooms and links remain allowed.
+- One meeting row starts as an upcoming registration with a nullable actual UUID. The Zoom add API verifies the connected host, organization authority, visibility, and selected scheduled entry. Manual retrieval later associates a verified actual session; it does not infer an exact scheduled PMI appointment or recurring occurrence from that session. Reused numbers and links remain allowed under the pending organization/number rule.
 - Display meeting time with COALESCE(actual_time, scheduled_time). Derive transcript filenames from meeting_id rather than storing them.
 - Current task state is the highest task_history_id for that task. Select the latest snapshot before filtering visibility or assignees. Its visibility governs the whole task, all older history, and related chunks; older public snapshots cannot provide a fallback. Tasks without history have no effective visibility and are excluded from visibility-filtered reads.
 - Compare incoming meeting actual_time with the current snapshot's task_history_ts. Skip the update if the snapshot is newer; otherwise append a full snapshot subject to source uniqueness. A task without history has no prior cutoff. Missing actual_time has no scheduled_time fallback for this comparison.
@@ -233,3 +239,13 @@ Creation fails if the database already exists. Schema failure may leave the newl
 - Foreign keys that erase historical registrants, editors, assignees, or source meeting IDs; unique task names, meeting room numbers, or join links.
 - A Leader enum/flag, nullable or placeholder leaders, nonmember/Member leaders, duplicate indexes, and new common database helpers without callers.
 - Stream, timeout, queue, fallback-candidate, or SSE bookkeeping in the schema. Transient queue items are never stored as Messages.
+
+
+## Current Zoom setup and exclusions
+
+The completed connection/access foundation and fresh-schema source are distinguished from the pending registration/manual runtime in [zoom.md](zoom.md). The complete decisions and excluded alternatives are in [zoom_description.md](zoom_description.md). Current setup uses explicit database reconstruction through create.sql; old transition scripts are historical, not an extra prerequisite.
+
+- Decided to not add a stored has_happened Boolean; derive it from actual_time.
+- Decided to not add global UUID uniqueness, an unused UUID-only index, a host-ID column, or a durable meeting-guard table.
+- Decided to not add legacy UUID conversion, identifier backfill, conflict-repair code, or migrations for this prototype reconstruction.
+- Decided to not allow two different internal meetings in one organization to share an assigned actual UUID; check under the existing organization lock rather than adding a new schema constraint.

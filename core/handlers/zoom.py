@@ -3,12 +3,22 @@
 import logging
 import os
 import uuid
+import asyncio
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlencode
 from fastapi import HTTPException, Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
+from psycopg.errors import UniqueViolation
 from utils.verify.verify import parse_api_request
-from utils.zoom.zoom import connect_zoom
+from utils.zoom.zoom import (connect_zoom, check_zoom_access, load_zoom_meeting_candidates,
+                             load_zoom_registration_meeting, load_zoom_past_session,
+                             load_zoom_past_sessions, load_zoom_meeting_summary)
 from utils.db.users import check_user
+from utils.db.members import list_member_positions
+from utils.db.organizations import lock_organization
+from utils.db.meetings import (load_zoom_meeting, insert_zoom_meeting, associate_zoom_meeting_session,
+                               set_zoom_transcript_status)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -58,3 +68,181 @@ async def handle_connect_zoom(request: Request):
         raise HTTPException(422, detail='code must be a nonempty string.')
     await connect_zoom(request.app.state.pool, request.app.state.zoom_client, parsed['user_id'], code)
     return Response(status_code=204)
+
+
+async def _require_zoom_authority(connection, org_id, user_id):
+    positions = await list_member_positions(connection, org_id, [user_id])
+    position = next((row['position'] for row in positions if row['user_id'] == user_id), None)
+    if position is None:
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    if position not in ('Executive', 'Leader'):
+        raise HTTPException(422, detail='Executive or Leader authority is required.')
+
+
+async def handle_check_zoom_meeting(request: Request):
+    parsed = await parse_api_request(request, 'zoom/meeting/check')
+    zoom_number = parsed['args'].get('zoom_number')
+    if type(zoom_number) is not int or not 0 < zoom_number < 2 ** 63:
+        raise HTTPException(422, detail='zoom_number must be a positive 64-bit integer.')
+    client = request.app.state.zoom_client
+    access = await check_zoom_access(request.app.state.pool, client, parsed['user_id'])
+    meetings = await load_zoom_meeting_candidates(client, access['access_token'], zoom_number)
+    if not meetings:
+        raise HTTPException(422, detail='Zoom meeting is unavailable.')
+    return dict(meetings=meetings)
+
+
+async def handle_add_zoom_meeting(request: Request):
+    parsed = await parse_api_request(request, 'zoom/meeting/add')
+    user_id, args = parsed['user_id'], parsed['args']
+    org_id = args.get('org_id')
+    if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
+        raise HTTPException(422, detail='org_id must be a supported integer.')
+    meeting_visibility, title = args.get('meeting_visibility'), args.get('title')
+    if meeting_visibility not in ('all', 'executives'):
+        raise HTTPException(422, detail='meeting_visibility must be all or executives.')
+    if not isinstance(title, str) or not title.strip():
+        raise HTTPException(422, detail='title must be a nonempty string.')
+    zoom_number, api_meeting_id = args.get('zoom_number'), args.get('api_meeting_id')
+    for name, value in (('zoom_number', zoom_number), ('api_meeting_id', api_meeting_id)):
+        if type(value) is not int or not 0 < value < 2 ** 63:
+            raise HTTPException(422, detail=f'{name} must be a positive 64-bit integer.')
+    occurrence_id = args.get('occurrence_id')
+    if occurrence_id is not None and (not isinstance(occurrence_id, str) or not occurrence_id.strip()):
+        raise HTTPException(422, detail='occurrence_id must be a nonempty string.')
+    pool, client = request.app.state.pool, request.app.state.zoom_client
+    async with pool.connection() as connection:
+        await _require_zoom_authority(connection, org_id, user_id)
+    access = await check_zoom_access(pool, client, user_id)
+    meeting = await load_zoom_registration_meeting(client, access['access_token'], access['issuer_user_id'],
+                                                  zoom_number, api_meeting_id, occurrence_id)
+    try:
+        async with pool.connection() as connection:
+            await lock_organization(connection, org_id)
+            await _require_zoom_authority(connection, org_id, user_id)
+            meeting_id = await insert_zoom_meeting(connection, org_id, user_id, title.strip(), meeting_visibility,
+                                                   zoom_number, api_meeting_id, occurrence_id,
+                                                   meeting['scheduled_time'], meeting['join_url'])
+    except UniqueViolation as error:
+        if error.diag.constraint_name != 'meetings_pending_org_zoom_number_unique':
+            raise
+        raise HTTPException(409, detail='A pending meeting with this Zoom number already exists in this organization.') from None
+    return JSONResponse(dict(meeting_id=meeting_id), status_code=201)
+
+
+async def handle_zoom_meeting_sessions(request: Request):
+    parsed = await parse_api_request(request, 'zoom/meeting/sessions')
+    user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
+    if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
+        raise HTTPException(422, detail='meeting_id must be a supported integer.')
+    pool, client = request.app.state.pool, request.app.state.zoom_client
+    async with pool.connection() as connection:
+        meeting = await load_zoom_meeting(connection, meeting_id)
+        if meeting is None:
+            raise HTTPException(422, detail='Requested item is unavailable.')
+        await _require_zoom_authority(connection, meeting['org_id'], user_id)
+    access = await check_zoom_access(pool, client, user_id)
+    sessions = await load_zoom_past_sessions(client, access['access_token'], access['issuer_user_id'], meeting['meeting_zoom_number'])
+    return dict(sessions=sessions)
+
+
+async def handle_zoom_meeting_transcript(request: Request):
+    parsed = await parse_api_request(request, 'zoom/meeting/transcript')
+    user_id, args = parsed['user_id'], parsed['args']
+    meeting_id, selected_uuid = args.get('meeting_id'), args.get('uuid')
+    if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
+        raise HTTPException(422, detail='meeting_id must be a supported integer.')
+    guards = request.app.state.meeting_guards
+    if meeting_id in guards:
+        raise HTTPException(409, detail='Transcript retrieval is already in progress.')
+    owner = request.state.request_id
+    guards[meeting_id] = owner
+    associated = False
+    pool, client = request.app.state.pool, request.app.state.zoom_client
+    try:
+        if not isinstance(selected_uuid, str) or not selected_uuid.strip():
+            raise HTTPException(422, detail='uuid must be a nonempty string.')
+        async with pool.connection() as connection:
+            meeting = await load_zoom_meeting(connection, meeting_id)
+            if meeting is None:
+                raise HTTPException(422, detail='Requested item is unavailable.')
+            await _require_zoom_authority(connection, meeting['org_id'], user_id)
+            if meeting['summary_status'] == 'ready':
+                raise HTTPException(409, detail='Meeting has already been processed.')
+        access = await check_zoom_access(pool, client, user_id)
+        session = await load_zoom_past_session(client, access['access_token'], selected_uuid)
+        if (session['uuid'] != selected_uuid or session['host_id'] != access['issuer_user_id']
+                or session['id'] != meeting['meeting_zoom_number']):
+            raise HTTPException(422, detail='Zoom meeting is unavailable.')
+        async with pool.connection() as connection:
+            await lock_organization(connection, meeting['org_id'])
+            await _require_zoom_authority(connection, meeting['org_id'], user_id)
+            current = await load_zoom_meeting(connection, meeting_id)
+            if current is None or current['org_id'] != meeting['org_id']:
+                raise HTTPException(422, detail='Requested item is unavailable.')
+            if current['summary_status'] == 'ready':
+                raise HTTPException(409, detail='Meeting has already been processed.')
+            count = await associate_zoom_meeting_session(connection, meeting['org_id'], meeting_id, selected_uuid, session['start_time'])
+            if count is None:
+                raise HTTPException(409, detail='Zoom session is already assigned to another meeting in this organization.')
+            if count != 1:
+                raise HTTPException(422, detail='Requested item is unavailable.')
+        associated = True
+        access = await check_zoom_access(pool, client, user_id)
+        if access['issuer_user_id'] != session['host_id']:
+            raise HTTPException(422, detail='Zoom meeting is unavailable.')
+        summary = await load_zoom_meeting_summary(client, access['access_token'], selected_uuid)
+        content = summary.get('summary_content')
+        if not isinstance(content, str) or not content.strip():
+            raise HTTPException(400, detail='Zoom summary content is unavailable.')
+        directory = os.environ.get('TRANSCRIPT_DIRECTORY')
+        if not directory or not directory.strip():
+            raise HTTPException(500, detail='Internal server error.')
+        directory = Path(__file__).resolve().parents[1] / directory
+
+        def publish():
+            directory.mkdir(parents=True, exist_ok=True)
+            temporary = None
+            try:
+                with NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory, delete=False) as transcript:
+                    temporary = Path(transcript.name)
+                    transcript.write(content)
+                os.replace(temporary, directory / f'{meeting_id}.md')
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+
+        async with asyncio.TaskGroup() as group:
+            publication = group.create_task(asyncio.to_thread(publish))
+            try:
+                await asyncio.shield(publication)
+            except asyncio.CancelledError:
+                # Cancellation cannot release ownership while the thread still replaces this meeting's file.
+                while not publication.done():
+                    try:
+                        await asyncio.shield(publication)
+                    except asyncio.CancelledError:
+                        pass
+                raise
+        async with pool.connection() as connection:
+            if await set_zoom_transcript_status(connection, [meeting_id], 'ready') != 1:
+                raise HTTPException(500, detail='Internal server error.')
+        return Response(status_code=204)
+    except Exception as error:
+        if associated:
+            try:
+                async with pool.connection() as connection:
+                    if await set_zoom_transcript_status(connection, [meeting_id], 'error') != 1:
+                        raise HTTPException(500, detail='Internal server error.')
+            except Exception as failure:
+                logger.error('Transcript error status could not be saved.',
+                             extra=dict(operation='zoom/meeting/transcript', request_id=owner, error_type=type(failure).__name__))
+        if isinstance(error, HTTPException):
+            raise
+        logger.error('Zoom transcript processing failed.',
+                     extra=dict(operation='zoom/meeting/transcript', request_id=owner,
+                                status_code=500, error_type=type(error).__name__))
+        raise HTTPException(500, detail='Internal server error.') from None
+    finally:
+        if guards.get(meeting_id) == owner:
+            del guards[meeting_id]

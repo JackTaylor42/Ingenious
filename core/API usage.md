@@ -551,7 +551,7 @@ Use `not_applied` for failed task creation, omitted material, and unapplied chan
 
 Everyone who can access the meeting may read its processing diagnostics, subject to the task filter above. Deleted registrants retain their IDs, with unavailable names returned as null.
 
-Catch errors encountered while reading or parsing the summary and diagnostic files rather than failing the whole meeting read. Return null for affected topics, decisions, and people_mentioned fields, and likewise null for unavailable not_applied content. When content is available, each collection must be an array, including an empty array when there is nothing to report. File-read failure is different from a pending or failed processing status; it does not by itself redefine the stored statuses. The approved reader contract is one JSON file named <meeting_id>.json under the environment-configured SUMMARY_DIRECTORY, containing topics, decisions, people_mentioned, error_reason, and not_applied. SUMMARY_DIRECTORY is configured as data/summary/ and TRANSCRIPT_DIRECTORY as data/transcript/ in the server environment supplied through .env and the existing launcher. Resolve both relative to server root core/, regardless of the process working directory, giving core/data/summary/ and core/data/transcript/ with those settings. Do not hard-code the old meeting-specific summary path or load .env in application code. Unset/empty SUMMARY_DIRECTORY leaves summary fields unavailable rather than selecting a fallback directory. Transcript operations remain outside these APIs. Missing/unreadable/invalid-root files return null for all five fields; an invalid individual field is null while valid siblings remain available. A malformed diagnostic entry makes not_applied null. The file writer and processing pipeline remain deferred, and a file failure never changes stored transcript/summary statuses.
+Catch errors encountered while reading or parsing the summary and diagnostic files rather than failing the whole meeting read. Return null for affected topics, decisions, and people_mentioned fields, and likewise null for unavailable not_applied content. When content is available, each collection must be an array, including an empty array when there is nothing to report. File-read failure is different from a pending or failed processing status; it does not by itself redefine the stored statuses. The approved reader contract is one JSON file named <meeting_id>.json under the environment-configured SUMMARY_DIRECTORY, containing topics, decisions, people_mentioned, error_reason, and not_applied. SUMMARY_DIRECTORY is configured as data/summary/ and TRANSCRIPT_DIRECTORY as data/transcript/ in the server environment supplied through .env and the existing launcher. Resolve both relative to server root core/, regardless of the process working directory, giving core/data/summary/ and core/data/transcript/ with those settings. Do not hard-code the old meeting-specific summary path or load .env in application code. Unset/empty SUMMARY_DIRECTORY leaves summary fields unavailable rather than selecting a fallback directory. Transcript operations remain outside these APIs. Missing/unreadable/invalid-root files return null for all five fields; an invalid individual field is null while valid siblings remain available. A malformed diagnostic entry makes not_applied null. The generated Ingenious JSON summary writer and processing pipeline remain deferred. These meeting-read APIs do not change statuses on file-read failure; the manual transcript writer has its own explicit status transitions.
 
 **Order:** tasks by task_id ascending. Assignees use the shared person order. Summary lists retain generated order. not_applied is ordered by task_name ascending with null names last, then message ascending, then task_id ascending with null IDs last.
 
@@ -1104,7 +1104,7 @@ Returns an empty 204 only after credential persistence commits. The backend exch
 | 502 | `Unable to communicate with Zoom.` for provider/transport/unusable-response failures |
 | 504 | `Zoom request timed out.` |
 
-Errors contain only the string `detail`. Start authorization for the exact authorization-required 403, offer a new attempt after invalid code, and treat 502/504 as operation failures. Callback denial stays in the app flow. Codes, tokens, profiles, and credential rows never appear in API responses. There is no standalone access-check endpoint. Future resource operations may retry once after explicit access-token rejection; only definite refresh rejection deletes the shared credential group.
+Errors contain only the string `detail`. Start authorization for the exact authorization-required 403, offer a new attempt after invalid code, and treat 502/504 as operation failures. Callback denial stays in the app flow. Codes, tokens, profiles, and credential rows never appear in API responses. There is no standalone access-check endpoint. Planned meeting-resource operations return authorization-required 403 for upstream HTTP 401 without forced refresh or retry; only definite refresh rejection deletes the shared credential group.
 
 ## Code-only Marketplace testing (user-approved extension)
 
@@ -1113,3 +1113,66 @@ GET /oauth/zoom/callback with a nonblank code and **no state parameter** now cal
 Set server-only ZOOM_TEST_USER_ID to an existing Ingenious integer user ID. There is no default. This server explicitly uses **1**, configured by /etc/systemd/system/ingenious.service.d/zoom-marketplace-test.conf. This setting is independent of Zoom credentials and does not modify the credential file. Each successful Marketplace authorization replaces that Ingenious test user's Zoom connection; separate testers do not get separate Ingenious ownership through this branch. Missing/malformed/out-of-range configuration returns generic 500; an unknown configured user returns 422 before any Zoom exchange. Remove the setting to disable successful code-only testing.
 
 Callbacks **containing state** keep the original iOS redirect flow. Empty state, repeated protocol fields, code/error mixtures, and denial without state remain 422. Do not add a fabricated state to a Marketplace callback. Start a fresh Marketplace authorization attempt; the new branch exchanges its newly issued code directly. Existing code/refresh OAuth error classification and metadata-only logging remain unchanged.
+
+## Zoom meeting APIs
+
+The six implemented Zoom routes comprise GET /oauth/zoom/callback, POST /zoom/connect, and the four meeting APIs below. [Zoom design decisions](implementation/zoom_description.md) and [implementation plan](implementation/zoom.md) remain the source of truth. Meeting registration requires the current create.sql schema; startup never reconstructs an existing database.
+
+### POST /zoom/meeting/check
+
+Send user_id with args.zoom_number, a positive 64-bit number without display spaces. The backend checks the caller's Zoom access and lists all pages with type=scheduled. Match a listed entry by PMI when present, otherwise API id; keep only concrete future scheduled times and available recurring occurrences. Expand each distinct matching series once and fail the request if required expansion fails rather than returning incomplete success.
+
+Success is 200 with meetings containing title from Zoom, start_time, zoom_number, api_meeting_id, and nullable occurrence_id, ordered by scheduled start time. Several candidates are valid; no candidate is 422. No explicit host comparison is added after the host-specific list.
+
+### POST /zoom/meeting/add
+
+Send user_id with args.org_id, meeting_visibility as all or executives, user-defined title, zoom_number, api_meeting_id, and optional occurrence_id. The caller must currently be Executive or Leader in that organization. Direct Zoom lookup verifies the returned meeting ID, host against the connected issuer_user_id, and invitation number, and supplies fresh time/link information.
+
+For an occurrence-specific lookup, a successful response accepts the selection; it need not echo occurrence_id or occurrences. If occurrence_id was omitted and the response contains occurrences, return 422 even for an empty or single-item array. Trim outer title whitespace and reject blank titles; keep its case and add no new length limit.
+
+Success is 201 with the internal meeting_id. One pending registration per organization and Zoom number is permitted; another is 409. Other organizations may independently register the same number or a different occurrence. The session UUID and actual time start null, with both artifact statuses pending.
+
+### POST /zoom/meeting/sessions
+
+Send user_id and args.meeting_id only; do not send org_id. The backend loads the meeting's organization and checks Executive/Leader authority. With check_zoom_access, list ended sessions for the registered number over the past one month and fetch actual details to verify host/number and obtain start/end times. Exclude out-of-window instances before fetching details.
+
+Success is 200 with sessions containing uuid, start_time, and end_time in actual-start order. Empty sessions is valid. Listing changes no meeting state and does not return the currently selected UUID or a selected flag. The frontend chooses the intended actual session.
+
+### POST /zoom/meeting/transcript
+
+Send user_id with args.meeting_id and args.uuid. Derive the organization from the internal meeting, then check current Executive/Leader authority and summary_status together. Reject summary_status ready with 409 and Meeting has already been processed.; this means Ingenious summary and task generation completed.
+
+Reserve a separate in-memory meeting guard keyed by internal meeting_id before processing. Another retrieval for that meeting returns 409 and Transcript retrieval is already in progress. Different meetings remain independent. The guard is separate from chat/user guards and stays held through all success/error handling and until any started file write finishes.
+
+Use check_zoom_access before past-session verification and before fetching its summary. Verify the actual UUID, Zoom number, and host against the caller's issuer_user_id. After verification, check for another internal meeting in the same organization already using that UUID. Exclude the selected meeting itself and check every transcript/summary status. A conflict returns 409 with Zoom session is already assigned to another meeting in this organization. before any association, status, file change, or summary fetch. The same meeting may retry its UUID; another organization may use it independently. Perform the check and association in one short transaction under the existing organization lock. Then commit the selected UUID, actual start time, and transcript_status pending together for this one meeting. The derived has_happened is now true, even if subsequent retrieval fails.
+
+Fetch the Zoom summary by actual UUID. Save its nonblank summary_content as UTF-8 Markdown in TRANSCRIPT_DIRECTORY/{meeting_id}.md, with core-relative directory resolution, a temporary file, atomic replacement, and blocking I/O offloaded from the event loop. Then commit transcript_status ready and return empty 204. Leave scheduled time, frontend title, other meetings, and summary_status unchanged.
+
+Retry and replacement use this same API regardless of transcript_status while summary_status is not ready. Do not recheck role again at final publication or status/error updates; an admitted request can complete after demotion/removal. Failure after association preserves the selected UUID and actual time and attempts transcript_status error. Missing/blank content is controlled 400; local file/configuration/database failure is 500. If error recording fails, do not hide the original failure. Files can remain after a failed database update. Always release the meeting guard after cleanup and outstanding file work.
+
+### Meeting resource error responses
+
+These provider classifiers inspect HTTP status and the step, not Zoom numeric codes or messages. Token exchange keeps its separately documented status/error-string rules.
+
+| Zoom response and operation | Backend response |
+| --- | --- |
+| HTTP 401 at any resource step | 403: Zoom authorization required. |
+| HTTP 404 at meeting/past-session lookup, or 400/404 at occurrence lookup | 422: Zoom meeting is unavailable. |
+| HTTP 404 at summary lookup after verification | 422: Zoom summary is unavailable. |
+| Other error or unusable response | 502 with a fixed failed-step explanation |
+| Network timeout | 504: Zoom request timed out. |
+
+The fixed 502 details are Unable to retrieve Zoom meeting., Unable to list Zoom sessions., Unable to retrieve Zoom session., and Unable to retrieve Zoom summary. A missing summary is not automatically temporary. The frontend may offer manual retry after 422; no 503 is implied.
+
+### Excluded Zoom choices
+
+- Decided to not implement or configure the deprecated webhook routes or periodic polling for this MVP.
+- Decided to not require a purchased domain, tunnel, managed OAuth platform, or webhook secret for manual retrieval.
+- Decided to not automatically select the newest/closest session or reconstruct an exact occurrence from a session UUID.
+- Decided to not require org_id in manual requests or expose the current selected UUID in normal reads.
+- Decided to not assign the same actual UUID to a different internal meeting in the same organization, even after retrieval failed.
+- Decided to not fan out manual replacement across rows sharing a Zoom number or UUID.
+- Decided to not replace an already processed meeting or add concurrent same-meeting retrieval.
+- Decided to not use numeric Zoom resource codes, return provider prose, or refresh/retry a resource after its HTTP 401.
+- Decided to not add downstream summary/task processing, distributed guards, schema migrations, or legacy backfills.
+- Deployment and verification results are recorded in test/validation.md. The complete decision/exclusion list is at the end of implementation/zoom_description.md.

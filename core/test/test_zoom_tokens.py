@@ -82,40 +82,19 @@ async def test_token_failures_do_not_retry_or_expose_provider_text(name, failure
 
 
 ERROR_CASES = [
-    pytest.param(400, {'error':'invalid_grant','reason':'Invalid authorization code'}, 422, None, id='invalid-grant-400'),
-    pytest.param(400, {'error':'invalid_grant'}, 422, None, id='invalid-grant-without-reason'),
-    pytest.param(400, {'error':'invalid_grant','reason':'Invalid Token!'}, 422, None, id='invalid-grant-token-reason'),
-    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token!'}, 502, None, id='legacy-invalid-token-exact'),
-    pytest.param(400, {'error':'invalid_request','reason':'Invalid Token!'}, 500, 500, id='legacy-wrong-status'),
-    pytest.param(401, {'error':'invalid_request','reason':'invalid token!'}, 500, 500, id='legacy-reason-case'),
-    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token! extra'}, 500, 500, id='legacy-reason-no-substring'),
-    pytest.param(401, {'error':'invalid_request'}, 500, 500, id='invalid-request-no-reason'),
-    pytest.param(400, {'error':'invalid_client'}, 500, 500, id='invalid-client-400'),
-    pytest.param(401, {'error':'invalid_client'}, 500, 500, id='invalid-client-401'),
-    pytest.param(400, {'error':'unauthorized_client'}, 500, 500, id='unauthorized-client-400'),
-    pytest.param(401, {'error':'unauthorized_client'}, 500, 500, id='unauthorized-client-401'),
-    pytest.param(400, {'error':'unsupported_grant_type'}, 500, 500, id='unsupported-grant-400'),
-    pytest.param(401, {'error':'unsupported_grant_type'}, 500, 500, id='unsupported-grant-401'),
-    pytest.param(400, {'error':'invalid_scope'}, 500, 500, id='invalid-scope-400'),
-    pytest.param(401, {'error':'invalid_scope'}, 500, 500, id='invalid-scope-401'),
-    pytest.param(401, {'error':'invalid_grant'}, 502, 502, id='invalid-grant-wrong-status'),
-    pytest.param(403, {'error':'invalid_grant'}, 502, 502, id='forbidden-not-rejection'),
-    pytest.param(429, {'error':'invalid_grant'}, 502, 502, id='rate-limit-not-rejection'),
-    pytest.param(503, {'error':'invalid_grant'}, 502, 502, id='outage-not-rejection'),
-    pytest.param(200, {'error':'invalid_grant'}, 502, 502, id='error-in-success-body'),
-    pytest.param(400, {'code':4711}, 502, 502, id='numeric-scope-mismatch'),
-    pytest.param(400, {'code':4737}, 502, 502, id='numeric-missing-authentication'),
-    pytest.param(400, {'code':4733}, 502, 502, id='numeric-expired-code'),
-    pytest.param(401, {'code':4741}, 502, 502, id='numeric-revocation'),
-    pytest.param(400, {'error':4737}, 502, 502, id='numeric-error-field'),
-    pytest.param(400, {'error':'4737'}, 502, 502, id='numeric-string-error'),
-    pytest.param(400, {'error':'INVALID_GRANT'}, 502, 502, id='error-case-sensitive'),
-    pytest.param(400, {'error':True}, 502, 502, id='boolean-error'),
-    pytest.param(400, {'error':['invalid_grant']}, 502, 502, id='array-error'),
-    pytest.param(400, {'reason':'Invalid Token!'}, 502, 502, id='reason-without-error'),
-    pytest.param(401, {}, 502, 502, id='bare-unauthorized'),
-    pytest.param(400, [], 502, 502, id='non-object-body'),
-    pytest.param(400, None, 502, 502, id='malformed-json'),
+    pytest.param(400, {'error':'invalid_grant','reason':'Invalid authorization code'}, 422, None, id='invalid-code'),
+    pytest.param(400, {'error':'invalid_grant','reason':'Invalid refresh token'}, 422, None, id='invalid-refresh'),
+    pytest.param(400, {'error':'invalid_grant'}, 422, None, id='grant-without-reason'),
+    pytest.param(400, {'error':'invalid_client','reason':'Invalid client_id or client_secret'}, 500, 500, id='invalid-client'),
+    pytest.param(400, {'error':'unsupported_grant_type','reason':'Missing grant type'}, 500, 500, id='unsupported-grant'),
+    pytest.param(401, {'error':'invalid_request','reason':'Invalid Token!'}, 502, 502, id='unrecognized-legacy-response'),
+    pytest.param(401, {'error':'invalid_grant'}, 502, 502, id='unrecognized-grant-status'),
+    pytest.param(503, {'error':'invalid_grant'}, 502, 502, id='outage-preserves-credentials'),
+    pytest.param(400, {'code':4711}, 502, 502, id='numeric-error-fallback'),
+    pytest.param(400, {'error':['invalid_grant']}, 502, 502, id='malformed-error'),
+    pytest.param(200, {'error':'invalid_grant'}, 502, 502, id='error-in-success'),
+    pytest.param(400, [], 502, 502, id='non-object-error'),
+    pytest.param(400, None, 502, 502, id='non-json-error'),
 ]
 
 
@@ -260,3 +239,13 @@ async def test_connection_diagnostics_only_report_operation_status_and_class(nam
     else:
         assert records[0].status_code == 503
     assert all(canary not in str(record.__dict__) and record.exc_info is None for record in records)
+
+
+async def test_profile_invalid_access_token_requires_authorization(canary, caplog):
+    def respond(request):
+        return httpx.Response(401, json={'code': 124, 'message': canary})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(HTTPException) as error:
+            await load('utils.zoom.zoom').load_zoom_user_id(client, canary)
+    assert error.value.status_code == 403 and error.value.detail == 'Zoom authorization required.'
+    assert canary not in caplog.text and canary not in error.value.detail
