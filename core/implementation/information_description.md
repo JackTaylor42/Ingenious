@@ -1,14 +1,14 @@
 # Information API design decisions
 
-Current Zoom scope: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern the planned registration/manual retrieval extension. Manual sessions/transcript derive organization from internal meeting_id, use a separate meeting guard for retrieval, and reject already processed summaries. Webhooks remain deprecated; existing Information/chat endpoints and their own response fields/guards remain unchanged. Current database setup reconstructs from create.sql instead of requiring the historical conversion steps below.
+Current extension: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern implemented Zoom connection, registration, and manual transcript retrieval, plus planned POST /meetings/summary. Extraction creates new tasks from the stored transcript and replaces the meeting summary/read choices below. Its prompt, complete workflow, accepted limitations, and rejected alternatives are recorded there. Webhooks remain deprecated.
 
-The approved [request parsing and logging plan](request_logging.md) is implemented and replaces the request-auditing choices below: Requests is removed, parse_api_request logs safe metadata without args, and Messages belongs directly to Users. JSONB request-auditing failures no longer apply. The detailed endpoint and permission decisions otherwise describe the existing Information implementation; registration/manual Zoom remains planned.
+The approved [request parsing and logging plan](request_logging.md) is implemented and replaces the request-auditing choices below: Requests is removed, parse_api_request logs safe metadata without args, and Messages belongs directly to Users. JSONB request-auditing failures no longer apply. The detailed endpoint and permission decisions otherwise describe the existing Information baseline; the extraction route and the changed people/not_applied/error_reason contracts below are planned, not already implemented.
 
 ## API overview
 
 This document records the agreed organization, meeting, task, history, and account-management API design. It describes behavior and returned information, not implementation code. The decisions come from the API review following docs/EGMUIUX.md and the database descriptions. Explicit decisions made during that review replace conflicting frontend-document assumptions for this MVP.
 
-There are 28 APIs in this design. All use POST and accept the acting user's integer user_id plus an args object. The fields listed under each API are the contents of args. The frontend supplies the active org_id; organization discovery and membership listing let it obtain organization IDs.
+There are 28 existing Information APIs and one approved planned extraction API in this design. All use POST and accept the acting user's integer user_id plus an args object. The fields listed under each API are the contents of args. The frontend supplies the active org_id for existing Information APIs; organization discovery and membership listing let it obtain organization IDs. POST /meetings/summary instead derives org_id from its internal meeting_id.
 
 | API | Purpose | Successful HTTP status |
 | --- | --- | --- |
@@ -24,7 +24,8 @@ There are 28 APIs in this design. All use POST and accept the acting user's inte
 | /organizations/leave | Leave the caller's organization membership | 204 |
 | /organizations/delete | Permanently delete an organization | 204 |
 | /meetings/list | List accessible meeting occurrences | 200 |
-| /meetings/read | Read meeting information, current linked tasks, and processing results | 200 |
+| /meetings/read | Read meeting information, current linked tasks, and processing results; summary-field changes planned | 200 |
+| /meetings/summary | Planned manual extraction of topics, decisions, people, and new tasks | 204 |
 | /meetings/visibility-preview | Preview the effect of applying meeting visibility to linked tasks | 200 |
 | /meetings/visibility | Change meeting visibility and optionally linked task visibility | 204 |
 | /meetings/delete | Permanently delete a meeting record | 204 |
@@ -275,28 +276,41 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
 | registered_by | Person object with integer user_id and nullable user_name, first_name, and last_name |
 | topics | Array of strings, or null when unavailable |
 | decisions | Array of strings, or null when unavailable |
-| people_mentioned | Array of strings, or null when unavailable |
+| people_mentioned | Stored person objects, or null when unavailable |
 | tasks | Array of currently accessible linked task entries, described below |
 | transcript_status | pending, ready, or error |
 | summary_status | pending, ready, or error |
 | tasks_created_count | Integer count of accessible task creations from this meeting |
 | tasks_updated_count | Integer count of accessible task updates from this meeting |
-| error_reason | Controlled explanation string, or null |
-| not_applied | Array of diagnostic entries, or null when unavailable |
+| not_applied | Visibility-skipped task entries with null task/history IDs, or null when unavailable |
 
 Each tasks entry contains integer task_id, integer task_history_id, string task_name, status as incomplete or complete, due_date as a date or null, and an ordered assignees array of person objects. These values come from each linked task's latest snapshot, not the snapshot recorded by this meeting. task_history_id was retained in this response even though it was removed from /tasks/list and /tasks/read.
 
 The created and updated counts describe this meeting's processing outcomes, filtered to accessible tasks. They do not claim that the displayed latest task values were all produced by this meeting. Creation/update classification remains relevant to these counts but is not returned as an outcome tag on each task.
 
-Each not_applied entry contains task_id, an integer or null; task_name, a string or null; and message, a string. Use this collection for failed task creation, omitted material, and unapplied changes such as a failed assignment. When no task could be created, task_id is null. When omitted material does not identify a task, both task_id and task_name are null and the frontend displays only message. Do not invent a placeholder task name. When a task exists, include the entire diagnostic entry only if the caller can currently access that task. Do not conceal an inaccessible existing task by changing its ID to null: omit its name and message too.
+The not_applied entry has the same fields as a tasks entry, except task_id and task_history_id are null. task_name is nonblank, status is incomplete, due_date is nullable, and assignees contain stored person objects. It records only tasks skipped because an executives-only meeting has an ordinary Member assignee. Do not use it for generic errors, omitted material, or task-matching diagnostics. Remove error_reason entirely.
 
-Everyone who can access the meeting may read its processing diagnostics, subject to the task filter above. The original registrant-only diagnostic restriction was explicitly replaced. Deleted registrants retain their IDs, with unavailable names returned as null.
+Store user_id, user_name, first_name, and last_name for people_mentioned and for not_applied assignees, populated from the validated roster by the backend. Return those generation-time names without additional person queries. Created tasks remain in the database, not the summary file; their latest assignments and names come from the existing task query, without a separate name query per task. Current meeting and task access rules remain in force.
 
-Catch errors encountered while reading or parsing the summary and diagnostic files rather than failing the whole meeting read. Return null for affected topics, decisions, and people_mentioned fields, and likewise null for unavailable not_applied content. When content is available, each collection must be an array, including an empty array when there is nothing to report. File-read failure is different from a pending or failed processing status; it does not by itself redefine the stored statuses. The approved reader contract is one JSON file named <meeting_id>.json under the environment-configured SUMMARY_DIRECTORY, containing topics, decisions, people_mentioned, error_reason, and not_applied. SUMMARY_DIRECTORY is configured as data/summary/ and TRANSCRIPT_DIRECTORY as data/transcript/ in the server environment supplied through .env and the existing launcher. Resolve both relative to server root core/, regardless of the process working directory, giving core/data/summary/ and core/data/transcript/ with those settings. Do not hard-code the old meeting-specific summary path or load .env in application code. Unset/empty SUMMARY_DIRECTORY leaves summary fields unavailable rather than selecting a fallback directory. Transcript operations remain outside these APIs. Missing/unreadable/invalid-root files return null for all five fields; an invalid individual field is null while valid siblings remain available. A malformed diagnostic entry makes not_applied null. The generated Ingenious JSON summary writer and processing pipeline remain deferred. Existing read failures do not change stored statuses; the separate planned manual transcript writer follows the Zoom status transitions.
+The final artifact is {meeting_id}.json under environment-configured SUMMARY_DIRECTORY and contains only topics, decisions, people_mentioned, and not_applied. Resolve relative settings under core/, independent of the launch directory. TRANSCRIPT_DIRECTORY uses the same core-relative convention. Unset/empty summary configuration returns unavailable fields rather than selecting a fallback directory. The launcher supplies the environment; application code does not read .env.
 
-**Order:** tasks by task_id ascending. Assignees use the shared person order. Summary lists retain generated order. not_applied is ordered by task_name ascending with null names last, then message ascending, then task_id ascending with null IDs last.
+Meeting reads tolerate missing/unreadable/invalid-root artifacts by returning four null summary fields, without changing stored statuses. An invalid individual field is null while valid siblings survive; malformed person or skipped-task entries invalidate their collection. Available empty lists stay empty. This reader behavior is distinct from extraction: an unavailable ready transcript marks transcript_status error, while later extraction failures attempt summary_status error.
 
-**Choices removed:** no processing_status field in this detail response; no nested summary/report objects; no per-task outcome or changed_fields; no items_left_out_count; no permission flags; no registrant-only diagnostic policy. Omitted material is reported only through not_applied.
+**Order:** tasks by task_id ascending; current assignees use shared person order. Topics, decisions, and people_mentioned retain generated order. Sort not_applied by task_name ascending, retaining submission order for ties; stored assignees use shared person order.
+
+**Choices removed:** no error_reason, diagnostic messages, old string-only people_mentioned, diagnostic-task lookups, per-task name reads in meeting detail, or stored created-task copies. No processing_status, nested summary/report, per-task outcome, items_left_out_count, permission flags, or registrant-only diagnostic rule.
+
+### POST /meetings/summary
+
+**Input:** user_id and integer args.meeting_id only. Derive the organization from the registration.
+
+**Return:** empty HTTP 204 after successful extraction, final-file storage, and one database commit for all applicable new tasks, source histories, and summary_status ready. The frontend then reads /meetings/read.
+
+Only Executives and the Leader may call this API, and only with summary_status pending/error and transcript_status ready. An unavailable ready transcript changes transcript_status to error and leaves summary_status unchanged. Other input/authority/source-status precondition rejections also leave summary_status unchanged.
+
+Use the full stored Zoom summary as the transcript, actual UTC meeting start time, and organization IDs/names with a separate fixed prompt and summary_submission tool. Validate the submitted file and all referenced user IDs against the current organization roster. Invalid IDs or any model/tool/result error fail extraction; visibility-ineligible tasks alone enter not_applied while other tasks are created. The existing PostgreSQL date and text[] task columns already support due_date and to_dos.
+
+The full prompt, task-versus-to-do boundary, five new functions, write order, rollback/status handling, temporary cleanup, and accepted concurrency limitations are specified in zoom.md and zoom_description.md. These documents approve manual extraction rather than the old excluded /meetings/reprocess proposal; no automatic worker or task matching is added.
 
 ### POST /meetings/visibility-preview
 
@@ -544,14 +558,23 @@ The frontend confirms destructive actions and shows visibility or role consequen
 
 The following remain outside this implementation design:
 
-- Meeting creation/registration, explicitly skipped for now, including recurring-registration storage and Zoom host validation.
-- Zoom account connection, connection-status, and reconnection APIs. These concern restoring the app's access to a user's Zoom transcripts, not reconnecting to the database.
-- The previously proposed /meetings/reprocess API and the processing worker/function implementation.
+- Additional meeting-registration behavior beyond the implemented Zoom contracts; the implemented check/add and manual retrieval designs are in zoom.md.
+- New connection-status or disconnect APIs beyond the implemented Zoom OAuth connection/reconnection behavior.
+- The previously proposed /meetings/reprocess route and automatic processing workers; the approved manual POST /meetings/summary is planned separately.
 - The previously proposed /sources/read API, evidence passages, embeddings, search, and grounded-answer implementation.
-- The exact layout and production of summary and diagnostic files, and the storage of processing outcome counts and error_reason. Their read behavior is agreed above; their production/storage design is separate.
+- Task matching, evidence processing, and generic diagnostic storage. The approved four-field summary writer and read changes are now specified; error_reason and general diagnostics are excluded.
 - Cleanup or retention of future transcript, summary, evidence, and processing-work artifacts when meetings, tasks, organizations, or accounts are deleted. The deletion contracts here define database-row effects and later access, without inventing those storage relationships.
 - A universal task-editing API, task-name editing, user-profile editing, organization-name editing, sign-up, and other changes to chat behavior beyond the shared-verifier unknown-caller status. Only the specific manually editable task fields reviewed above are included.
 
 The original frontend exclusions of organization discovery/creation, self-joining, manual task creation, manual task edits, and completed departure were intentionally expanded. Its created-only meeting visibility option, registrant-only processing diagnostics, meeting-dated history, and omission count were also intentionally replaced. Other meeting/task ownership and current-access rules continue to apply.
 
 This document records design decisions only. It does not claim that the APIs, file storage, processing functions, or frontend behavior have been implemented or tested.
+
+## Excluded manual extraction choices
+
+- Decided to not retain error_reason, generic not_applied diagnostics, or string-only people_mentioned.
+- Decided to not store created tasks in the final summary JSON or replace latest task state with extraction-time copies.
+- Decided to not refresh stored mentioned/skipped-task names on each meeting read.
+- Decided to not add task matching, automatic extraction, timezone conversion, or new temporary-file/concurrency coordination now.
+- Decided to not mark summary_status error when a ready transcript file is unavailable; mark transcript_status error instead.
+- Decided to not change runtime code or run tests in this documentation revision. The complete exclusions remain at the end of zoom_description.md.

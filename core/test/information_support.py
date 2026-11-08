@@ -17,7 +17,7 @@ PERSON_KEYS={'user_id','user_name','first_name','last_name'}
 TASK_KEYS={'task_id','task_name','task_visibility','status','due_date','assignees'}
 MEETING_KEYS={'meeting_id','meeting_title','meeting_time','meeting_visibility','has_happened',
               'transcript_status','summary_status','registered_by'}
-SUMMARY_KEYS=('topics','decisions','people_mentioned','error_reason','not_applied')
+SUMMARY_KEYS=('topics','decisions','people_mentioned','not_applied')
 
 # Step, module, function, route, success status, smallest valid argument object.
 APIS=[
@@ -125,7 +125,8 @@ class Endpoint:
           'remove_user_assignments','remove_membership','load_meeting_summary','filter_not_applied'}
         for name in names:
             patch_dependency(monkeypatch,self.module,name,AsyncMock(side_effect=self.operation(name)),required=False)
-        # Diagnostic filtering is the one synchronous dependency in a handler.
+        # DEPRECATED: Diagnostic filtering is the one synchronous dependency in a handler.
+        # Keep this spy until the planned reader drops the dependency.
         def diagnostics(entries,ids):
             self.calls.append(('filter_not_applied',(entries,ids),{}))
             return self.overrides.get('filter_not_applied',entries)

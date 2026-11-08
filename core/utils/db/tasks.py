@@ -6,7 +6,12 @@ async def load_organization_tasks(connection, org_id, task_ids=None, meeting_id=
     cursor = await connection.execute(
         'SELECT tasks.task_id, tasks.org_id, current.task_history_id, current.task_name, current.status, '
         'current.task_visibility, current.overview, current.due_date, current.to_dos, current.assignees, '
-        'current.meeting_id, current.editor, current.task_history_ts FROM tasks '
+        'current.meeting_id, current.editor, current.task_history_ts, '
+        "COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id', requested.user_id, 'user_name', users.user_name, "
+        "'first_name', users.first_name, 'last_name', users.last_name) ORDER BY users.user_id IS NULL, "
+        'users.first_name, users.last_name, users.user_name, requested.user_id) '
+        'FROM (SELECT DISTINCT unnest(current.assignees) AS user_id) AS requested '
+        "LEFT JOIN users ON users.user_id = requested.user_id), '[]'::jsonb) AS assignee_people FROM tasks "
         # Current state must be selected before testing visibility or assignments.
         'JOIN LATERAL (SELECT task_history_id, task_name, status, task_visibility, overview, due_date, '
         'to_dos, assignees, meeting_id, editor, task_history_ts FROM tasks_history '
@@ -71,6 +76,17 @@ async def insert_snapshot(connection, task_id, editor, snapshot):
         'overview, due_date, to_dos, assignees) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s, %s) '
         'RETURNING task_history_id',
         (task_id, editor, snapshot['task_name'], snapshot['status'], snapshot['task_visibility'],
+         snapshot['overview'], snapshot['due_date'], snapshot['to_dos'], snapshot['assignees']),
+    )
+    return (await cursor.fetchone())['task_history_id']
+
+
+async def insert_meeting_snapshot(connection, task_id, meeting_id, snapshot):
+    cursor = await connection.execute(
+        'INSERT INTO tasks_history (task_id, meeting_id, editor, task_name, status, task_visibility, '
+        'overview, due_date, to_dos, assignees) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s, %s) '
+        'RETURNING task_history_id',
+        (task_id, meeting_id, snapshot['task_name'], snapshot['status'], snapshot['task_visibility'],
          snapshot['overview'], snapshot['due_date'], snapshot['to_dos'], snapshot['assignees']),
     )
     return (await cursor.fetchone())['task_history_id']

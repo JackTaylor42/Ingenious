@@ -66,3 +66,10 @@ async def set_zoom_transcript_status(connection, meeting_ids, status):
         'UPDATE meetings SET transcript_status = %s WHERE meeting_id = ANY(%s::integer[])', (status, meeting_ids),
     )
     return cursor.rowcount
+
+
+async def set_meeting_summary_status(connection, meeting_id, status):
+    cursor = await connection.execute(
+        'UPDATE meetings SET summary_status = %s WHERE meeting_id = %s', (status, meeting_id),
+    )
+    return cursor.rowcount

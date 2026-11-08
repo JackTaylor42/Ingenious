@@ -36,15 +36,19 @@ async def test_membership_removal_composes_real_assignment_cleanup(monkeypatch):
 
 
 @pytest.mark.information(7)
+@pytest.mark.zoom(17)
 @pytest.mark.integration
-async def test_summary_reader_to_diagnostic_filter(tmp_path,monkeypatch):
+async def test_summary_reader_returns_stored_people_and_visibility_skips(tmp_path,monkeypatch):
+    import json
+    from information_support import person
+    from summary_support import skipped
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
-    (tmp_path/'31.json').write_text('{"topics":[],"not_applied":[{"task_id":21,"task_name":"a","message":"visible"},'
-      '{"task_id":22,"task_name":"secret","message":"hidden"},{"task_id":null,"task_name":null,"message":"omitted"}]}')
+    entries=[skipped(task_name='z'),skipped(task_name='a'),skipped(task_name='a')]
+    (tmp_path/'31.json').write_text(json.dumps(dict(topics=[],decisions=['Agreed'],
+      people_mentioned=[person(8)],not_applied=entries,error_reason='retired')))
     summary=await module.load_meeting_summary(31)
-    assert module.filter_not_applied(summary['not_applied'],{21})==[
-      dict(task_id=21,task_name='a',message='visible'),dict(task_id=None,task_name=None,message='omitted')]
-    assert summary['topics']==[] and summary['decisions'] is None
+    assert summary==dict(topics=[],decisions=['Agreed'],people_mentioned=[person(8)],
+                         not_applied=[entries[1],entries[2],entries[0]])
 
 
 @pytest.mark.information(12)
@@ -75,7 +79,9 @@ def test_sql_modules_are_leaves_and_handlers_contain_no_sql():
     for name in {'organizations','members','tasks','meetings','users'}:
         tree=ast.parse(Path(load('handlers.'+name).__file__).read_text())
         definitions=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))]
-        assert {node.name for node in definitions}=={item[2] for item in APIS if item[1]==name}
+        expected={item[2] for item in APIS if item[1]==name}
+        assert expected <= {node.name for node in definitions}
+        assert {node.name for node in definitions} <= expected | ({'handle_generate_meeting_summary'} if name=='meetings' else set())
         assert all(isinstance(node,ast.AsyncFunctionDef) for node in definitions)
         assert not any(isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in {'execute','executemany'} for node in ast.walk(tree))
 

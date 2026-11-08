@@ -74,7 +74,7 @@ All scripts load their environment through `source.sh`. The managed backend load
 
 ## API overview
 
-The backend exposes 35 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
+The backend exposes 36 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
 
 | Endpoint | Description | Success status |
 | --- | --- | --- |
@@ -97,7 +97,8 @@ The backend exposes 35 application endpoints. Frontend APIs use `POST` and the J
 | `/organizations/leave` | Leave the caller's organization membership. | 204 |
 | `/organizations/delete` | Permanently delete an organization. | 204 |
 | `/meetings/list` | List accessible meeting occurrences. | 200 |
-| `/meetings/read` | Read meeting information, current linked tasks, and processing results. | 200 |
+| `/meetings/read` | Read meeting information, stored summary fields, and current linked tasks. | 200 |
+| `/meetings/summary` | Extract summary fields and new tasks from the stored transcript. | 204 |
 | `/meetings/visibility-preview` | Preview the effect of applying meeting visibility to linked tasks. | 200 |
 | `/meetings/visibility` | Change meeting visibility and optionally linked task visibility. | 204 |
 | `/meetings/delete` | Permanently delete a meeting record. | 204 |
@@ -165,6 +166,18 @@ The manual workflow additionally needs user-level meeting:read:list_meetings, me
 
 Meeting-resource HTTP 401 becomes authorization-required 403. Missing meeting/session or invalid occurrence becomes 422 with Zoom meeting is unavailable.; missing summary after verification becomes 422 with Zoom summary is unavailable. Other failures use fixed step-specific 502 or timeout 504. Do not inspect numeric Zoom resource codes or forward provider error text. Token exchange retains its own implemented classification.
 
+## Manual summary extraction
+
+POST /meetings/summary is implemented. Send user_id and args.meeting_id. The backend derives the organization and requires Executive/Leader authority, summary_status pending/error, and transcript_status ready. A missing/unreadable ready source file changes transcript_status to error, leaving summary_status unchanged.
+
+A standalone model receives the full stored Zoom summary, actual UTC start time, internal meeting ID, and organization IDs/names. Reuse configured models and model construction with the approved extraction prompt and summary_submission, without chat history, Messages, frontend SSE, or another Zoom call. Extract explicit commitments as tasks and supporting steps as to_dos; topics, decisions, and to_dos are string lists. Resolve clear relative due dates from the UTC meeting date and store PostgreSQL date values without timezone conversion.
+
+The tool writes core/data/tmp/summary/{submitted_meeting_id}.json. After model completion, validate the requested-ID file and current member IDs. Any invalid ID or model/tool error fails extraction. For executives-only meetings, skip only tasks containing Member assignees and put them in not_applied. Other tasks become new incomplete tasks with inherited visibility and meeting-sourced initial histories; no existing-task matching is performed.
+
+Insert applicable tasks/histories in one transaction, save SUMMARY_DIRECTORY/{meeting_id}.json with only topics, decisions, people_mentioned, and not_applied, set summary_status ready, and commit before empty 204. Roll back task inserts on failure and attempt summary error separately. Final files may remain after database failure. Clean only the requested temporary file afterward; wrong-ID leftovers and unguarded overlapping files remain accepted limitations.
+
+/meetings/read returns stored person objects for people_mentioned and skipped-task assignees, no error_reason, and skipped-task entries with null task/history IDs. Created tasks remain database-owned and show their latest assignments/names from the existing task query. The full prompt, exact five-function extension, storage/status rules, exclusions, and implementation stages are in [zoom.md](implementation/zoom.md) and [zoom_description.md](implementation/zoom_description.md). Execution results and remaining limitations are recorded in core/test/validation.md.
+
 ## Excluded Zoom choices
 
 - Decided to not implement the retained deprecated webhook design, periodic polling, or automatic session selection in this MVP.
@@ -172,5 +185,7 @@ Meeting-resource HTTP 401 becomes authorization-required 403. Missing meeting/se
 - Decided to not add frontend org_id to manual requests or expose the current selected UUID in normal reads.
 - Decided to not assign an actual UUID to another internal meeting in the same organization.
 - Decided to not replace processed meetings, fan out transcript changes to other organizations, or allow same-meeting concurrent retrieval.
-- Decided to not add downstream processing, distributed guards, legacy-data conversion, or a separate schema-update program.
+- Decided to not add automatic processing or task matching; manual summary/new-task extraction is implemented. Distributed guards, legacy-data conversion, and separate schema-update programs remain excluded.
 - Deployment and test results are recorded separately in test/validation.md; the full exclusion list remains at the end of the Zoom design document.
+- Decided to not keep error_reason/general diagnostics, store created-task copies in the summary file, or refresh stored mentioned/skipped-task names on every read.
+- Decided to not add local-time conversion, extraction guards, initial stale-file cleanup, or request-specific temporary directories now.

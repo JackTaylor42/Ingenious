@@ -1,12 +1,12 @@
 # Information API implementation plan
 
-Current Zoom scope: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern the planned registration/manual retrieval extension. Manual sessions/transcript derive organization from internal meeting_id, use a separate meeting guard for retrieval, and reject already processed summaries. Webhooks remain deprecated; existing Information/chat endpoints and their own response fields/guards remain unchanged. Current database setup reconstructs from create.sql instead of requiring the historical conversion steps below.
+Current extension: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern implemented Zoom registration/manual transcript retrieval and implemented POST /meetings/summary. Extraction derives organization from internal meeting_id, creates new meeting-sourced tasks, and changes the summary/read contracts below. The existing transcript guard remains unchanged; no extraction guard is added. Webhooks stay deprecated. Database setup uses explicit create.sql reconstruction.
 
-The approved [request parsing and logging plan](request_logging.md) supersedes every Request insertion/audit commit and save_request reference below. All frontend handlers call parse_api_request for envelope/user validation and metadata-only logging; domain transactions and authorization remain as specified here. Account deletion cascades directly to Messages instead of through Requests. The detailed contracts below otherwise describe the existing implementation baseline.
+The approved [request parsing and logging plan](request_logging.md) supersedes every Request insertion/audit commit and save_request reference below. All frontend handlers call parse_api_request for envelope/user validation and metadata-only logging; domain transactions and authorization remain as specified here. Account deletion cascades directly to Messages instead of through Requests. The detailed contracts describe the existing baseline except for the extraction, assignee-query, and summary-reader changes, which are now implemented.
 
 ## Scope and boundaries
 
-Implement the 28 POST APIs in [information_description.md](information_description.md). API fields, status codes, ordering, and data ownership remain unchanged. This revision replaces the earlier placement of validation and orchestration inside database modules.
+The 28 existing Information POST APIs are the baseline. POST /meetings/summary and its documented /meetings/read changes from [zoom.md](zoom.md) bring the total to 29 implemented Information routes. Other API fields, status codes, ordering, and ownership remain unchanged. This revision replaces the earlier placement of validation and orchestration inside database modules.
 
 The handler owns connections and action transactions. Every function under core/utils/db accepts a connection, performs parameterized database operations, and returns rows, IDs, counts, or a simple existence result. It does not acquire a pool connection, commit, normalize user input, decide permissions, compare proposed changes, assemble complete API responses, or raise business HTTP errors. Database exceptions propagate to the caller. Native constraints, SQL joins, latest-row selection, ordinary query filters, ordering, and aggregation remain database operations. load_people directly returns ordered Person-shaped rows, including missing-user rows through a left join, and load_organization_meetings returns its base response fields with registered_by already grouped in SQL. Neither makes permission or eligibility decisions; handlers still assemble complete API responses.
 
@@ -20,11 +20,11 @@ Use the existing Python/FastAPI/psycopg stack and ordinary functions/dicts. Add 
 
 All functions listed below are the complete information API inventory. Handler names and their input/return contracts are expanded in the final catalog. Existing chat-only files are outside this plan.
 
-- **core/main.py** — existing lifespan, process_api_http_error, and handle_unexpected_error middleware; import the 28 information handlers and add their explicit route registrations.
+- **core/main.py** — preserve the 28 existing Information registrations and middleware; include handle_generate_meeting_summary as the 29th Information route.
 - **core/handlers/** — HTTP handler functions only, no SQL and no extra parser definitions.
   - **organizations.py:** handle_read_organization, handle_list_organizations, handle_search_organizations, handle_register_organization, handle_delete_organization.
   - **members.py:** handle_add_member, handle_preview_member_role, handle_change_member_role, handle_transfer_leadership, handle_remove_member, handle_leave_organization.
-  - **meetings.py:** handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility, handle_change_meeting_visibility, handle_delete_meeting.
+  - **meetings.py:** existing meeting handlers plus handle_generate_meeting_summary; the complete extraction call sequence is in zoom.md.
   - **tasks.py:** handle_list_tasks, handle_create_task, handle_read_task, handle_read_task_history, handle_change_task_overview, handle_change_task_to_dos, handle_change_task_due_date, handle_change_task_status, handle_change_task_visibility, handle_change_task_assignees, handle_delete_task.
   - **users.py:** handle_delete_user.
 - **core/utils/verify/verify.py** — reuse existing parse_api_input; change its check_user import when that query moves to users.py.
@@ -39,9 +39,9 @@ All functions listed below are the complete information API inventory. Handler n
   - **access.py:** require_task, require_meeting.
   - **tasks.py:** validate_assignees, visibility_effects, change_task_field, remove_user_assignments.
   - **members.py:** remove_membership.
-  - **meetings.py:** filter_not_applied, load_meeting_summary; read SUMMARY_DIRECTORY from the server environment.
+  - **meetings.py:** load_meeting_summary; read SUMMARY_DIRECTORY from the server environment.
 - **core/db/create.sql and delete.sql** — schema/setup references; retain the leadership-membership foreign key, without Executive-leader triggers.
-- **core/data/summary/<meeting_id>.json** — five-field summary/diagnostic input with the supplied SUMMARY_DIRECTORY setting; the directory is configured, not hard-coded. No writer in scope.
+- **core/data/summary/<meeting_id>.json** — four-field final summary under configured SUMMARY_DIRECTORY, containing topics, decisions, stored people, and visibility-skipped tasks. The new writer is specified in zoom.md.
 - **core/implementation/information_description.md and information.md** — behavioral contract and this plan.
 
 The summary reader now belongs with the other non-database helpers in utils/information/meetings.py, replacing its previously proposed utils/meetings location. Directory configuration comes from the environment exported by the existing server launcher, not a new application-level .env loader. TRANSCRIPT_DIRECTORY is configured as data/transcript/ and SUMMARY_DIRECTORY as data/summary/. Both paths are relative to the server root core/, regardless of the process working directory: with these settings they resolve to core/data/transcript/ and core/data/summary/. The summary reader resolves SUMMARY_DIRECTORY against that server root and reads <meeting_id>.json. TRANSCRIPT_DIRECTORY is recorded for server configuration consistency; transcript reading/writing remains outside these information APIs.
@@ -50,7 +50,7 @@ The summary reader now belongs with the other non-database helpers in utils/info
 
 Database modules do not import one another, handlers, information helpers, verification, or main. They may join other tables in SQL without importing their Python modules. Consequently the old organization/member/task/user cycles disappear: common.py no longer needs non-audit functions as a circular-import workaround.
 
-Information access imports only the task and meeting SQL modules for existence/organization reads. Information tasks imports information access and the task/member SQL modules for snapshot preparation and assignee eligibility. Information members imports information tasks and the membership SQL module. Information meetings needs only standard-library file/JSON tools: diagnostic filtering is pure and summary reading does not access the database. Nothing imports a handler or main from these helpers. Handlers compose these functions and own the transaction.
+Information access imports only the task and meeting SQL modules for existence/organization reads. Information tasks imports information access and the task/member SQL modules for snapshot preparation and assignee eligibility. Information members imports information tasks and the membership SQL module. Information meetings uses standard-library file/JSON tools; the summary reader does no database or name lookup, and its old diagnostic filter is retired. Nothing imports a handler or main from these helpers. Handlers compose these functions and own the transaction.
 
 | Shared helper | Reused by |
 | --- | --- |
@@ -107,7 +107,7 @@ All fields listed as API arguments are required unless a default is explicitly g
 
 Current roster entries have non-null names and add position, one of Member, Executive, or Leader. Derive Leader by comparing user_id with organizations.leader_id; never store it in belongs.position.
 
-Person arrays sort by first_name, last_name, then user_name ascending. Deleted/unresolved users come last, sorted by user_id. Reuse database load_people, which returns this order and preserves missing users with null names, rather than querying once per displayed person. Call load_people once for each task's assignee-ID array, including each historical snapshot's array. Do not add combined-person extraction or an indexing helper. Individual editor IDs may be resolved through the same database function.
+Person arrays sort by first_name, last_name, then user_name ascending. Deleted/unresolved users come last, sorted by user_id. Existing task/history endpoints may keep load_people for each snapshot's assignee IDs and individual editors. Planned /meetings/read instead consumes current assignee person objects from the existing linked-task query, eliminating its separate per-task name queries. people_mentioned and visibility-skipped assignees use the validated IDs/names stored at extraction time, without current-name queries. No general person cache or indexing helper is added.
 
 ### Internal complete task snapshot
 
@@ -210,30 +210,29 @@ The SQL result includes every Meeting list item field directly, with registered_
 
 No derived processing_status or Problem count is returned.
 
-### Meeting task item and diagnostic
+### Meeting task item and visibility-skipped task
 
-A Meeting task item contains integer task_id, integer task_history_id, string task_name, status as incomplete or complete, due_date as a date or null, and assignees as an ordered Person array. Its fields are from the latest snapshot. This response deliberately retains task_history_id, unlike task list and detail.
+A Meeting task item contains integer task_id, integer task_history_id, string task_name, status as incomplete or complete, due_date as a date or null, and assignees as an ordered Person array. Its values come from the latest snapshot. Preserve task_history_id here, unlike task list/detail. The linked-task query includes current assignee person objects; meeting reads do not fetch each task's names separately.
 
-A diagnostic contains task_id as an integer or null, task_name as a string or null, and message as a string. For omitted material with no identified task, both identifying fields are null. For an existing task, return the whole entry only if its latest snapshot grants access within the requested organization. A deleted or inaccessible existing task is omitted, not rewritten as a null-ID failure.
+A not_applied entry has the same fields, but task_id and task_history_id are null because it was not inserted. task_name is nonblank, status is incomplete, and assignees contain the IDs and names stored from the validated generation-time roster. It represents only a task skipped because an executives-only meeting assigned it to an ordinary Member. There is no diagnostic message, generic omitted-material entry, existing-task diagnostic, or error_reason.
 
 ### Meeting detail
 
-A Meeting detail contains all Meeting list item fields plus the following fields directly, with no summary/report wrapper:
+A Meeting detail contains all Meeting list item fields plus these fields directly, without summary/report wrappers. The summary/person/skipped-task changes are implemented alongside POST /meetings/summary.
 
 | Field | Type and meaning |
 | --- | --- |
 | meeting_zoom_number | 64-bit integer Zoom number. |
 | meeting_zoom_link | String Zoom link. |
-| topics | String array or null when unavailable. |
-| decisions | String array or null when unavailable. |
-| people_mentioned | String array or null when unavailable. |
-| tasks | Accessible linked Meeting task items. |
+| topics | String list or null when unavailable. |
+| decisions | String list or null when unavailable. |
+| people_mentioned | Stored Person list or null when unavailable. |
+| tasks | Accessible linked Meeting task items from current database snapshots. |
 | tasks_created_count | Integer accessible linked-task creation count for this meeting. |
 | tasks_updated_count | Integer accessible linked-task update count for this meeting. |
-| error_reason | Controlled explanation string or null. |
-| not_applied | Ordered diagnostic array, or null when unavailable. |
+| not_applied | Visibility-skipped task list or null when unavailable. |
 
-Read file fields independently from the database statuses. Missing files do not turn a successful database read into an API error or overwrite stored statuses. Available collections may be empty; unavailable collections are null. No items_left_out_count is returned.
+Remove error_reason from the response and final artifact. Read the four artifact fields independently from database statuses. Missing files do not fail an otherwise successful meeting read or mutate statuses. Available lists may be empty; unavailable or individually malformed fields are null. Keep current meeting/task access checks and existing accessible creation/update counts; this new writer creates tasks only. Stored people and skipped-task names are not refreshed from users.
 
 ## Connection, validation, and error workflow
 
@@ -426,7 +425,7 @@ Fetch complete current task state with fixed optional filters.
 
 - **Inputs:** connection: caller-owned async database connection; org_id: integer organization; task_ids: integer-ID array or null; meeting_id: integer or null; assignee_id: integer or null; task_visibility: all, executives, or null. All filters default null. Null task_ids means unrestricted; an empty array matches none.
 - **Modifies:** Read-only. Choose highest task_history_id per task before assignment/visibility filtering. meeting_id matches any historical link through EXISTS; never only the creating meeting. Use fixed parameterized SQL, not a query builder.
-- **Output:** Array of Internal complete task snapshots as defined above, ordered by task_id ascending. Every snapshot includes identity, latest visibility/status, content, assignments, source/editor, and timestamp. Tasks with no snapshot are omitted. No permission decisions or API projection.
+- **Output:** Array of Internal complete task snapshots as defined above, ordered by task_id ascending. Every snapshot includes identity, latest visibility/status, content, assignments, source/editor, and timestamp. Tasks with no snapshot are omitted. Include assignee_people with current Person objects in shared person order, preserving missing IDs through a left join, for /meetings/read to consume without separate per-task name queries. Preserve the existing assignees ID array and other endpoint behavior. SQL makes no permission decisions.
 
 #### load_task_history
 
@@ -534,7 +533,7 @@ These database modules are independent leaves. Native constraints enforce the re
 
 ## Reusable information helper catalog
 
-No helper below contains SQL, creates connections, commits, or adds an error formatter. Async helpers call the SQL catalog using the caller's connection. Their Modifies entries describe effects within that transaction; the caller still owns rollback/commit. Pure helpers leave their input records unchanged and return new values. Element require helpers are async existence/organization reads; diagnostic ID filtering is pure. Neither acquires explicit row locks. All actor membership, role, and visibility decisions belong in handlers. Helpers may check record existence, compute changes, and validate assignee eligibility, but do not check whether the actor is allowed to perform an operation. Helpers that prepare manual task changes return them; handlers insert snapshots with the actor as editor. No endpoint-specific wrapper is added when inline handler logic is sufficient.
+No helper below contains SQL, creates connections, commits, or adds an error formatter. Async helpers call the SQL catalog using the caller's connection. Their Modifies entries describe effects within that transaction; the caller still owns rollback/commit. Pure helpers leave their input records unchanged and return new values. Element require helpers are async existence/organization reads. The meeting reader removes diagnostic ID filtering. Neither acquires explicit row locks. All actor membership, role, and visibility decisions belong in handlers. Helpers may check record existence, compute changes, and validate assignee eligibility, but do not check whether the actor is allowed to perform an operation. Helpers that prepare manual task changes return them; handlers insert snapshots with the actor as editor. No endpoint-specific wrapper is added when inline handler logic is sufficient.
 
 ### core/utils/information/access.py
 
@@ -604,27 +603,25 @@ Prepare assignment cleanup and delete one already-approved membership.
 
 ### core/utils/information/meetings.py
 
-#### filter_not_applied
+#### filter_not_applied — retired
 
-Filter diagnostics by current task access and apply display ordering.
-
-- **Inputs:** entries: diagnostic array or null; accessible_task_ids: integer-ID array or set of existing tasks that the handler has already filtered for organization and actor visibility. No actor position.
-- **Modifies:** None; pure. Keep null-ID entries, including unnamed material. Keep a non-null task entry only when its ID is in accessible_task_ids; otherwise omit the whole entry. Never replace forbidden IDs with null. Do not check permissions, modify inputs, or fetch membership.
-- **Output:** Diagnostic array of task_id: integer or null, task_name: string or null, message: string; null when input is unavailable. Sort by task_name ascending with null last, then message ascending, then task_id ascending with null last. Available but fully filtered input returns an empty array. Preserve multiple diagnostics for the same task and exact duplicate entries; this helper does not deduplicate or rewrite messages. A task need not have a successful history link to the meeting for its authorized diagnostic to remain.
+The old existing-task diagnostic filter is no longer part of the target summary contract. Remove its call and diagnostic-task queries from handle_read_meeting when implementing extraction. New not_applied entries have null task/history IDs, are already visibility-skipped tasks, and need only meeting-level access. Retain existing source comments marked DEPRECATED if matching runtime code is removed; do not add a replacement filtering wrapper.
 
 #### load_meeting_summary
 
-Read the approved summary artifact without making file failures fail the API.
+Read the final four-field summary artifact without making file failures fail the API. These changes are implemented alongside manual extraction.
 
-- **Inputs:** meeting_id: integer internal occurrence identifying the file.
-- **Modifies:** No writes, SQL, or status changes. Read SUMMARY_DIRECTORY from the environment, resolve it relative to the server root core/, and read <meeting_id>.json there using standard pathlib/json and asyncio.to_thread for blocking file access. With the supplied data/summary/ setting the file is core/data/summary/<meeting_id>.json.
-- **Output:** Async dictionary containing topics, decisions, people_mentioned: string arrays or null; error_reason: string or null; not_applied: Diagnostic array or null. Preserve available collection order. Missing/unreadable/invalid-root file returns all five fields null; invalid individual fields are null while valid siblings survive. A malformed diagnostic entry makes that collection null; available empty arrays remain empty.
+- **Inputs:** meeting_id: internal integer ID identifying the file.
+- **Modifies:** No writes, SQL, membership checks, name lookups, or status changes. Read SUMMARY_DIRECTORY from the environment, resolve relative configuration under core/, and read {meeting_id}.json with pathlib/json and asyncio.to_thread.
+- **Output:** Dictionary containing topics and decisions as string lists or null; people_mentioned as stored Person objects or null; not_applied as skipped-task entries or null. Remove error_reason. Missing/unreadable/invalid-root files return four null fields; malformed individual fields are null while valid siblings survive. Empty lists stay empty. Invalid person/skipped-task entries make their field unavailable rather than converting old diagnostic formats.
 
-Resolve the environment-configured SUMMARY_DIRECTORY relative to core/, not relative to utils/ or the current working directory. Do not hard-code an extra data/ or meetings/ prefix or use the retired directory as a fallback. An unset/empty SUMMARY_DIRECTORY leaves summary content unavailable under the same null-field behavior; it must not accidentally select the server root. Do not read or parse .env from application code; the existing launcher supplies environment variables. The JSON producer supplies controlled explanations, not raw provider dumps. File errors never change stored transcript/summary statuses. Do not add Git ignore rules for summary or transcript artifacts. Add no writer.
+Topics, decisions, and people_mentioned retain generated order. Sort not_applied by task_name ascending with stable submission-order ties. Its person arrays use the shared person order saved at generation. Do not look up current people or diagnostic-task access from these entries. Created tasks are absent from this file and remain database-owned.
+
+Resolve configured relative paths under core/, not utils/ or the working directory. Unset/empty SUMMARY_DIRECTORY returns unavailable fields, not a server-root fallback. Runtime does not read .env. Meeting reads never change statuses on file errors; POST /meetings/summary separately marks an unavailable ready transcript as transcript error and handles generation failures as summary error. The writer and storage sequence are specified in zoom.md.
 
 ## Inline handler rules for complete implementation
 
-The Executive leader rule is enforced by API workflows, not database triggers. Registration creates an Executive membership; member-role changes reject the current Leader as a target; transfer promotes the recipient before changing leader_id; removal, departure, and account deletion reject a current Leader. Retain organizations_leader_membership to enforce membership existence. Every organization-owned mutation explicitly calls lock_organization before final current-state validation and holds it through commit, including future processing writers. Account deletion may discover memberships and reject existing leadership first without writing, but must recheck after locking all affected organizations. Direct SQL and other writers must preserve the Executive position themselves.
+The Executive leader rule is enforced by API workflows, not database triggers. Registration creates an Executive membership; member-role changes reject the current Leader as a target; transfer promotes the recipient before changing leader_id; removal, departure, and account deletion reject a current Leader. Retain organizations_leader_membership to enforce membership existence. Existing Information mutation handlers explicitly call lock_organization before final current-state validation and hold it through commit. The new manual summary writer follows its separately approved transaction in zoom.md; additional extraction concurrency and shared transcript/extraction guarding are deferred, so do not infer a new long-lived organization lock for model execution. Account deletion may discover memberships and reject existing leadership first without writing, but must recheck after locking all affected organizations. Direct SQL and other writers must preserve the Executive position themselves.
 
 Each handler performs its own type/enum/default validation after shared verification. The catalog below gives each handler's composition. Reused SQL/helper names refer only to the catalogs above.
 
@@ -640,11 +637,11 @@ Each handler performs its own type/enum/default validation after shared verifica
 - Organization creation defers only organizations_leader_membership through insert_organization and calls insert_membership as Executive in the same transaction. Join inserts Member only and reports duplicate count as 409. Name normalization and unique-conflict explanations are handler-owned. Search does exact normalized lookup; no match falls back to listing all organizations.
 - Deletion handlers call lock_organization, then list_member_positions for the actor ID and compare its position: meeting/task permit Executive or Leader, organization permits only Leader. Organization/task native cascades remove their children. Meeting deletion preserves tasks/history. Organization deletion preserves user accounts and their Requests/Messages. User deletion removes their Requests/Messages and retains historical editor/assignee/registrant IDs with nullable displayed names.
 - Meeting detail first authorizes the meeting, then queries latest linked tasks and filters visibility by the caller's already-fetched position without additional membership queries. Retrieve outcome rows; earliest history ID equal to meeting history ID means created, otherwise updated. Count only currently permitted task IDs, including zero counts. Latest task display values are independent of those historic outcomes. A deleted task counts nowhere.
-- Diagnostic task IDs may have no successful meeting link. Resolve their current snapshots by IDs, not just the linked-task list, and filter their organization/visibility in the handler before passing accessible_task_ids to filter_not_applied. Null IDs/names are valid for task-free omitted material. Everyone with meeting access can read permitted diagnostics.
+- not_applied contains only visibility-skipped task entries with null task/history IDs. Do not query diagnostic-task rows or call filter_not_applied. Anyone with current meeting access can read these entries and their stored names.
 
 ## Handler catalog and exact API contracts
 
-Every handler below is async and accepts only Request as its Python parameter. It first calls parse_api_input from utils.verify.verify and then validates the args in its Inputs description. The common top-level integer user_id is always the actor; args fields are expanded below. Every call first commits a Request through parse_api_input, including read-only and preview APIs. Modifies below describes additional domain changes. Every mutation of an existing organization explicitly calls lock_organization before final authority checks and current-snapshot preparation, holding the lock through completion; previews and ordinary reads do not. Account deletion may perform its read-only membership discovery and early leadership rejection first, then locks every affected organization before final checks and changes. Registration creates a new organization rather than locking a nonexistent row. The database calls receive the action connection plus the listed values. Every membership lookup below calls list_member_positions with connection, org_id, and a user_ids array. Build positions_by_user_id inline; missing IDs map to None. Retain actor_position for this action, and target_position separately where needed. Fetch actor and target IDs in one batch when both are needed. member-role args.position is the requested stored role and never the actor's authority. None and insufficient authority are interpreted only by handlers as controlled 422; no database helper raises those errors. Self-join intentionally accepts nonmembers. Calls to require_task and require_meeting pass only connection, org_id, and the element ID; these helpers enforce existence/organization, not actor permission. For task/meeting entry points, both absent caller membership and an inaccessible item use the same generic unavailable 422 as missing data. Read handlers reject executives visibility unless actor_position is Executive or Leader. Role checks remain in handlers; an Executive-authorized mutation already permits both visibility groups. The four field handlers check authority themselves, pass a fixed field name and validated value to change_task_field, then insert its returned snapshot with actor user_id as editor. Cleanup handlers similarly persist snapshots returned by remove_user_assignments or remove_membership. No information helper accepts an editor argument. filter_not_applied receives entries and already-authorized task IDs; visibility filtering happens in the handler. All normal HTTP errors use a string detail only. The named returned shapes refer to the full field definitions earlier in this document, not unspecified response models.
+Every handler below is async and accepts only Request as its Python parameter. It first calls parse_api_input from utils.verify.verify and then validates the args in its Inputs description. The common top-level integer user_id is always the actor; args fields are expanded below. Every call first commits a Request through parse_api_input, including read-only and preview APIs. Modifies below describes additional domain changes. Every mutation of an existing organization explicitly calls lock_organization before final authority checks and current-snapshot preparation, holding the lock through completion; previews and ordinary reads do not. Account deletion may perform its read-only membership discovery and early leadership rejection first, then locks every affected organization before final checks and changes. Registration creates a new organization rather than locking a nonexistent row. The database calls receive the action connection plus the listed values. Every membership lookup below calls list_member_positions with connection, org_id, and a user_ids array. Build positions_by_user_id inline; missing IDs map to None. Retain actor_position for this action, and target_position separately where needed. Fetch actor and target IDs in one batch when both are needed. member-role args.position is the requested stored role and never the actor's authority. None and insufficient authority are interpreted only by handlers as controlled 422; no database helper raises those errors. Self-join intentionally accepts nonmembers. Calls to require_task and require_meeting pass only connection, org_id, and the element ID; these helpers enforce existence/organization, not actor permission. For task/meeting entry points, both absent caller membership and an inaccessible item use the same generic unavailable 422 as missing data. Read handlers reject executives visibility unless actor_position is Executive or Leader. Role checks remain in handlers; an Executive-authorized mutation already permits both visibility groups. The four field handlers check authority themselves, pass a fixed field name and validated value to change_task_field, then insert its returned snapshot with actor user_id as editor. Cleanup handlers similarly persist snapshots returned by remove_user_assignments or remove_membership. No information helper accepts an editor argument. All normal HTTP errors use a string detail only. The named returned shapes refer to the full field definitions earlier in this document, not unspecified response models.
 
 ### core/handlers/organizations.py
 
@@ -768,12 +765,20 @@ List meeting metadata currently visible to the caller.
 
 #### handle_read_meeting — /meetings/read
 
-Read accessible meeting metadata, summary, tasks, and diagnostics.
+Read accessible meeting metadata, current linked tasks, and the four final summary fields.
 
-- **Inputs:** request: FastAPI Request with the shared actor user_id and args envelope. args: org_id: integer; meeting_id: integer occurrence to read.
-- **Modifies:** No domain writes; read the approved summary artifact without changing statuses.
-- **Workflow:** list_member_positions for actor ID; select actor_position or None; reject absent membership with the generic unavailable 422; require_meeting; reject executives visibility with the same explanation unless actor_position is Executive or Leader; select the documented meeting-detail metadata fields directly from its result, including the SQL-built registered_by; query latest linked tasks and filter their visibility inline before projecting/counting; load people and summary; fetch and filter diagnostic task rows to obtain accessible_task_ids; filter_not_applied. Assemble inline.
-- **Output:** HTTP 200 with the complete flattened Meeting detail.
+- **Inputs:** request with user_id and args.org_id, args.meeting_id.
+- **Modifies:** No domain writes or status changes.
+- **Workflow:** list_member_positions for actor ID; reject absent membership; require_meeting and enforce current meeting visibility. Select the documented metadata, query latest linked tasks, and filter current task visibility before projecting/counting. Consume current assignee_people from that query, not per-task load_people calls. Read load_meeting_summary and return its stored people/skipped-task names directly. Remove old diagnostic-ID collection, diagnostic-task queries, and filter_not_applied.
+- **Output:** HTTP 200 with flattened Meeting detail; people_mentioned is a stored Person list, not strings; not_applied is visibility-skipped tasks with null IDs; no error_reason.
+
+#### handle_generate_meeting_summary — /meetings/summary
+
+- **Inputs:** user_id and args.meeting_id only; derive organization from the meeting.
+- **Authority:** Executive or Leader; summary_status pending/error and transcript_status ready. Reject processed summaries before mutation.
+- **Workflow and functions:** Follow the approved ordered call sequence and five new function contracts in [zoom.md](zoom.md#manual-summary-extraction-implementation), including full-source model inputs, summary_submission, current member validation, individual visibility skips, source history insertion, final JSON, transactional ready status, and error/temp cleanup.
+- **Output:** Empty HTTP 204 after generation and storage. This route and the reader changes above are implemented.
+- **Failure distinction:** An unavailable ready transcript sets transcript_status error and leaves summary_status unchanged. Model/tool/result/application failures roll back created tasks and attempt summary_status error separately.
 
 #### handle_preview_meeting_visibility — /meetings/visibility-preview
 
@@ -934,16 +939,25 @@ No collection is returned. Failure to satisfy the leadership prerequisite change
 | 4 | utils/information/access.py: require_task, require_meeting. | Task/meeting existence and organization checks only; handlers own membership, role, and visibility checks and explicitly call lock_organization. |
 | 5 | utils/information/tasks.py validate_assignees, visibility_effects, change_task_field, remove_user_assignments. | Async batched assignment validation and per-task visibility-transition effects using list_member_positions, plus snapshot preparation for field edits and assignment cleanup; handlers perform authority checks and history inserts; ordered display people come from load_people. |
 | 6 | utils/information/members.py remove_membership. | Shared cleanup preparation and membership deletion use the caller connection; handlers insert returned changes with actor attribution. |
-| 7 | utils/information/meetings.py filter_not_applied, load_meeting_summary; environment-configured summary path. | Pure diagnostic filtering using handler-authorized task IDs and file reading from environment-configured SUMMARY_DIRECTORY relative to core/; SQL already supplies meeting base fields and registered_by. |
+| 7 | Summary reader implements the extraction/read contract in zoom.md. | Target reader has four fields, stored Person/skipped-task shapes, no error_reason, and no filter_not_applied diagnostic lookup; paths remain core-relative. |
 | 8 | handlers/organizations.py five handlers. | Inline argument checks and exact organization response contracts. |
 | 9 | handlers/members.py six handlers; handlers/users.py one handler. | Role, transfer, removal, departure, and account workflows use SQL-only db functions and shared reasoning helpers. |
 | 10 | handlers/tasks.py eleven handlers. | Four field edits reuse change_task_field; other one-off endpoint decisions remain inline. |
-| 11 | handlers/meetings.py five handlers. | Reads, diagnostics, linked-task visibility effects, and deletions match the catalog. |
+| 11 | Six meeting handlers, including manual summary extraction in zoom.md. | Preserve visibility/deletion behavior; implement revised read fields alongside manual extraction. |
 | 12 | main.py imports for the 28 information handlers and 28 explicit add_api_route calls with POST and success status. | Existing middleware/formatter and application lifetime are reused; frontend error details remain controlled. |
 
 ## Scope boundaries
 
-Do not implement runtime code while editing this plan. Keep the agreed 28 API behaviors and response ordering. No chat-only files are listed or refactored. Shared check_user/save_request already take connection in the current code; preserve that ownership pattern. The action connection is opened by the handler and passed into all SQL functions and asynchronous reasoning helpers.
+Do not implement runtime code while editing this plan. Keep existing Information behavior except the extraction/read changes. Reuse chat model construction only as described in zoom.md; do not refactor chat execution or persistence. Shared check_user/save_request already take connection in the current code; preserve that ownership pattern. The action connection is opened by the handler and passed into all SQL functions and asynchronous reasoning helpers.
 
-No meeting registration, Zoom account connection, processing retry, source retrieval, evidence storage, embeddings, RAG, task matching, or summary writer is added. No assignment acknowledgement storage or server badges. No universal task/profile/name editor. No soft deletion, preview tokens, optimistic revision checks, write retries, or new error-handling functions. Future file-artifact cleanup remains separately designed. Native database constraints and the single action transaction remain required.
+Zoom account connection, registration, and manual transcript retrieval are implemented under zoom.md. The manual summary writer/retry is implemented. Evidence storage, embeddings, RAG, task matching, and automatic processing remain outside this extension. No assignment acknowledgement storage or server badges. No universal task/profile/name editor. No soft deletion, preview tokens, optimistic revision checks, write retries, or new error-handling functions. Future file-artifact cleanup remains separately designed. Native database constraints and the single action transaction remain required.
 
+## Excluded extraction/read choices
+
+- Decided to not keep error_reason, string-only people_mentioned, generic diagnostic messages, or old diagnostic-task filtering in the target meeting read.
+- Decided to not store created tasks or their assignees in the summary file; return their latest database state and include current names in the task query.
+- Decided to not refresh stored people_mentioned or skipped-task names from current users.
+- Decided to not reuse manual insert_snapshot for meeting-sourced task histories.
+- Decided to not add task matching, automatic processing, or summary concurrency guards in this extension.
+- Decided to not treat an unavailable ready transcript as a summary-generation error.
+- Decided to not execute runtime code or tests while reconciling these documents. The complete extraction exclusions remain at the end of zoom_description.md.

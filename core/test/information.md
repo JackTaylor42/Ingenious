@@ -2,7 +2,7 @@
 
 This stage implements the 28 APIs in [information_description.md](../implementation/information_description.md), following the exact function order in [information.md](../implementation/information.md). The preceding stage is **Server and Chat**, mapped in [plan.md](plan.md). The shared input verifier, error formatter, middleware, and lifespan keep their Server and Chat tests; Information adds composition and regression coverage.
 
-All 12 Information implementation steps are complete. Selecting a milestone imports its real modules and fails on missing implementation. Collection itself does not prove correctness. The completed native database run and branch-coverage review are recorded in [validation.md](validation.md).
+The 12 existing Information implementation steps are complete. The approved manual extraction/read changes are planned: revised reader tests require --zoom-step 17 in addition to their Information step. The old diagnostic filter is retired; new POST /meetings/summary is mapped with the five-function extension in [summary.md](summary.md). Selecting a milestone imports its real modules and fails on missing implementation. Collection itself does not prove correctness. The completed native database run and branch-coverage review are recorded in [validation.md](validation.md).
 
 ## Running in implementation order
 
@@ -24,11 +24,11 @@ A selected step expects every earlier dependency to exist. Helpers and handlers 
 | 4 | require_task, require_meeting | test_information_helpers.py | Native wrong-organization/missing/snapshot-less records |
 | 5 | Four task reasoning helpers | test_information_helpers.py | Real change_task_field + require_task |
 | 6 | remove_membership | test_information_helpers.py | Real membership removal + assignment cleanup |
-| 7 | Diagnostic filter and summary reader | test_information_helpers.py | Real file reader + diagnostic filter |
+| 7 | Summary reader; revised contracts additionally require Zoom step 17 | test_information_helpers.py | Four-field artifact with stored people/visibility-skipped tasks; old diagnostic filter retired |
 | 8 | Five organization handlers | test_information_handlers.py; test_information_organizations.py | Native creation/read/search, original audit and failed action |
 | 9 | Six member handlers; user deletion | test_information_handlers.py; test_information_members.py; test_information_users.py | Native demotion/transfer/account deletion, multi-org rollback, pending-chat admission recheck |
 | 10 | Eleven task handlers | test_information_handlers.py; test_information_tasks.py | Native creation/edit/history/list/visibility/assignment/deletion lifecycle and failed-first-snapshot rollback |
-| 11 | Five meeting handlers | test_information_handlers.py; test_information_meetings.py | Native diagnostics/linked task visibility/source deletion and partial-batch rollback |
+| 11 | Five existing meeting handlers; revised read cases also require Zoom step 17 | test_information_handlers.py; test_information_meetings.py | Current linked tasks, stored visibility skips, visibility/source deletion and rollback |
 | 12 | Explicit main route registration | test_information_integration.py | Real application middleware and registered APIs using native pool |
 
 ## Shared branch matrices
@@ -81,12 +81,11 @@ Unit tests below are in `test_information_helpers.py`. Composition tests are in 
 | require_task | utils/information/access.py | 4 | test_require_element; test_require_query_failure | test_change_field_composes_real_require_task | Present/restricted data returned without actor checks; missing data is generic 422; SQL filters receive selected organization/ID; failure and cancellation propagate. |
 | require_meeting | utils/information/access.py | 4 | test_require_element; test_require_query_failure | test_native_require_helpers_reject_wrong_org_and_snapshotless_task | Present data, absent/wrong-organization 422, restricted visibility left to handler, failure/cancellation. |
 | validate_assignees | utils/information/tasks.py | 5 | test_validate_assignees; test_task_helper_failure_stops_composition | test_native_task_lifecycle_history_visibility_and_failed_actions | Empty, order-preserving deduplication, all three roles, restricted eligibility, absent membership, first failure, one batched lookup; no person/existence lookup. |
-| visibility_effects | utils/information/tasks.py | 5 | test_visibility_effects; test_task_helper_failure_stops_composition | test_native_meeting_linked_visibility_diagnostics_and_source_deletion | Both unchanged transitions, both changed transitions, no restoration, Member/missing removal, Executive/Leader retention, sorting/deduplication, empty input, no query for reopening/unchanged. |
+| visibility_effects | utils/information/tasks.py | 5 | test_visibility_effects; test_task_helper_failure_stops_composition | test_native_meeting_linked_visibility_skips_and_source_deletion | Both unchanged transitions, both changed transitions, no restoration, Member/missing removal, Executive/Leader retention, sorting/deduplication, empty input, no query for reopening/unchanged. |
 | change_task_field | utils/information/tasks.py | 5 | test_change_task_field; test_task_helper_failure_stops_composition | test_change_field_composes_real_require_task | All four fields, null/empty clearing, ordered to-dos, both statuses, completed edits, unchanged 409, unavailable 422, seven-field copy, no input mutation or write. |
 | remove_user_assignments | utils/information/tasks.py | 5 | test_remove_user_assignments; test_task_helper_failure_stops_composition | test_membership_removal_composes_real_assignment_cleanup | Both visibility modes (all means both groups), empty and multiple tasks, completed tasks, preserve other fields, failure/cancellation. |
 | remove_membership | utils/information/members.py | 6 | test_remove_membership_composition | test_membership_removal_composes_real_assignment_cleanup | Prepare both visibility groups before deleting membership; return changes without inserting snapshots; preparation/deletion failures stop later work. |
-| filter_not_applied | utils/information/meetings.py | 7 | test_filter_not_applied_empty_and_missing; test_filter_not_applied_order_duplicates_and_no_identity_leak | test_summary_reader_to_diagnostic_filter | Null/empty input, accessible/inaccessible IDs, null IDs/names, all filtered, names/messages/ID ties, exact duplicates retained, no mutation or identity leakage. |
-| load_meeting_summary | utils/information/meetings.py | 7 | test_summary_valid_fields_and_missing_fields; test_summary_invalid_field_keeps_valid_siblings; test_summary_unavailable_is_all_null; test_summary_relative_path_uses_core_root_not_working_directory; test_summary_cancellation_propagates | test_summary_reader_to_diagnostic_filter | Complete/missing/empty fields, malformed arrays/diagnostics, bad root/JSON/encoding, absent config/file, unreadable file, valid siblings, core-relative path independent of cwd, cancellation. |
+| load_meeting_summary | utils/information/meetings.py | 7 | test_summary_valid_fields_and_missing_fields; test_summary_invalid_field_keeps_valid_siblings; test_summary_unavailable_is_all_null; test_summary_relative_path_uses_core_root_not_working_directory; test_summary_cancellation_propagates | test_summary_reader_returns_stored_people_and_visibility_skips | Planned step 17: four fields, stored Person objects and skipped tasks with null IDs, no error_reason/old diagnostic conversion, malformed fields, empty lists, missing files/config, valid siblings, core-relative paths and cancellation. |
 
 ## API handlers
 
@@ -117,11 +116,12 @@ Every row also receives the shared handler matrices above. The named module-spec
 | handle_change_task_visibility | handlers/tasks.py | 10 | /tasks/visibility | test_information_tasks.py | test_native_task_lifecycle_history_visibility_and_failed_actions |
 | handle_change_task_assignees | handlers/tasks.py | 10 | /tasks/assignees | test_information_tasks.py | test_native_task_lifecycle_history_visibility_and_failed_actions |
 | handle_delete_task | handlers/tasks.py | 10 | /tasks/delete | test_information_tasks.py | test_native_task_lifecycle_history_visibility_and_failed_actions |
-| handle_list_meetings | handlers/meetings.py | 11 | /meetings/list | test_information_meetings.py | test_native_meeting_linked_visibility_diagnostics_and_source_deletion |
-| handle_read_meeting | handlers/meetings.py | 11 | /meetings/read | test_information_meetings.py | test_native_meeting_linked_visibility_diagnostics_and_source_deletion |
-| handle_preview_meeting_visibility | handlers/meetings.py | 11 | /meetings/visibility-preview | test_information_meetings.py | test_native_meeting_linked_visibility_diagnostics_and_source_deletion |
-| handle_change_meeting_visibility | handlers/meetings.py | 11 | /meetings/visibility | test_information_meetings.py | test_native_meeting_linked_visibility_diagnostics_and_source_deletion |
-| handle_delete_meeting | handlers/meetings.py | 11 | /meetings/delete | test_information_meetings.py | test_native_meeting_linked_visibility_diagnostics_and_source_deletion |
+| handle_list_meetings | handlers/meetings.py | 11 | /meetings/list | test_information_meetings.py | test_native_meeting_linked_visibility_skips_and_source_deletion |
+| handle_read_meeting | handlers/meetings.py | 11 | /meetings/read | test_information_meetings.py | test_native_meeting_linked_visibility_skips_and_source_deletion |
+| handle_generate_meeting_summary | handlers/meetings.py | Zoom 16 | /meetings/summary | test_summary_handlers.py | test_summary_integration.py |
+| handle_preview_meeting_visibility | handlers/meetings.py | 11 | /meetings/visibility-preview | test_information_meetings.py | test_native_meeting_linked_visibility_skips_and_source_deletion |
+| handle_change_meeting_visibility | handlers/meetings.py | 11 | /meetings/visibility | test_information_meetings.py | test_native_meeting_linked_visibility_skips_and_source_deletion |
+| handle_delete_meeting | handlers/meetings.py | 11 | /meetings/delete | test_information_meetings.py | test_native_meeting_linked_visibility_skips_and_source_deletion |
 
 ## Deliberately excluded
 
@@ -180,7 +180,7 @@ These supplement the shared matrices and identify the exact unit cases for each 
 | /tasks/assignees | test_information_tasks.py | test_assignee_conflicts_are_atomic; test_assignee_add_remove_dedup_and_complete_snapshot; test_assignee_single_direction_updates; test_invalid_assignee_addition_rejects_entire_edit; test_unavailable_task_propagates_without_writes |
 | /tasks/delete | test_information_tasks.py | test_unavailable_task_propagates_without_writes; test_task_action_failure_rolls_back |
 | /meetings/list | test_information_meetings.py | test_meeting_list_projection_visibility_statuses_and_registrant |
-| /meetings/read | test_information_meetings.py | test_meeting_detail_access; test_meeting_detail_latest_tasks_counts_and_unlinked_diagnostics; test_unavailable_meeting_has_same_422 |
+| /meetings/read | test_information_meetings.py | test_meeting_detail_access; test_meeting_detail_latest_tasks_counts_and_stored_visibility_skips; test_unavailable_meeting_has_same_422 |
 | /meetings/visibility-preview | test_information_meetings.py | test_meeting_visibility_preview_skips_matching_and_includes_completed; test_meeting_preview_all_linked_tasks_already_match; test_unavailable_meeting_has_same_422; test_meeting_values_are_validated_before_action |
 | /meetings/visibility | test_information_meetings.py | test_meeting_visibility_change_matrix; test_meeting_visibility_default_does_not_touch_tasks; test_meeting_values_are_validated_before_action; test_unavailable_meeting_has_same_422; test_meeting_write_failure_rolls_back |
 | /meetings/delete | test_information_meetings.py | test_unavailable_meeting_has_same_422; test_meeting_write_failure_rolls_back |

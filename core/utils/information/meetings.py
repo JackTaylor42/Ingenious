@@ -1,27 +1,18 @@
-"""Read optional summary artifacts and filter diagnostics using authorized task IDs."""
+"""Read stored summary fields and visibility-skipped tasks without refreshing saved names."""
 
 import json
 import os
 from asyncio import to_thread
 from pathlib import Path
+from datetime import date
 
 
-def filter_not_applied(entries, accessible_task_ids):
-    """Order diagnostics and omit task entries absent from the caller-authorized ID set."""
-    if entries is None:
-        return None
-    accessible_task_ids = set(accessible_task_ids)
-    # Boolean sort keys place missing names and IDs after available values.
-    return sorted(
-        (entry for entry in entries if entry['task_id'] is None or entry['task_id'] in accessible_task_ids),
-        key=lambda entry: (entry['task_name'] is None, entry['task_name'] or '', entry['message'],
-                           entry['task_id'] is None, entry['task_id'] or 0),
-    )
+# DEPRECATED: Boolean sort keys place missing names and IDs after available values.
 
 
 async def load_meeting_summary(meeting_id):
     """Read optional summary fields, retaining valid siblings of malformed fields."""
-    summary = dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'error_reason', 'not_applied'))
+    summary = dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'not_applied'))
     directory = os.environ.get('SUMMARY_DIRECTORY')
     if not directory or not directory.strip():
         return summary
@@ -34,19 +25,42 @@ async def load_meeting_summary(meeting_id):
         return summary
     if not isinstance(content, dict):
         return summary
-    for field in ('topics', 'decisions', 'people_mentioned'):
+    for field in ('topics', 'decisions'):
         value = content.get(field)
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
             summary[field] = value
-    error_reason = content.get('error_reason')
-    if isinstance(error_reason, str):
-        summary['error_reason'] = error_reason
-    entries = content.get('not_applied')
-    if isinstance(entries, list) and all(
-        isinstance(entry, dict) and {'task_id', 'task_name', 'message'} <= entry.keys()
-        and (entry['task_id'] is None or type(entry['task_id']) is int)
-        and (entry['task_name'] is None or isinstance(entry['task_name'], str))
-        and isinstance(entry['message'], str) for entry in entries
-    ):
-        summary['not_applied'] = [{key: entry[key] for key in ('task_id', 'task_name', 'message')} for entry in entries]
+    names = ('user_name', 'first_name', 'last_name')
+    person_keys = ('user_id', *names)
+    task_keys = ('task_id', 'task_history_id', 'task_name', 'status', 'due_date', 'assignees')
+    for field in ('people_mentioned', 'not_applied'):
+        entries = content.get(field)
+        if not isinstance(entries, list):
+            continue
+        valid = True
+        if field == 'not_applied':
+            for entry in entries:
+                if (not isinstance(entry, dict) or not set(task_keys) <= entry.keys()
+                        or entry['task_id'] is not None or entry['task_history_id'] is not None
+                        or not isinstance(entry['task_name'], str) or not entry['task_name'].strip()
+                        or entry['status'] != 'incomplete' or not isinstance(entry['assignees'], list)):
+                    valid = False
+                    break
+                due_date = entry['due_date']
+                if due_date is not None:
+                    try:
+                        valid = isinstance(due_date, str) and len(due_date) == 10 and date.fromisoformat(due_date).isoformat() == due_date
+                    except ValueError:
+                        valid = False
+                    if not valid:
+                        break
+            people = [person for entry in entries for person in entry['assignees']] if valid else []
+        else:
+            people = entries
+        if not valid or any(not isinstance(person, dict) or not set(person_keys) <= person.keys()
+                            or type(person['user_id']) is not int
+                            or any(person[name] is not None and not isinstance(person[name], str) for name in names)
+                            for person in people):
+            continue
+        summary[field] = ([{key: person[key] for key in person_keys} for person in entries] if field == 'people_mentioned'
+                          else [{key: entry[key] for key in task_keys} for entry in sorted(entries, key=lambda entry: entry['task_name'])])
     return summary

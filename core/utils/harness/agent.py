@@ -92,7 +92,7 @@ def build_tools():
     return [get_weather]
 
 
-async def build_agent(candidate, candidate_state):
+async def build_agent(candidate, candidate_state, *, system_prompt=SYSTEM_PROMPT, tools=None):
     """Build a native graph and return it with the HTTP clients the caller must close.
 
     candidate contains resolved native provider options and routing metadata.
@@ -101,7 +101,7 @@ async def build_agent(candidate, candidate_state):
     """
     clients = []
     try:
-        tools = build_tools()
+        tools = build_tools() if tools is None else tools
         options = {name: value for name, value in candidate.items()
                    if name not in ('weight', 'api_key_env')}
         provider = options['model_provider']
@@ -134,7 +134,7 @@ async def build_agent(candidate, candidate_state):
         if provider == 'mistralai':
             clients.extend([model.client, model.async_client])
 
-        graph = create_agent(model=model, tools=tools, system_prompt=SYSTEM_PROMPT)
+        graph = create_agent(model=model, tools=tools, system_prompt=system_prompt)
         return graph, clients
     except BaseException:
         for client in clients:

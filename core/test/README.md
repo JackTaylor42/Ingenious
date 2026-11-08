@@ -1,14 +1,15 @@
 # Backend tests
 
-The suite has three implementation stages:
+The suite covers the implemented backend and manual summary extension:
 
 | Stage | Function and test map | Execution |
 | --- | --- | --- |
 | Server and Chat | [plan.md](plan.md) | Default suite; implemented runtime |
 | Information | [information.md](information.md) | Enable through `--information-step 1` to `--information-step 12` |
-| Zoom connection/access and meeting contracts | [zoom.md](zoom.md) | All runtime stages through 12 are implemented and selected through `--zoom-step 12` |
+| Zoom connection/access and meeting contracts | [zoom.md](zoom.md) | Implemented stages through 12; select with --zoom-step 12 |
+| Manual summary extraction and revised meeting reads | [summary.md](summary.md) | Implemented; select stages 14–17 with --zoom-step 17 and --information-step 12 |
 
-Information tests follow the 12 implementation steps in the design document. Each step includes unit tests for its functions and integration tests once their dependencies exist. Earlier steps remain selected as later ones are enabled. Missing selected functions fail; future steps are explicitly deselected. The default preserves the Server and Chat regression suite while Information is implemented.
+Information tests follow the 12 implementation steps in the design document. Each step includes unit tests for its functions and integration tests once their dependencies exist. Earlier steps remain selected as later ones are enabled. Missing selected functions fail; future steps are explicitly deselected. The default preserves the Server and Chat regression suite. Revised Information reader tests additionally require Zoom step 17; their obsolete diagnostic/string-people contracts have been replaced. Missing selected extraction functions fail rather than skip or xfail.
 
 Run from the repository root using the existing environment:
 
@@ -16,7 +17,8 @@ Run from the repository root using the existing environment:
 - Both stages through Information step 5: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 5 -q`
 - All unit cases: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 -m "not integration" -q`
 - Integration cases: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 -m integration --database -q`
-- Full coverage: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 --zoom-step 12 --database --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing`
+- Implemented baseline coverage: core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step 12 --zoom-step 12 --database --cov=core --cov-config=core/test/pyproject.toml --cov-branch --cov-report=term-missing
+- All extraction/read contracts: use --information-step 12 --zoom-step 17 with the full suite and native wrapper below. New test files, per-function branches, isolation, and commands are in summary.md.
 
 Native database tests use only an explicitly supplied dedicated `TEST_DATABASE_DSN`. Without `--database` they skip. The direct pytest commands above require the selected test schema to be initialized already; the workflow below prepares a fresh schema from the current SQL before running them. Offline tests prohibit external network connections and require no credentials. Pytest fixtures never create a database, replace an existing schema, install dependencies, or call a live model provider.
 
@@ -55,3 +57,9 @@ python -m pytest -c core/test/pyproject.toml core/test --database -q
 That direct command does not apply schema changes or create/drop schemas. An old schema can produce misleading results after SQL changes, so use the fresh-schema wrapper for current-schema verification. No backend server, running worker, provider key, or real model call is required for these tests.
 
 [validation.md](validation.md) records actual results. Collection proves that tests can be discovered; it does not prove that unimplemented functions pass. The Information suite defines documented branches ahead of implementation. Actual full branch coverage requires running the completed functions and reviewing the coverage report.
+
+## Current preparation status
+
+Manual extraction tests and revised stale reader cases are prepared on the server before implementation. This revision does not run pytest, collection, the native schema wrapper, or live services. Static syntax/document checks are not execution results. Keep validation.md's historical counts unchanged; record future runs there only after execution.
+
+The new contracts do not demand concurrency safeguards, request-specific temporary folders, task matching, or timezone conversion that the approved MVP excludes.

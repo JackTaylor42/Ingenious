@@ -22,6 +22,7 @@ async def test_meeting_list_projection_visibility_statuses_and_registrant(role,m
     assert body['meetings'][0]['has_happened'] is False
 
 
+@pytest.mark.zoom(17)
 @pytest.mark.parametrize('role',['Member','Executive','Leader'])
 @pytest.mark.parametrize('visibility',['all','executives'])
 async def test_meeting_detail_access(role,visibility,monkeypatch):
@@ -46,32 +47,32 @@ async def test_unavailable_meeting_has_same_422(route,monkeypatch):
     assert not endpoint.named('insert_snapshot') and not endpoint.named('delete_meeting') and not endpoint.named('set_meeting_visibility')
 
 
-async def test_meeting_detail_latest_tasks_counts_and_unlinked_diagnostics(monkeypatch):
+@pytest.mark.zoom(17)
+async def test_meeting_detail_latest_tasks_counts_and_stored_visibility_skips(monkeypatch):
+    from summary_support import skipped
     endpoint=Endpoint(monkeypatch,api('meetings/read'));endpoint.positions[7]='Member'
-    rows=[snapshot(task_id=21,status='complete',task_history_id=110),snapshot(task_id=22,task_history_id=111),
-          snapshot(task_id=23,task_visibility='executives')]
-    diagnostic={'task_id':24,'task_name':'unlinked','message':'kept'}
-    entries=[diagnostic,{'task_id':23,'task_name':'restricted','message':'hidden'},
-             {'task_id':None,'task_name':None,'message':'omitted'}]
-    endpoint.overrides['load_meeting_summary']=dict(topics=[],decisions=['decision'],people_mentioned=[],error_reason=None,not_applied=entries)
+    rows=[snapshot(task_id=21,status='complete',task_history_id=110,assignee_people=[person(8)]),
+          snapshot(task_id=22,task_history_id=111,assignee_people=[]),
+          snapshot(task_id=23,task_visibility='executives',assignee_people=[])]
+    entries=[skipped(task_name='Skipped')]
+    endpoint.overrides['load_meeting_summary']=dict(topics=[],decisions=['decision'],
+                                                   people_mentioned=[person(9)],not_applied=entries)
     def tasks(connection,org_id,**filters):
-        if filters.get('meeting_id')==31:return rows
-        ids=filters.get('task_ids');assert ids is not None and 24 in ids
-        return [row for row in [snapshot(task_id=24),rows[2]] if row['task_id'] in ids]
+        assert filters=={'meeting_id':31}
+        return rows
     endpoint.overrides['load_organization_tasks']=tasks
     endpoint.overrides['load_meeting_outcomes']=[dict(task_id=i,earliest_task_history_id=first,meeting_task_history_id=source)
       for i,first,source in [(21,1,1),(22,2,3),(23,4,4)]]
-    endpoint.overrides['filter_not_applied']=[diagnostic,entries[2]]
     status,body=await endpoint.invoke();assert status==200
     assert [task['task_id'] for task in body['tasks']]==[21,22]
     assert body['tasks'][0]['task_history_id']==110 and body['tasks'][0]['status']=='complete'
+    assert body['tasks'][0]['assignees']==[person(8)] and body['tasks'][1]['assignees']==[]
     assert all(set(task)=={'task_id','task_history_id','task_name','status','due_date','assignees'} for task in body['tasks'])
     assert body['tasks_created_count']==body['tasks_updated_count']==1
-    filtered=endpoint.named('filter_not_applied')[0]
-    assert filtered[0]==entries and 24 in filtered[1] and 23 not in filtered[1]
-    assert body['not_applied']==[diagnostic,entries[2]] and body['topics']==[]
-    assert len(endpoint.named('load_people'))==2
-    assert len(endpoint.named('list_member_positions'))==1
+    assert body['not_applied']==entries and body['people_mentioned']==[person(9)]
+    assert 'error_reason' not in body
+    assert not endpoint.named('load_people') and not endpoint.named('filter_not_applied')
+    assert len(endpoint.named('load_organization_tasks'))==1 and len(endpoint.named('list_member_positions'))==1
 
 
 @pytest.mark.parametrize('empty',[False,True])

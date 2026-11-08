@@ -20,7 +20,7 @@ from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_t
                            handle_change_task_status, handle_change_task_visibility, handle_change_task_assignees,
                            handle_delete_task)
 from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility,
-                              handle_change_meeting_visibility, handle_delete_meeting)
+                              handle_change_meeting_visibility, handle_delete_meeting, handle_generate_meeting_summary)
 from handlers.users import handle_delete_user
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
@@ -114,6 +114,7 @@ app.add_api_route('/tasks/assignees', handle_change_task_assignees, methods=['PO
 app.add_api_route('/tasks/delete', handle_delete_task, methods=['POST'], status_code=204)
 app.add_api_route('/meetings/list', handle_list_meetings, methods=['POST'], status_code=200)
 app.add_api_route('/meetings/read', handle_read_meeting, methods=['POST'], status_code=200)
+app.add_api_route('/meetings/summary', handle_generate_meeting_summary, methods=['POST'], status_code=204)
 app.add_api_route('/meetings/visibility-preview', handle_preview_meeting_visibility, methods=['POST'], status_code=200)
 app.add_api_route('/meetings/visibility', handle_change_meeting_visibility, methods=['POST'], status_code=204)
 app.add_api_route('/meetings/delete', handle_delete_meeting, methods=['POST'], status_code=204)

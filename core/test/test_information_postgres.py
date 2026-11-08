@@ -117,7 +117,7 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
         assert [row['task_id'] for row in rows]==[task,updated] and no_history not in [row['task_id'] for row in rows]
         current=rows[0];assert current['task_history_id']==ids[-1] and current['task_name']=='Latest' and current['status']=='complete'
         assert current['task_visibility']=='executives' and current['assignees']==[]
-        assert set(current)=={'task_id','org_id','task_history_id',*FIELDS,'meeting_id','editor','task_history_ts'}
+        assert set(current)-{'assignee_people'}=={'task_id','org_id','task_history_id',*FIELDS,'meeting_id','editor','task_history_ts'}
         assert await tasks.load_organization_tasks(c,org,task_ids=[])==[]
         assert await tasks.load_organization_tasks(c,org,task_ids=[foreign,-1])==[]
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,task_ids=[task,task])]==[task]
@@ -306,22 +306,23 @@ async def test_native_task_lifecycle_history_visibility_and_failed_actions(postg
 
 
 @pytest.mark.information(11)
-async def test_native_meeting_linked_visibility_diagnostics_and_source_deletion(postgres,tmp_path,monkeypatch):
+@pytest.mark.zoom(17)
+async def test_native_meeting_linked_visibility_skips_and_source_deletion(postgres,tmp_path,monkeypatch):
     import json
     p=postgres;org=await create_organization(p);member=await second_user(p);app=app_for(p,11)
     assert await call(app,member,'organizations/add-member',{'org_id':org})==(204,None)
     meeting=await add_meeting(p,org,transcript_status='ready',summary_status='ready')
     linked,_=await add_task(p,org,[dict(meeting_id=meeting,assignees=[member]),dict(task_name='Latest',assignees=[member],status='complete')])
-    unlinked,_=await add_task(p,org,[dict(assignees=[])])
     restricted,_=await add_task(p,org,[dict(meeting_id=meeting,task_visibility='executives',assignees=[])])
     monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
-    (tmp_path/f'{meeting}.json').write_text(json.dumps(dict(topics=[],decisions=[],people_mentioned=[],not_applied=[
-      dict(task_id=unlinked,task_name='unlinked',message='kept'),dict(task_id=restricted,task_name='secret',message='hidden')],error_reason=None)))
+    from summary_support import skipped
+    omitted=skipped(task_name='Visibility skipped',assignees=[])
+    (tmp_path/f'{meeting}.json').write_text(json.dumps(dict(topics=[],decisions=[],people_mentioned=[],not_applied=[omitted])))
     base={'org_id':org,'meeting_id':meeting}
     status,detail=await call(app,member,'meetings/read',base)
     assert status==200 and [r['task_id'] for r in detail['tasks']]==[linked]
     assert detail['tasks'][0]['task_name']=='Latest' and detail['tasks_created_count']==1 and detail['tasks_updated_count']==0
-    assert detail['not_applied']==[dict(task_id=unlinked,task_name='unlinked',message='kept')]
+    assert detail['not_applied']==[omitted] and 'error_reason' not in detail
     status,preview=await call(app,p.user,'meetings/visibility-preview',base|{'meeting_visibility':'executives'})
     assert status==200 and [r['task_id'] for r in preview['modified_tasks']]==[linked]
     assert preview['modified_tasks'][0]['task_status']=='complete'

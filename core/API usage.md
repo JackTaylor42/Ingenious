@@ -1,5 +1,7 @@
 # API usage
 
+POST /meetings/summary and the revised /meetings/read summary fields below are implemented. The six Zoom routes remain implemented. See implementation/zoom.md for the exact extraction workflow and implementation status.
+
 ### Common request format
 
 Send `Content-Type: application/json`. The following structures describe fields and types, not sample values. Quoted type labels stand for values of that type. `string: a | b` lists permitted string values; `T | null` allows JSON null. An array containing one type/object template describes every element and may be empty. `T[]` is shorthand for an array of `T`. Fields are required unless marked optional or conditionally present. Optional fields may be omitted; this does not make them nullable.
@@ -58,17 +60,11 @@ Missing and inaccessible meetings/tasks share HTTP 422 with `Requested item is u
 
 Historical users retain their IDs after account deletion; unavailable names are `null`. Person arrays sort by first name, last name, then username ascending. Missing users follow existing users, sorted by ID. Organization roster entries have non-null names, add `position`, and use their endpoint's roster order.
 
-**Diagnostic**
+**Visibility-skipped task**
 
-```json
-{
-  "task_id": "integer | null",
-  "task_name": "string | null",
-  "message": "string"
-}
-```
+not_applied uses the same task-entry fields as /meetings/read tasks, with task_id and task_history_id null, a nonblank task_name, status incomplete, nullable due_date, and assignees as Person objects. It means only a task skipped because of executives-only visibility, not a general error or omitted-material diagnostic. Stored person names come from the validated roster at extraction time.
 
-`Person | null` and `Diagnostic[] | null` below refer to these object structures. Other nested objects and arrays are expanded directly in each output.
+Person | null and Person[] | null below refer to the shared person structure. A visibility-skipped task list may be empty or null when unavailable. No diagnostic message or error_reason is returned.
 
 ### POST /chat
 
@@ -518,7 +514,7 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
   "meeting_zoom_link": "string",
   "topics": "string[] | null",
   "decisions": "string[] | null",
-  "people_mentioned": "string[] | null",
+  "people_mentioned": "Person[] | null",
   "tasks": [
     {
       "task_id": "integer",
@@ -538,8 +534,7 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
   ],
   "tasks_created_count": "integer",
   "tasks_updated_count": "integer",
-  "error_reason": "string | null",
-  "not_applied": "Diagnostic[] | null"
+  "not_applied": "Visibility-skipped task[] | null"
 }
 ```
 
@@ -547,13 +542,29 @@ The linked task values come from each task's latest snapshot, independently of t
 
 The created and updated counts describe this meeting's processing outcomes, filtered to accessible tasks. They do not claim that the displayed latest task values were all produced by this meeting. Creation/update classification remains relevant to these counts but is not returned as an outcome tag on each task.
 
-Use `not_applied` for failed task creation, omitted material, and unapplied changes such as a failed assignment. When no task could be created, task_id is null. When omitted material does not identify a task, both task_id and task_name are null and the frontend displays only message. Do not invent a placeholder task name. When a task exists, include the entire diagnostic entry only if the caller can currently access that task. Do not conceal an inaccessible existing task by changing its ID to null: omit its name and message too.
+not_applied contains only visibility-skipped tasks. Each entry has task_id null, task_history_id null, task_name string, status incomplete, due_date as YYYY-MM-DD or null, and assignees as Person objects. No existing task was inserted for these entries, and there is no diagnostic message or error_reason.
 
-Everyone who can access the meeting may read its processing diagnostics, subject to the task filter above. Deleted registrants retain their IDs, with unavailable names returned as null.
+people_mentioned and skipped-task assignees return the stored user_id, user_name, first_name, and last_name from the validated extraction-time roster. Do not query current names again. Created tasks are not copied into the JSON; their displayed latest assignments and names come from the existing task query without separate per-task name queries. Current meeting/task authorization and existing created/updated counts are retained.
 
-Catch errors encountered while reading or parsing the summary and diagnostic files rather than failing the whole meeting read. Return null for affected topics, decisions, and people_mentioned fields, and likewise null for unavailable not_applied content. When content is available, each collection must be an array, including an empty array when there is nothing to report. File-read failure is different from a pending or failed processing status; it does not by itself redefine the stored statuses. The approved reader contract is one JSON file named <meeting_id>.json under the environment-configured SUMMARY_DIRECTORY, containing topics, decisions, people_mentioned, error_reason, and not_applied. SUMMARY_DIRECTORY is configured as data/summary/ and TRANSCRIPT_DIRECTORY as data/transcript/ in the server environment supplied through .env and the existing launcher. Resolve both relative to server root core/, regardless of the process working directory, giving core/data/summary/ and core/data/transcript/ with those settings. Do not hard-code the old meeting-specific summary path or load .env in application code. Unset/empty SUMMARY_DIRECTORY leaves summary fields unavailable rather than selecting a fallback directory. Transcript operations remain outside these APIs. Missing/unreadable/invalid-root files return null for all five fields; an invalid individual field is null while valid siblings remain available. A malformed diagnostic entry makes not_applied null. The generated Ingenious JSON summary writer and processing pipeline remain deferred. These meeting-read APIs do not change statuses on file-read failure; the manual transcript writer has its own explicit status transitions.
+The final summary artifact under core-relative SUMMARY_DIRECTORY/{meeting_id}.json contains only topics, decisions, people_mentioned, and not_applied. Missing/unreadable/invalid-root files return four null summary fields without changing statuses; malformed individual fields become null while valid siblings survive. Available empty lists stay empty. Unset/empty SUMMARY_DIRECTORY returns unavailable fields, not a fallback path. Application code uses the launcher environment rather than reading .env.
 
-**Order:** tasks by task_id ascending. Assignees use the shared person order. Summary lists retain generated order. not_applied is ordered by task_name ascending with null names last, then message ascending, then task_id ascending with null IDs last.
+**Order:** tasks by task_id ascending; current assignees use shared person order. Topics, decisions, and people_mentioned retain generated order. Sort not_applied by task_name ascending, retaining submission order for ties; its stored assignees use shared person order.
+
+#### POST /meetings/summary
+
+**Successful status:** HTTP 204, empty body after extraction and storage complete.
+
+**Input:** the common user_id envelope with args.meeting_id, the internal registration ID. No org_id, UUID, timezone, transcript, prompt, roster, or model override is required or consumed.
+
+Only Executives and the Leader of the meeting's organization may call it. summary_status must be pending or error; ready returns 409 with Meeting has already been processed. transcript_status must be ready. Pending/error source statuses reject without changes. If the ready source file is unavailable, record transcript_status error and leave summary_status unchanged; do not call the model.
+
+Read the full stored Zoom summary from TRANSCRIPT_DIRECTORY/{meeting_id}.md and provide it, actual UTC meeting start time, meeting ID, and roster IDs/names to the standalone extraction model. No Zoom API/token check or chat history is involved. The summary_submission tool writes a temporary proposed result under core/data/tmp/summary/{submitted_meeting_id}.json. After successful model completion, validate the requested meeting-ID file and every referenced user ID against current membership. Any invalid ID, malformed result, tool error, or model failure fails extraction.
+
+For an executives-only meeting, skip only each task having an ordinary Member assignee and include it in not_applied. Insert the other tasks as new tasks with inherited visibility, incomplete status, and source-meeting histories. Empty tasks/all tasks skipped are valid successful results. Tasks are independent commitments; explicitly stated supporting steps are to_dos string lists. Dates are date-only YYYY-MM-DD values, with clear relative deadlines resolved from the UTC meeting date; no local-time conversion is added.
+
+In one transaction insert all applicable tasks/histories, write the final four-field summary JSON, set summary_status ready, and commit. Roll back task/history inserts on failure and attempt summary_status error separately. A final file may remain after a database failure. Clean the requested temporary file at the end; wrong-ID files may remain. Repeated successful submissions simply overwrite their file. No new extraction guard, stale-file cleanup before invocation, request-specific folder, or concurrency guarantee is added.
+
+The frontend waits for this request to finish and then calls /meetings/read. The five new functions, full prompt, error/status boundaries, and exclusions are specified in implementation/zoom.md and implementation/zoom_description.md. This route and the revised read shapes are implemented; verification results are recorded in core/test/validation.md.
 
 #### POST /meetings/visibility-preview
 
@@ -1104,7 +1115,7 @@ Returns an empty 204 only after credential persistence commits. The backend exch
 | 502 | `Unable to communicate with Zoom.` for provider/transport/unusable-response failures |
 | 504 | `Zoom request timed out.` |
 
-Errors contain only the string `detail`. Start authorization for the exact authorization-required 403, offer a new attempt after invalid code, and treat 502/504 as operation failures. Callback denial stays in the app flow. Codes, tokens, profiles, and credential rows never appear in API responses. There is no standalone access-check endpoint. Planned meeting-resource operations return authorization-required 403 for upstream HTTP 401 without forced refresh or retry; only definite refresh rejection deletes the shared credential group.
+Errors contain only the string `detail`. Start authorization for the exact authorization-required 403, offer a new attempt after invalid code, and treat 502/504 as operation failures. Callback denial stays in the app flow. Codes, tokens, profiles, and credential rows never appear in API responses. There is no standalone access-check endpoint. Meeting-resource operations return authorization-required 403 for upstream HTTP 401 without forced refresh or retry; only definite refresh rejection deletes the shared credential group.
 
 ## Code-only Marketplace testing (user-approved extension)
 
@@ -1174,5 +1185,13 @@ The fixed 502 details are Unable to retrieve Zoom meeting., Unable to list Zoom 
 - Decided to not fan out manual replacement across rows sharing a Zoom number or UUID.
 - Decided to not replace an already processed meeting or add concurrent same-meeting retrieval.
 - Decided to not use numeric Zoom resource codes, return provider prose, or refresh/retry a resource after its HTTP 401.
-- Decided to not add downstream summary/task processing, distributed guards, schema migrations, or legacy backfills.
+- Decided to not add automatic processing or task matching; manual POST /meetings/summary is implemented. Distributed guards, schema migrations, and legacy backfills remain excluded.
 - Deployment and verification results are recorded in test/validation.md. The complete decision/exclusion list is at the end of implementation/zoom_description.md.
+
+### Excluded manual extraction choices
+
+- Decided to not return error_reason or general diagnostic messages, keep mentioned people as strings, or store created tasks in the final JSON.
+- Decided to not match existing tasks, infer hypothetical work, or invent people, overview details, steps, or deadlines.
+- Decided to not mark summary_status error for an unavailable ready transcript; record transcript_status error instead.
+- Decided to not use local-time conversion, new extraction guards, initial stale-file cleanup, or request-specific temporary folders now.
+- Decided to not accept a file after model/tool failure, commit tasks individually, or roll back final-file replacement after a database failure.

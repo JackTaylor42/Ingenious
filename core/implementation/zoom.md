@@ -1,34 +1,34 @@
-# Zoom connection, meeting registration, and manual transcript implementation plan
+# Zoom connection, meeting registration, transcript retrieval, and summary extraction implementation plan
 
 ## Scope and authority
 
-Implement the final decisions in [zoom_description.md](zoom_description.md): account connection, access checking, meeting registration, manual actual-session selection, and retrieval of Zoom Meeting Summary with AI Companion as the transcript. The same manual retrieval API supplies error retry. Retain the former webhook design as deprecated reference only; do not implement or register it in this MVP. Existing connection and token-refresh contracts remain unchanged.
+Implement the final decisions in [zoom_description.md](zoom_description.md): account connection, access checking, meeting registration, manual actual-session selection, retrieval of Zoom Meeting Summary with AI Companion as the transcript, and manual extraction into topics, decisions, people, and new tasks. The transcript-retrieval API supplies source-download retry; the separate POST /meetings/summary retries extraction while summary_status is pending or error. Retain the former webhook design as deprecated reference only; do not implement or register it in this MVP. Existing connection and token-refresh contracts remain unchanged.
 
 User-approved Marketplace testing extension (2026-11-06): a callback with code and no state exchanges the code and persists credentials for the existing Ingenious user selected by server-only ZOOM_TEST_USER_ID. There is no default; this deployment explicitly selects user 1. Callbacks carrying state retain the iOS forwarding contract. This supersedes the earlier callback-only forwarding/no-SQL restriction for the code-only branch. No frontend implementation or schema change is added.
 
-Extend the backend with GET /oauth/zoom/callback, POST /zoom/connect, POST /zoom/meeting/check, POST /zoom/meeting/add, POST /zoom/meeting/sessions, and POST /zoom/meeting/transcript. Manual operations require current Executive/Leader authority and the caller's usable Zoom connection. They update only the selected organization-owned meeting, without automatic polling or downstream processing.
+Extend the backend with GET /oauth/zoom/callback, POST /zoom/connect, POST /zoom/meeting/check, POST /zoom/meeting/add, POST /zoom/meeting/sessions, and POST /zoom/meeting/transcript. Manual operations require current Executive/Leader authority and the caller's usable Zoom connection. They update only the selected organization-owned meeting, without automatic polling or automatic downstream processing. Add the separately approved POST /meetings/summary for explicit frontend-triggered extraction and new task creation; it uses the stored transcript and requires no Zoom access.
 
-The decisions confirmed during the Zoom design discussion govern this extension. They replace the earlier exclusion of Zoom connection APIs in [information_description.md](information_description.md) and the environment-only credential rule only for user-issued OAuth tokens. Zoom app credentials remain environment-only. [Request parsing and logging](request_logging.md) removes Requests, gives Messages direct user ownership, and replaces request auditing with metadata-only logging. With Credentials added, the resulting schema has eight tables. Organization, task, and chat contracts remain unchanged except for the explicitly listed meeting schema/read extensions.
+The decisions confirmed during the Zoom design discussion govern this extension. They replace the earlier exclusion of Zoom connection APIs in [information_description.md](information_description.md) and the environment-only credential rule only for user-issued OAuth tokens. Zoom app credentials remain environment-only. [Request parsing and logging](request_logging.md) removes Requests, gives Messages direct user ownership, and replaces request auditing with metadata-only logging. With Credentials added, the resulting schema has eight tables. Organization and chat contracts remain unchanged except for reusable prompt/tool selection in model construction. The manual extraction extension adds meeting-sourced initial task histories and replaces the explicitly listed meeting summary/read fields; task ownership, latest-state ordering, and existing manual editing remain intact.
 
 Use Python 3.12+, FastAPI, the existing async psycopg pool, plain parameterized SQL, httpx.AsyncClient, and standard-library URL handling. Add no dependencies, provider classes, DTOs, ORM, service layers, background jobs, or migration runner. SQL helpers take caller-owned connections and perform database work only. Handlers and Zoom support functions own network calls, reasoning, connection contexts, and transaction completion.
 
-Implemented runtime: request logging, Credentials, OAuth callback/connect, Zoom access/refresh helpers, shared HTTP-client lifespan, safe launcher logging, all four registration/manual APIs, their separate meeting guard, and their SQL/provider helpers. core/db/create.sql creates the final meeting schema directly. Live reconstruction and deployment are explicit maintenance; execution results belong in core/test/validation.md.
+Implemented runtime: request logging, Credentials, OAuth callback/connect, Zoom access/refresh helpers, shared HTTP-client lifespan, safe launcher logging, all four registration/manual APIs, their separate meeting guard, and their SQL/provider helpers. core/db/create.sql creates the final meeting schema directly. POST /meetings/summary, reusable model prompt/tool selection, meeting-sourced task insertion, and the new summary-reader shapes are implemented. Live reconstruction and deployment are explicit maintenance; execution results belong in core/test/validation.md.
 
 ## Folder and function ownership
 
 | File | Responsibility |
 | --- | --- |
-| core/main.py | Register the six explicit routes; retain the existing shared Zoom HTTP client, pool, and error formatting; add app.state.meeting_guards |
+| core/main.py | Preserve the six implemented Zoom routes and resources; register POST /meetings/summary separately; retain the existing transcript-only meeting guard |
 | core/handlers/zoom.py | Callback/connect, check/add, manual sessions/transcript handlers; own validation, selected-session association, file replacement, and transaction completion |
 | core/utils/zoom/zoom.py | Existing connection/access helpers; registration lookups; load_zoom_past_session, load_zoom_past_sessions, load_zoom_meeting_summary; controlled Zoom requests |
 | core/utils/db/credentials.py | load_credential, lock_issuer_credentials, upsert_credential, update_issuer_credentials, and delete_issuer_credentials; parameterized SQL only |
 | core/utils/verify/verify.py | parse_api_request for all active frontend calls; webhook parser retained only in the deprecated design |
-| core/utils/db/meetings.py | load_zoom_meeting, insert_zoom_meeting, associate_zoom_meeting_session, set_zoom_transcript_status; preserve existing meeting query helpers |
+| core/utils/db/meetings.py | Existing meeting helpers, including load_zoom_meeting and set_zoom_transcript_status; set_meeting_summary_status for extraction |
 | core/db/create.sql | Fresh schema with Credentials, complete meeting identifiers, nullable/nonunique UUID, and named pending partial unique index |
 | core/bin/start.sh, core/bin/start_local.sh | Prevent access logs from retaining OAuth callback query strings |
 | core/implementation/database.md | Record current fresh-creation schema and shared-token rules; distinguish source schema from live deployment |
-| core/API usage.md | Document the six route contracts when implemented; no standalone access-check endpoint |
-| core/README.md | Keep all six route contracts and their configuration current |
+| core/API usage.md | Distinguish the six implemented Zoom routes from POST /meetings/summary and its meeting-read changes; no standalone access-check endpoint |
+| core/README.md | Keep implemented route status and the manual extraction extension explicit |
 
 Use the existing namespace-package layout without __init__.py or re-exports. Database modules import neither handlers nor utils.zoom.zoom. Zoom support never imports handlers or main. Reuse utils.db.users.check_user through parse_api_request and main.process_api_http_error. No save_request function or Requests audit module is reused; request_logging.md specifies their removal. Reuse the common error formatter. No additional parser is required by the manual MVP. The retained Zoom signature parser is deprecated.
 
@@ -41,7 +41,10 @@ Use the existing namespace-package layout without __init__.py or re-exports. Dat
 | ZOOM_REDIRECT_URL | Full HTTPS backend callback URL, with path /oauth/zoom/callback |
 | ZOOM_TEST_USER_ID | Optional server-only existing Ingenious user ID for code-only Marketplace testing; no default |
 | ZOOM_WEBHOOK_SECRET_TOKEN | Deprecated webhook-only setting; not required by the manual MVP |
-| TRANSCRIPT_DIRECTORY | Transcript destination, resolved under core/ for a relative setting; one {meeting_id}.md file for each selected internal meeting |
+| TRANSCRIPT_DIRECTORY | Transcript destination and extraction source, resolved under core/ for a relative setting; one {meeting_id}.md file for each selected internal meeting |
+| SUMMARY_DIRECTORY | Extraction output directory; resolve relative settings under core/ and write {meeting_id}.json |
+
+The submission tool uses fixed core/data/tmp/summary/{submitted_meeting_id}.json; it adds no temporary-directory environment variable.
 
 The existing launcher exports these settings; application code never reads .env. Validate required settings before making an exchange or refresh request. Missing or invalid backend configuration produces a fixed generic 500 without exposing settings. Chat startup does not require Zoom credentials to be configured.
 
@@ -142,7 +145,7 @@ The GET callback does not use this verifier: its state branch has no Ingenious a
 
 ### lifespan and route registration — core/main.py
 
-Preserve the existing HTTP-client context in lifespan without altering pool, runner, or chat-guard behavior. Initialize and clean up a separate meeting_guards mapping for planned transcript retrieval. Register the six routes listed in Scope and authority directly with app.add_api_route; keep OAuth callback, frontend registration, and manual retrieval as separate handlers. Do not register the deprecated webhook routes. Reuse the existing HTTP error handler and generic unexpected-error middleware. Register handlers accepting Request only so framework validation does not echo OAuth query values.
+Preserve the existing HTTP-client context in lifespan without altering pool, runner, or chat-guard behavior. Preserve the existing meeting_guards mapping for implemented transcript retrieval. Preserve the six implemented Zoom registrations and register POST /meetings/summary directly with app.add_api_route. Keep OAuth callback, frontend registration, transcript retrieval, and extraction as separate handlers. The extraction extension adds no new guard or shared transcript/extraction coordination. Do not register the deprecated webhook routes. Reuse the existing HTTP error handler and generic unexpected-error middleware. Register handlers accepting Request only so framework validation does not echo OAuth query values.
 
 ### Logging — core/bin/start.sh and start_local.sh
 
@@ -273,7 +276,7 @@ This caller workflow also governs the registration lookups below. Their endpoint
 1. Call check_zoom_access(pool, client, user_id) and use its access_token and issuer_user_id internally. Saved access with more than one minute remaining is reused without row locking or a Zoom request.
 2. When one minute or less remains, check_zoom_access delegates to refresh_zoom_tokens. Refresh locks all existing credential rows for the shared Zoom identity in user_id order, reads the actor's current refresh token under that lock, and performs the exchange. Every admitted refresh performs the exchange, even if another caller refreshed while it waited.
 3. On refresh success, update the shared token fields, commit, and release the locks before continuing. On definite refresh-token rejection, delete the shared credentials, commit and release the locks, then raise HTTPException(403, detail='Zoom authorization required.'). Other refresh failures preserve credentials, release locks through transaction rollback, and retain the existing controlled 500/502/504 classification. They do not automatically require sign-in.
-4. Make the resource request using the returned access token after the credential transaction has completed. For the planned meeting/session/summary APIs, any upstream HTTP 401 returns controlled 403 with Zoom authorization required. directly. Do not refresh again, retry the resource request, or delete credentials solely because of this response. Use only HTTP status and the failed step for the remaining meeting-resource classification below; do not inspect provider codes or messages.
+4. Make the resource request using the returned access token after the credential transaction has completed. For the meeting/session/summary APIs, any upstream HTTP 401 returns controlled 403 with Zoom authorization required. directly. Do not refresh again, retry the resource request, or delete credentials solely because of this response. Use only HTTP status and the failed step for the remaining meeting-resource classification below; do not inspect provider codes or messages.
 5. On 403 with the exact detail Zoom authorization required., the frontend starts Zoom authorization. connect_zoom exchanges the new code and verifies /users/me before acquiring database locks. It then locks the verified identity group, upserts the actor, updates shared tokens, commits, and releases the locks before reporting success. The frontend may then start a new resource request.
 
 Database locks are transaction-scoped: commit, rollback, or cancellation cleanup releases them. There is no persistent lock flag to disable, and no lock is held while the user signs in. Existing credentials can remain after resource-token rejection until reauthorization replaces them; later resource attempts may return the same authorization-required 403. The initial connection /users/me verification uses the observed 401/code 124 authorization-required rule and otherwise retains controlled 502/504 failures; it precedes credential persistence.
@@ -414,6 +417,107 @@ Summary unavailable does not assert that it is still processing or will eventual
 
 HTTP-status-only matching deliberately combines different Zoom causes sharing that status into one step-specific explanation. A resource HTTP 401 requires reauthorization without forced refresh, resource retry, or credential deletion. The initial connection profile lookup retains its already implemented 401/integer code 124 handling; do not confuse that existing helper with these planned meeting-resource classifiers.
 
+## Manual summary extraction implementation
+
+This extension is implemented. Register POST /meetings/summary separately from the six implemented Zoom routes. It processes the full stored Zoom summary, called the transcript, into Ingenious topics, decisions, people, and new tasks. [The complete design and approved prompt](zoom_description.md#manual-summary-extraction-post-meetingssummary) govern it. No schema change is required; execution and deployment evidence is recorded in core/test/validation.md.
+
+### Function ownership and reuse
+
+| File | Function or change |
+| --- | --- |
+| core/main.py | Import handle_generate_meeting_summary and register POST /meetings/summary with successful status 204; preserve existing resources and guards |
+| core/handlers/meetings.py | New handle_generate_meeting_summary; own input/authority checks, transcript and submitted-file reads, result validation, visibility filtering, final-file save, transactions, failure status, and requested-temp cleanup |
+| core/utils/harness/summary.py | New run_summary_agent and native summary_submission tool; keep the fixed extraction prompt here |
+| core/utils/harness/agent.py | Reuse build_agent with configurable prompt/tools, preserving existing chat defaults and provider/client construction |
+| core/utils/db/tasks.py | Existing insert_task; new insert_meeting_snapshot for meeting-sourced complete history rows |
+| core/utils/db/meetings.py | Existing load_zoom_meeting and set_zoom_transcript_status; new set_meeting_summary_status |
+| core/utils/db/members.py | Reuse list_member_positions and list_organization_members |
+| core/utils/harness/runners.py | Reuse order_runners and the already loaded configuration |
+| core/utils/information/meetings.py | Change load_meeting_summary to the four-field artifact/person/skipped-task shapes; retire filter_not_applied's old diagnostics contract |
+| core/utils/db/tasks.py and core/handlers/meetings.py | Include current assignee person objects in the existing linked-task query and consume them in meeting reads, without per-task name queries |
+| core/implementation/information.md and information_description.md | Replace old error_reason/string-people/general-diagnostic contracts with the planned extraction/read contracts |
+
+Add exactly five functions: handle_generate_meeting_summary, run_summary_agent, summary_submission, insert_meeting_snapshot, and set_meeting_summary_status. Reuse the existing namespace layout and dependencies. Keep one-use JSON validation, person mapping, task partitioning, and file operations inline. SQL functions perform SQL only, take caller-owned connections, and never commit or raise business HTTP errors. Existing insert_snapshot remains the manual-edit function; it explicitly writes editor and a null meeting_id, so it is not the meeting-source writer.
+
+### Records and artifact formats
+
+| Record | Required fields |
+| --- | --- |
+| summary_submission arguments and temporary JSON | meeting_id integer; topics and decisions string lists; people_mentioned organization user-ID list; tasks list |
+| Proposed task | task_name nonblank string; overview string grounded in the source; to_dos string list; assignees organization user-ID list; due_date YYYY-MM-DD string or null |
+| Stored person | user_id, user_name, first_name, last_name from the validated roster |
+| Final summary JSON | topics string list, decisions string list, people_mentioned stored-person list, not_applied skipped-task list; no other top-level fields |
+| Skipped task in final JSON and meeting read | task_id null, task_history_id null, task_name string, status incomplete, due_date date string or null, assignees stored-person list |
+
+Lists may be empty. Required scalar fields remain typed even when the associated list is empty. Use only actual integer user IDs, not Boolean or numeric-string substitutions. Decode and validate submitted dates to Python datetime.date before SQL; serialize final-file dates as YYYY-MM-DD. Source relative deadlines are resolved by the prompt against the actual start date in UTC. No frontend timezone field or local conversion is added.
+
+Applicable tasks inherit the meeting's org_id and meeting_visibility and always begin incomplete. Each receives a new task_id and a complete meeting-sourced history row. Do not read existing tasks for matching. PostgreSQL already stores due_date as date and to_dos as text[]; decisions remain a string list in JSON. No schema change, new task status, table, index, or migration is required.
+
+Read the transcript from the environment-configured TRANSCRIPT_DIRECTORY/{meeting_id}.md. Use fixed core/data/tmp/summary/{submitted_meeting_id}.json for tool output and SUMMARY_DIRECTORY/{requested_meeting_id}.json for final output. Resolve relative directory configuration under core/, independent of the launch directory; use the existing launcher environment, not application .env reads. Use standard pathlib/json and asyncio.to_thread for blocking filesystem work. Keep the model call outside database connections/transactions. Temporary-file cleanup only targets the requested meeting-ID file at the end.
+
+### handle_generate_meeting_summary — core/handlers/meetings.py
+
+- **Inputs:** FastAPI Request; frontend envelope user_id and args.meeting_id only. Validate the internal ID using existing integer bounds and reject Boolean/string alternatives. No org_id, UUID, timezone, prompt, member list, or provider override is consumed.
+- **Output:** Empty HTTP 204 after complete storage and ready-status commit. Reuse common envelope errors, controlled authority/unavailable responses, processed-meeting 409 with Meeting has already been processed., and the shared unexpected-error formatter. No frontend SSE or returned model text is added.
+- **Workflow:** Follow the exact ordered calls below; keep validation and response assembly in this handler.
+- **Modifies:** Only this meeting's transcript availability status when its source is unavailable, or its summary status, final summary file, and newly created tasks/histories. Do not change the meeting's selected UUID, times, title, transcript content, other meetings, chat history, or credentials.
+
+1. Call parse_api_request(request, meetings/summary), then validate args.meeting_id.
+2. In a read connection, call load_zoom_meeting(connection, meeting_id). Derive org_id, actual_time, meeting_visibility, and statuses from this row. The existing SQL function returns the complete meeting despite its Zoom-specific name; do not add a second loader or rename it for this use.
+3. Call list_member_positions(connection, org_id, [user_id]); require current Executive/Leader authority. Reject summary_status ready before any model/file/task mutation. Only pending/error summary states are eligible.
+4. Require transcript_status ready. Pending/error source states reject without status mutations. Read the full source file. If it is missing or unreadable, call set_zoom_transcript_status(connection, [meeting_id], error) in a committed status transaction, leave summary_status unchanged, and return failure before running the model.
+5. Call list_organization_members(connection, org_id) for the full roster. Supply ID/name fields, internal meeting ID, actual start time in UTC, and the full transcript to run_summary_agent. Release all database connections before model execution.
+6. After successful model completion and no tool error, read data/tmp/summary/{requested_meeting_id}.json under core/. Require the file and validate its root, required fields, list item types, task names/content fields, and nullable dates. Do not use a prose response as a fallback.
+7. Reload list_organization_members before application. Validate every people_mentioned and task-assignee ID as a current member. An invalid ID fails the whole extraction before task creation. Build person objects from this roster, never from model-supplied names. For executives-only meeting visibility, partition tasks: any task with a Member assignee goes to not_applied; unassigned and otherwise eligible tasks remain applicable. All-visible meetings permit all current members.
+8. In one caller-owned database transaction, loop over applicable tasks: insert_task(connection, org_id), then insert_meeting_snapshot(connection, task_id, meeting_id, snapshot). Supply incomplete state, inherited visibility, and all five proposed task fields. Save the final four-field summary JSON, call set_meeting_summary_status(connection, meeting_id, ready), and commit. Ready is valid even with zero tasks or every task skipped for visibility. No per-task commit is allowed.
+9. On model/tool/submission/validation/storage failure after source availability, roll back task/history changes and attempt set_meeting_summary_status(connection, meeting_id, error) in a separate transaction. Preserve the original failure if error recording fails. Do not route source-unavailable, input, permission, or already-processed rejection through summary-error recording.
+10. In final cleanup, remove only the requested temporary file if present. Wrong-ID files may remain. Do not let cleanup hide the initiating failure; do not undo a completed database commit because cleanup fails. Return empty 204 only after the successful ready commit.
+
+Use ordinary exception/cancellation cleanup so an interrupted request cannot commit a partial task batch; status recording is best effort when a connection remains available. Do not add detached work or promise successful status/cleanup writes after process termination.
+
+### run_summary_agent — core/utils/harness/summary.py
+
+- **Inputs:** Existing configured runners; the fixed approved extraction prompt; the full source content, internal meeting ID, actual UTC start time, and roster ID/name fields.
+- **Modifies:** Request-local model/tool execution and owned model transports; summary_submission writes temporary files. No database, Messages, history, frontend stream, or Zoom call.
+- **Workflow:** Call order_runners, then build_agent with this fixed prompt and only summary_submission. Reuse provider construction, model selection, and existing candidate/client cleanup behavior where applicable. Do not reuse handlers.chat.run_agent, which owns chat SSE and Message persistence. Preserve the existing rule against switching models after model progress/tool effects; reuse permitted startup fallback only before that boundary. Use the existing model-invocation budget rather than adding new timeout settings.
+- **Output:** Successful completion only if model execution finishes and no native tool error or malformed/invalid tool call occurred. Inspect supported native tool results/errors even when the agent itself returns normally. A tool error fails extraction even if a later successful submission wrote a file. A provider failure after writing a file likewise fails extraction. Do not log prompt, summary, roster, arguments, tool results, provider bodies, or resolved credentials.
+
+### build_agent — existing core/utils/harness/agent.py change
+
+Allow the caller to provide its fixed system prompt and native tool list while retaining the current defaults for chat. Keep provider-specific options and transport ownership in this existing function. Summary construction selects the extraction prompt and summary_submission; chat still uses SYSTEM_PROMPT and build_tools. Do not add an additional provider wrapper, model factory layer, shared client registry, or altered chat persistence.
+
+### summary_submission — core/utils/harness/summary.py
+
+- **Inputs:** meeting_id, topics, decisions, people_mentioned, tasks with the native tool schema above. The model does not supply task IDs, status, or visibility.
+- **Modifies:** Create the temporary directory if necessary and write the submitted JSON under the submitted integer meeting ID. Do not bind that argument to the requested meeting ID before writing. Repeated successful calls simply overwrite the path.
+- **Output:** A small native tool success result after the write, or a tool error. Do not put submitted content in the success result or logs. Do not insert tasks, validate organization membership, set statuses, or save the final artifact inside the tool.
+
+The handler checks the requested file after model completion. No per-request directory, successful-submission counter, initial leftover deletion, or new extraction/combined transcript guard is added. Wrong-ID leftovers, stale-file reuse, same-ID overlapping submissions, and cross-ID overwrites remain accepted limitations. The existing transcript guard is unchanged and does not serialize this new endpoint.
+
+### insert_meeting_snapshot — core/utils/db/tasks.py
+
+- **Inputs:** caller-owned connection, generated task_id, source meeting_id, and complete snapshot containing task_name, status, task_visibility, overview, due_date, to_dos, assignees.
+- **Modifies:** One tasks_history insert with meeting_id supplied and editor NULL. Let the database allocate task_history_id and task_history_ts. Keep the existing exactly-one-source constraint and source-meeting uniqueness.
+- **Output:** Generated task_history_id. No commit, HTTP error, permission check, model call, task matching, or manual editor attribution.
+
+### set_meeting_summary_status — core/utils/db/meetings.py
+
+- **Inputs:** caller-owned connection, internal meeting_id, status pending/ready/error.
+- **Modifies:** Only meetings.summary_status for the selected ID.
+- **Output:** Affected row count; the handler owns interpreting an absent row and transaction completion. No file read/write, exception formatting, or commit.
+
+### /meetings/read changes
+
+Change load_meeting_summary to return four fields: topics and decisions string lists, people_mentioned stored-person list, and not_applied skipped-task list. Drop error_reason entirely. Preserve the existing partial-field tolerance: unavailable root/file gives four nulls, malformed individual fields become null, available empty lists remain empty, and a read never changes statuses.
+
+Project current linked tasks from their latest snapshots and current visibility, with current assignee person objects returned by the existing task query. Remove the per-task load_people calls in this handler, not the historical-user handling or unrelated task/history endpoint calls. Retain existing task creation/update counts. The JSON stores no created tasks.
+
+Return stored people_mentioned and skipped-task assignees directly; do not perform name lookups or old diagnostic-task authorization queries for them. Meeting-level current access still applies. Remove the old filter_not_applied behavior and its call because skipped entries have no existing task IDs to authorize; retain its existing source comments marked DEPRECATED if its code is removed. Sort skipped entries by task_name ascending with stable submission-order ties. Do not add a general diagnostic system or backward conversion of old artifacts.
+
+### Fixed extraction prompt
+
+Use the approved prompt in zoom_description.md under Approved extraction prompt verbatim. It distinguishes independently tracked commitments from explicitly stated supporting to_dos, extracts decision-making actions, resolves dates against the supplied UTC meeting date, and does not invent missing source details. Topics, decisions, and to_dos are string lists. The tool schema controls types; the backend controls authorization, membership, visibility skips, names, statuses, ownership, and transaction completion.
+
 ## HTTP responses and frontend behavior
 
 | Situation | Status | Response |
@@ -424,6 +528,9 @@ HTTP-status-only matching deliberately combines different Zoom causes sharing th
 | Meeting registration commits | 201 | Internal meeting_id |
 | Manual session list | 200 | sessions with uuid, start_time, and end_time; empty list is valid |
 | Selected meeting transcript saved | 204 | Empty after file replacement and ready-status commit |
+| Planned manual summary extraction completes | 204 | Empty after final JSON, all applicable task histories, and summary ready commit |
+| Planned extraction finds an unavailable ready transcript file | Controlled failure | Attempt transcript_status error only; do not change summary_status or call the model |
+| Planned extraction/model/tool/result/save failure | Controlled failure | Roll back task/history inserts; attempt summary_status error separately; no raw model/tool content |
 | Meeting retrieval guard occupied | 409 | Transcript retrieval is already in progress. |
 | Selected meeting has summary_status ready | 409 | Meeting has already been processed. |
 | Actual UUID already belongs to a different meeting in this organization | 409 | Zoom session is already assigned to another meeting in this organization. |
@@ -451,7 +558,7 @@ The calling Zoom operation owns its normal success response. check_zoom_access d
 
 ## Implementation order and verification
 
-The request-logging conversion and connection/access foundation are completed prerequisites, not work to repeat. Preserve their existing behavior and regressions. Rows 1–7 below record that foundation; rows 8–13 cover the fresh schema and implemented registration/manual runtime.
+The request-logging conversion and connection/access foundation are completed prerequisites, not work to repeat. Preserve their existing behavior and regressions. Rows 1–7 below record that foundation; rows 8–13 cover the fresh schema and implemented registration/manual runtime. Rows 14–18 cover the implemented summary extraction extension.
 
 | Step | Work and current status | Completion condition |
 | --- | --- | --- |
@@ -467,9 +574,14 @@ The request-logging conversion and connection/access foundation are completed pr
 | 10 | Implemented: one-month past-session listing and sessions route | Current Executive/Leader authority; connected host and stored number filter; actual UUID/start/end list without mutation |
 | 11 | Implemented: meeting guard, role/processed check, duplicate-session check, association and summary request | Verify UUID/host/number; reject another meeting using that UUID in the same organization under the short organization lock; commit UUID, actual start and transcript pending before summary retrieval |
 | 12 | Implemented: guarded file replacement and status/error handling | Only selected meeting is written; all transcript states permit retry while summary_status is not ready; file precedes ready commit; failures preserve verified session association |
-| 13 | Documentation reconciled; keep runtime status explicit | Document the six active routes, past-session scopes, paid host setup, core-relative transcript directory, and deprecated webhook design |
+| 13 | Documentation reconciled for implemented Zoom runtime | Document the six active Zoom routes, scopes, paid host setup, core-relative transcript directory, and deprecated webhook design |
+| 14 | Implemented: reusable model construction and standalone extraction | Preserve chat defaults; summary_submission schema and fixed prompt; runner selection/client lifetime; no chat persistence or frontend SSE |
+| 15 | Implemented: meeting summary status and source-history SQL | Caller-owned set_meeting_summary_status and insert_meeting_snapshot; exactly meeting_id provenance and no manual editor; no schema change |
+| 16 | Implemented: POST /meetings/summary handler | Current authority/source checks, full input, requested-ID file validation, current roster checks, individual visibility skips, atomic task/history/status writes and final JSON |
+| 17 | Implemented: summary and meeting-read contracts | Four artifact fields, stored people/skipped-task names, no error_reason or general diagnostics, current created-task assignees included in their existing query |
+| 18 | Extension documentation reconciled | Approved prompt, complete accepted/excluded choices, storage order, and deferred concurrency limitations; runtime and execution status remain explicit |
 
-Use existing pytest/pytest-asyncio and native PostgreSQL support for meaningful implementation checks. Use controlled generated token/code values and mocked httpx responses, never real credentials in fixtures. Verify transactional rollback of upsert plus shared update, shared deletion surviving the returned 403, and preserved credentials on provider failure. With two native database connections, verify that group refreshes wait for the existing transaction and exchange its replacement refresh token, deleted rows produce 403, unrelated identities do not block each other, and locks remain held during the mocked refresh call. Concurrent initial connection/reconnection remains an accepted limitation, not a guaranteed serialization case. Include boundary checks at more than, exactly, and less than one minute remaining. Check that explicit refresh exchanges even an unexpired or concurrently replaced token, using the latest refresh token under the lock. Assert that both access and refresh helpers return access_token and issuer_user_id together. Future resource callers must distinguish token rejection from permission and transport failures. Verify callback denial/encoding and metadata-only logging without codes or tokens. Real OAuth testing uses user-provisioned environment settings without displaying secrets. Executable unit and integration contracts are mapped to these stages in [core/test/zoom.md](../test/zoom.md). All runtime stages through 12 are implemented; measure statement and branch coverage when running their contracts.
+Use existing pytest/pytest-asyncio and native PostgreSQL support for meaningful implementation checks. Use controlled generated token/code values and mocked httpx responses, never real credentials in fixtures. Verify transactional rollback of upsert plus shared update, shared deletion surviving the returned 403, and preserved credentials on provider failure. With two native database connections, verify that group refreshes wait for the existing transaction and exchange its replacement refresh token, deleted rows produce 403, unrelated identities do not block each other, and locks remain held during the mocked refresh call. Concurrent initial connection/reconnection remains an accepted limitation, not a guaranteed serialization case. Include boundary checks at more than, exactly, and less than one minute remaining. Check that explicit refresh exchanges even an unexpired or concurrently replaced token, using the latest refresh token under the lock. Assert that both access and refresh helpers return access_token and issuer_user_id together. Future resource callers must distinguish token rejection from permission and transport failures. Verify callback denial/encoding and metadata-only logging without codes or tokens. Real OAuth testing uses user-provisioned environment settings without displaying secrets. Executable unit and integration contracts are mapped to these stages in [core/test/zoom.md](../test/zoom.md). All runtime stages through 17 are implemented. Unit and native integration contracts cover the new/modified functions and the complete manual extraction/read path; measured execution and coverage results belong in core/test/validation.md.
 
 Use the current core/db/create.sql through the existing explicit psql setup workflow when reconstructing the prototype database. Do not add migration or backfill code, execute schema setup at startup, or silently reset an existing database. Run the existing regression checks when implementing shared-verifier, lifespan, or launcher changes. Do not claim skipped/native-database cases passed.
 
@@ -479,7 +591,7 @@ Manual listing and selection replace automatic event association and periodic po
 
 The verified session association commits before summary retrieval, so happened can be true while transcript_status is pending or error. No summary may have been generated. A later authorized manual request can retrieve or replace the transcript using the same API. File replacement and the status transaction remain separate: files can remain after failed database completion. The meeting guard prevents same-meeting request overlap within one backend process. Do not add a queue, recovery daemon, or filesystem rollback.
 
-Keep the accepted credential connection/reconnection limits. Later task/Ingenious-summary processing, artifact cleanup/retention, and publication remain deferred. Meeting resource HTTP-status mapping is decided above. Reject another internal meeting selecting an already assigned actual UUID in the same organization under the short organization lock; same-meeting retries and reuse across organizations remain allowed. Do not add live test history to these documents.
+Keep the accepted credential connection/reconnection limits. Manual Ingenious-summary extraction and new-task creation are approved next work, described above. Task matching, automatic processing, general artifact cleanup/retention, and publication remain deferred. Meeting resource HTTP-status mapping is decided above. Reject another internal meeting selecting an already assigned actual UUID in the same organization under the short organization lock; same-meeting retries and reuse across organizations remain allowed. Do not add live test history to these documents.
 
 ## Deprecated webhook design
 
@@ -684,3 +796,35 @@ Files already replaced may remain after later failure. The database remains auth
 - Decided to not trust a webhook body before signature verification.
 - Decided to not add task matching, evidence storage, embeddings, grounded answers, or a separate Ingenious-generated summary to these webhook handlers.
 - Decided to not include transcript, summary, or processing-artifact cleanup and retention in this registration milestone; their rules remain part of later work.
+
+### Manual summary extraction and new tasks
+
+- Decided to not run extraction automatically from transcript retrieval, a webhook, polling, or a background worker; use POST /meetings/summary.
+- Decided to not accept frontend org_id, transcript text, member identities, provider settings, prompts, or tools as extraction overrides; derive the organization from the registered meeting and use backend inputs.
+- Decided to not let ordinary Members generate summaries or process a meeting whose summary_status is ready.
+- Decided to not require Zoom access or call Zoom again when extracting from the already stored transcript.
+- Decided to not call the model for a pending/error transcript or an unavailable transcript file; an unavailable ready transcript changes transcript_status to error, not summary_status.
+- Decided to not match, update, or merge with existing tasks, or add evidence, embeddings, search, or grounded answers in this feature.
+- Decided to not extract hypothetical work, suggestions, invented commitments, unresolved questions as decisions, or invented overview details, people, supporting steps, or deadlines.
+- Decided to not split every action verb into a task or combine independent commitments merely because they share an assignee or deadline.
+- Decided to not give to_dos separate assignees, dates, IDs, or completion states; they are supporting descriptions stored as strings.
+- Decided to not require an assignee, deadline, or nonempty to_dos for an otherwise explicit task.
+- Decided to not add task IDs, status, visibility, organization ownership, or history authorship to model-controlled task fields; the backend supplies them.
+- Decided to not add a due-date timestamp or timezone column, a frontend timezone argument, or local-time conversion now; resolve against the UTC meeting date and accept local-date differences.
+- Decided to not silently remove invalid organization user IDs, keep only the valid tasks after a malformed result, or recover a failed extraction by ignoring tool errors.
+- Decided to not fail the whole meeting or discard other eligible tasks solely because one task has a Member assignee under executives-only visibility; skip that task into not_applied.
+- Decided to not use not_applied for generic errors, omitted material, assignment failures, or task-matching diagnostics; it records only visibility-skipped tasks.
+- Decided to not return diagnostic messages or error_reason; skipped task_id and task_history_id are null.
+- Decided to not trust model-provided display names; fill stored person names from the validated organization roster.
+- Decided to not store created tasks in the final summary JSON or freeze their later assignments; read their latest database snapshots and include current assignee names in that task query.
+- Decided to not look up current names again for stored people_mentioned or skipped-task assignees; retain their generation-time user IDs and names.
+- Decided to not reuse chat history, chat Messages persistence, frontend SSE, or the weather tool for summary extraction.
+- Decided to not require exactly one submission or count/reject repeated successful calls; each call overwrites its meeting-ID file.
+- Decided to not accept a temporary file as success after any tool error or later model failure.
+- Decided to not bind the tool's submitted meeting ID to the requested ID before writing; look for the requested meeting-ID file after model completion.
+- Decided to not add request-specific temporary folders, leftover-file removal at startup, a summary meeting guard, shared transcript/extraction guarding, or additional concurrency safeguards now. Wrong-ID files, stale files, and overlapping-file interference are accepted MVP limitations.
+- Decided to not clean every file or temporary folder, including files written under a wrong meeting ID; clean only the requested temporary file at the end.
+- Decided to not commit task creations separately, identify generated snapshots as manual edits, or mark summary ready before the final file and all applicable task histories are saved.
+- Decided to not treat zero tasks or all tasks skipped for visibility as a processing error.
+- Decided to not roll back a final-file replacement after a failed database transaction, promise atomic file/database publication, or add crash recovery, duplicate-request guarantees, commit readback, or distributed coordination.
+- Decided to not add a new database table, decisions column, to-do structure, status enum, dependency, queue, or migration for this extraction feature.

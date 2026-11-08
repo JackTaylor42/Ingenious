@@ -1,12 +1,12 @@
 # Database implementation
 
-Request logging and Zoom connection/access are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. core/db/create.sql also declares the meeting schema for the current [Zoom plan](zoom.md); registration and guarded manual retrieval are implemented. The prototype database is reconstructed explicitly from that file rather than converted from legacy meeting rows; startup never applies schema changes.
+Request logging and Zoom connection/access are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. core/db/create.sql also declares the meeting schema for the current [Zoom plan](zoom.md); registration and guarded manual retrieval are implemented. Manual POST /meetings/summary extraction is implemented, creates meeting-sourced task histories, and requires no schema change. The prototype database is reconstructed explicitly from that file rather than converted from legacy meeting rows; startup never applies schema changes.
 
 ## Scope and authority
 
 This document records the final PostgreSQL 18 schema and database module design for the chat prototype. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [database contracts](../archive/db_description.md) describe storage behavior. [Server and chat implementation](server_chat.md) defines the request lifecycle and complete production function catalog.
 
-The schema contains eight tables. Chat uses Users and directly owned Messages; API requests exist only as safe log metadata. Organization, meeting, and task tables retain their agreed constraints, but their management APIs and processing code are outside this milestone. SQL identifiers are unquoted lowercase names.
+The schema contains eight tables. Chat uses Users and directly owned Messages; API requests exist only as safe log metadata. Organization, meeting, and task tables retain their agreed constraints. Their implemented management APIs and manual summary writer are specified in information.md and zoom.md; this document records their database ownership and source-history rules. SQL identifiers are unquoted lowercase names.
 
 ## Files and responsibilities
 
@@ -159,6 +159,20 @@ UNIQUE (task_id, meeting_id) permits at most one snapshot per task/source meetin
 
 Each row is a complete snapshot, including all assignees. to_dos stores descriptions without separate completion states. Processing code validates source organization, editor authorization, and current assignee eligibility and removes duplicate assignee IDs. Historical IDs confer no current permission.
 
+## Manual summary storage and source histories
+
+POST /meetings/summary uses the existing eight-table schema. Topics and decisions are string lists in SUMMARY_DIRECTORY/{meeting_id}.json, not new columns. The final file also stores people_mentioned and not_applied, with roster-verified user IDs, usernames, first names, and last names. It stores no created tasks or error_reason. The temporary tool file at core/data/tmp/summary/{submitted_meeting_id}.json includes all proposed task fields and is separate from the final artifact.
+
+For every applicable proposal, insert one tasks row with the meeting's org_id, then one complete tasks_history row with meeting_id as source, editor NULL, status incomplete, inherited meeting visibility, and the submitted name, overview, due date, to_dos, and assignee IDs. due_date remains PostgreSQL date, with no time/timezone; to_dos remains ordered text[] without per-step IDs or states. Let existing identity and timestamp defaults apply. The writer does not match/update existing tasks. Existing insert_snapshot is manual-only; add insert_meeting_snapshot(connection, task_id, meeting_id, snapshot) for this provenance and set_meeting_summary_status(connection, meeting_id, status) for the selected meeting. Both return database results without committing or deciding permissions.
+
+Reload current organization membership before applying results. Unknown IDs fail the extraction. Under executives-only meeting visibility, a task with any Member assignee is skipped into not_applied; other eligible tasks are inserted. Skipped tasks get no database IDs. Store their agreed task-display fields with null task/history IDs in the JSON. Zero created tasks is a successful ready result when extraction is otherwise valid.
+
+One handler-owned transaction inserts all applicable tasks/histories, writes the final JSON, then sets summary_status ready and commits. On failure, roll back all task/history inserts and attempt summary_status error in a separate transaction. A final file may remain after database failure; no file rollback or cross-resource atomicity is promised. Concurrent extraction and duplicate requests receive no extra guard or serialization in this MVP.
+
+An unavailable file when transcript_status was ready instead changes transcript_status to error and leaves summary_status unchanged. Pending/error source statuses reject without status changes. summary_status ready rejects further extraction and transcript replacement. No new status value, processing flag, error-detail column, migration, or schema reset is introduced.
+
+Created tasks continue to use their latest snapshots in meeting reads. Extend the existing task query to include current assignee person objects, retaining historical missing-user IDs and shared ordering, rather than querying names once per task. Stored people_mentioned and skipped-task names remain generation-time snapshots and need no current-users query.
+
 ## Name normalization
 
 Store user_name, first_name, last_name, and org_name in lowercase on insertion and update. Normalize names in the calling handler/provisioning code before passing them to database functions; information organization creation/search uses Python lowercase and strips surrounding whitespace. SQL helpers store/search the supplied normalized values and do not repeat normalization. Already lowercase seed literals need no redundant conversion.
@@ -171,7 +185,7 @@ The organizations_leader_membership composite foreign key requires the current l
 
 The Executive position is enforced by API code, not a trigger. Organization creation inserts the leader's Executive membership. Member-role changes reject the current Leader as a target. Leadership transfer promotes the recipient to Executive before changing leader_id in the same transaction; the former Leader remains Executive. Removal, departure, and account deletion reject a current Leader.
 
-Every organization-owned API mutation locks the organization row FOR NO KEY UPDATE before reading permissions or current task state, holding it through commit or rollback. Other participating mutations in that organization wait; ordinary reads and previews do not acquire the lock. Database functions receive the caller's connection. Direct SQL and future processing writers must preserve the same leadership rules; the database no longer independently checks the Executive position. The former check_executive_leader function and both Executive-leader triggers are removed.
+Existing Information mutation handlers lock the organization row FOR NO KEY UPDATE before final permission/current-state validation and hold it through commit or rollback. Manual Zoom association uses its separately documented short lock. The approved new summary writer adds no extraction guard or concurrency guarantee and follows its explicit transaction in zoom.md, rather than introducing a lock held during model execution. Other participating mutations in that organization wait; ordinary reads and previews do not acquire the lock. Database functions receive the caller's connection. Direct SQL and future processing writers must preserve the same leadership rules; the database no longer independently checks the Executive position. The former check_executive_leader function and both Executive-leader triggers are removed.
 
 Creating an organization requires a transaction that explicitly defers only organizations_leader_membership, inserts the organization with its real existing leader, and inserts that leader's Executive membership using the returned org_id. Commit validates membership existence; the API supplies the correct position.
 
@@ -249,3 +263,10 @@ The completed connection/access foundation and fresh-schema source are distingui
 - Decided to not add global UUID uniqueness, an unused UUID-only index, a host-ID column, or a durable meeting-guard table.
 - Decided to not add legacy UUID conversion, identifier backfill, conflict-repair code, or migrations for this prototype reconstruction.
 - Decided to not allow two different internal meetings in one organization to share an assigned actual UUID; check under the existing organization lock rather than adding a new schema constraint.
+
+## Excluded manual summary schema choices
+
+- Decided to not add decisions columns, new task tables/statuses, a timezone-bearing due date, or structured/per-step to-do records.
+- Decided to not identify generated snapshots as manual edits or commit individual task creations separately.
+- Decided to not store applied-task copies, generic diagnostics, or error_reason in the final summary file.
+- Decided to not add task matching, new extraction guards, distributed coordination, filesystem rollback, or schema reconstruction for this feature.

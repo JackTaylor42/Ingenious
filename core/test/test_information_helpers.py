@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from information_support import FIELDS, SUMMARY_KEYS, changing, load, meeting, patch_dependency, snapshot
+from information_support import FIELDS, SUMMARY_KEYS, changing, load, meeting, patch_dependency, person, snapshot
+from summary_support import skipped
 
 
 @pytest.mark.information(4)
@@ -159,54 +160,54 @@ async def test_remove_membership_composition(failure,monkeypatch):
 
 
 @pytest.mark.information(7)
-@pytest.mark.parametrize('entries,ids,expected',[
- (None,set(),None),([],set(),[]),([{'task_id':3,'task_name':'secret','message':'hidden'}],set(),[]),
- ([{'task_id':None,'task_name':None,'message':'omitted'}],set(),[{'task_id':None,'task_name':None,'message':'omitted'}]),
+@pytest.mark.zoom(17)
+@pytest.mark.parametrize('payload', [
+ {}, {'topics': [], 'decisions': [], 'people_mentioned': [], 'not_applied': []},
+ {'topics': ['b', 'a'], 'decisions': ['x'], 'people_mentioned': [person(8)],
+  'not_applied': [skipped(task_name='b'), skipped(task_name='a')]},
 ])
-def test_filter_not_applied_empty_and_missing(entries,ids,expected):
-    before=deepcopy(entries)
-    assert load('utils.information.meetings').filter_not_applied(entries,ids)==expected and entries==before
-
-
-@pytest.mark.information(7)
-def test_filter_not_applied_order_duplicates_and_no_identity_leak():
-    entries=[{'task_id':i,'task_name':name,'message':message} for i,name,message in
-      [(None,None,'z'),(3,'a','b'),(None,'a','b'),(2,'a','b'),(3,'a','a'),(9,'hidden','hidden'),(2,'a','b')]]
-    before=deepcopy(entries)
-    assert load('utils.information.meetings').filter_not_applied(entries,{2,3})==[entries[i] for i in [4,3,6,1,2,0]]
-    assert entries==before
-
-
-@pytest.mark.information(7)
-@pytest.mark.parametrize('payload',[
- {},{'topics':[],'decisions':[],'people_mentioned':[],'not_applied':[],'error_reason':None},
- {'topics':['b','a'],'decisions':['x'],'people_mentioned':['z'],'error_reason':'controlled',
-  'not_applied':[{'task_id':None,'task_name':None,'message':'omitted'},{'task_id':21,'task_name':'task','message':'reason'}]},
-])
-async def test_summary_valid_fields_and_missing_fields(payload,tmp_path,monkeypatch):
+async def test_summary_valid_fields_and_missing_fields(payload, tmp_path, monkeypatch):
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
     (tmp_path/'31.json').write_text(json.dumps(payload))
-    assert await module.load_meeting_summary(31)=={key:payload.get(key) for key in SUMMARY_KEYS}
+    expected={key:payload.get(key) for key in SUMMARY_KEYS}
+    if expected['not_applied'] is not None:
+        expected['not_applied']=sorted(expected['not_applied'],key=lambda item:item['task_name'])
+    assert await module.load_meeting_summary(31)==expected
 
 
 @pytest.mark.information(7)
-@pytest.mark.parametrize('field,bad',[
- ('topics','bad'),('topics',[1]),('decisions',{}),('people_mentioned',[None]),('error_reason',[]),
- ('not_applied',{}),('not_applied',[None]),('not_applied',[{'task_id':True,'task_name':'x','message':'x'}]),
- ('not_applied',[{'task_id':'21','task_name':'x','message':'x'}]),
- ('not_applied',[{'task_id':21,'task_name':4,'message':'x'}]),
- ('not_applied',[{'task_id':21,'task_name':'x','message':None}]),
- ('not_applied',[{'task_id':21,'task_name':'x'}]),
+@pytest.mark.zoom(17)
+@pytest.mark.parametrize('field,bad', [
+ ('topics','bad'),('topics',[1]),('decisions',{}),('decisions',[False]),
+ ('people_mentioned',[None]),('people_mentioned',['old string']),
+ ('people_mentioned',[{'user_id':8}]),('people_mentioned',[person(True)]),
+ ('not_applied',{}),('not_applied',[None]),
+ ('not_applied',[{'task_id':21,'task_name':'old diagnostic','message':'old'}]),
+ ('not_applied',[skipped(task_id=21)]),('not_applied',[skipped(task_history_id=22)]),
+ ('not_applied',[skipped(task_name=None)]),('not_applied',[skipped(status='complete')]),
+ ('not_applied',[skipped(assignees=['old name'])]),('not_applied',[skipped(due_date='2026-02-30')]),
 ])
 async def test_summary_invalid_field_keeps_valid_siblings(field,bad,tmp_path,monkeypatch):
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
-    payload=dict(topics=[],decisions=['keep'],people_mentioned=[],error_reason=None,not_applied=[])
+    payload=dict(topics=[],decisions=['keep'],people_mentioned=[],not_applied=[])
     payload[field]=bad;(tmp_path/'31.json').write_text(json.dumps(payload))
-    result=await module.load_meeting_summary(31)
-    assert result==payload|{field:None}
+    assert await module.load_meeting_summary(31)==payload|{field:None}
 
 
 @pytest.mark.information(7)
+@pytest.mark.zoom(17)
+async def test_summary_discards_error_reason_and_preserves_stored_names(tmp_path,monkeypatch):
+    module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
+    payload=dict(topics=[],decisions=[],people_mentioned=[person(8)],not_applied=[skipped()],
+                 error_reason='retired',tasks=[{'task_id':999}])
+    (tmp_path/'31.json').write_text(json.dumps(payload))
+    result=await module.load_meeting_summary(31)
+    assert set(result)==set(SUMMARY_KEYS)
+    assert result['people_mentioned']==[person(8)] and result['not_applied']==[skipped()]
+
+
+@pytest.mark.information(7)
+@pytest.mark.zoom(17)
 @pytest.mark.parametrize('mode',['unset','blank','missing','unreadable','invalid-json','invalid-root','null-root','invalid-encoding'])
 async def test_summary_unavailable_is_all_null(mode,tmp_path,monkeypatch):
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
@@ -225,6 +226,7 @@ async def test_summary_unavailable_is_all_null(mode,tmp_path,monkeypatch):
 
 
 @pytest.mark.information(7)
+@pytest.mark.zoom(17)
 async def test_summary_relative_path_uses_core_root_not_working_directory(tmp_path,monkeypatch):
     import os
     module=load('utils.information.meetings')
@@ -236,6 +238,7 @@ async def test_summary_relative_path_uses_core_root_not_working_directory(tmp_pa
 
 
 @pytest.mark.information(7)
+@pytest.mark.zoom(17)
 async def test_summary_cancellation_propagates(monkeypatch,tmp_path):
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
     (tmp_path/'31.json').write_text('{}')

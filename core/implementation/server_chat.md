@@ -1,8 +1,8 @@
 # Server and chat implementation
 
-Current Zoom scope: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern the planned registration/manual retrieval extension. Manual sessions/transcript derive organization from internal meeting_id, use a separate meeting guard for retrieval, and reject already processed summaries. Webhooks remain deprecated; existing Information/chat endpoints and their own response fields/guards remain unchanged. Current database setup reconstructs from create.sql instead of requiring the historical conversion steps below.
+Current extension: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern implemented Zoom registration/manual transcript retrieval and implemented POST /meetings/summary. Extraction reuses configured runners and model construction with its own prompt/tool, without chat history, Messages, weather tools, or frontend SSE. The transcript guard remains unchanged; no extraction guard is added. Other chat behavior remains unchanged.
 
-The [request parsing and logging plan](request_logging.md) is implemented: parse_api_request generates string correlation/guard IDs, logs safe metadata, and gives Messages direct user ownership. [Zoom](zoom.md) extends lifespan with a shared HTTP client and adds callback/connection routes; provider execution remains unchanged.
+The [request parsing and logging plan](request_logging.md) is implemented: parse_api_request generates string correlation/guard IDs, logs safe metadata, and gives Messages direct user ownership. [Zoom](zoom.md) extends lifespan with its shared HTTP client and implemented routes. Extraction makes build_agent accept caller-selected prompt/tools while preserving chat defaults and existing provider construction/client ownership.
 
 ## Scope and authority
 
@@ -183,7 +183,7 @@ Functions are ordinary module-level functions; network/database operations and l
 | sse_frontend | handlers/chat.py | Queue, request state, guards | Drain queue, yield SSE, request cleanup | Async iterator of data/error/done events; no model call or database work |
 | save_model_response | handlers/chat.py | Canonical final messages, request state, pool | Repair/select messages, prepare rows before borrowing a connection, save one atomic batch | Completion after connection exit; outside agent timeout and fallback |
 | cleanup_request | handlers/chat.py | Request state, guards | Cancel/await unfinished producer, then release matching guard | Cleanup completion or original/cleanup failure; no second agent close |
-| build_agent | utils/harness/agent.py | Candidate dictionary, candidate state | Construct native tools/model/agent; own partial resources | Completed agent and owned handles; original failure after partial cleanup |
+| build_agent | utils/harness/agent.py | Candidate dictionary, candidate state; caller-supplied prompt/tool options with existing chat defaults | Construct native model/agent and selected tools; own partial resources | Completed agent and owned handles; original failure after partial cleanup |
 | build_tools | utils/harness/agent.py | None | Assemble runtime tool registry | List containing get_weather; no client creation or execution |
 | restore_history | utils/harness/agent.py | Ordered database rows | None | Native messages_from_dict results; no sorting, trimming, or execution |
 | repair_terminal_invalid_calls | utils/harness/agent.py | Completed canonical message list | New list with factual missing terminal error results | Preserve originals; repair last AIMessage invalid-call IDs only; skip ID-less/already-answered/duplicate IDs |
@@ -267,9 +267,17 @@ main.py registers handle_unexpected_error HTTP middleware and the shared process
 
 Application error logs retain request_id when known, fixed operation, numeric HTTP status, and exception class. Expected HTTPException logs use fixed explanations without traceback; unexpected HTTP errors use exc_info=error to include the original exception message and traceback once. Numeric statuses come from supported fields rather than parsed text. Request bodies, headers, credentials, clients, and provider routing metadata are not separately added to logs. Other tool/SSE error logs retain the existing fixed-text policy. HTTPException details must be deliberately backend-authored or framework-generated, never raw provider/database messages or validation input dumps. Generic 500 and SSE errors remain controlled. The middleware delegates logging to the existing formatter; it does not log a second time. No sanitizer, additional formatter, or request-context plumbing solely for tool logs is added. Streaming failures after response start remain owned by the producer/sender.
 
+## Reuse for manual meeting extraction
+
+POST /meetings/summary is implemented separately from chat, as specified in zoom.md. Add run_summary_agent and summary_submission in core/utils/harness/summary.py. Reuse order_runners and build_agent's existing provider construction; let build_agent accept the fixed extraction prompt and this native tool list while chat keeps SYSTEM_PROMPT and build_tools. No new provider layer or dependency is introduced.
+
+Do not call handlers.chat.run_agent for extraction: it owns SSE, saved Messages, and chat-specific terminal handling. The new runner executes standalone with the full stored Zoom summary, meeting ID, actual UTC start time, and roster IDs/names. It owns returned client cleanup and reuses allowed startup fallback before progress, without switching after model/tool output. It uses the existing invocation budget. A native tool error, malformed tool call, or later model failure fails extraction even if a temporary submission file exists; chat's corrective tool-error behavior is not the extraction success rule.
+
+summary_submission writes core/data/tmp/summary/{submitted_meeting_id}.json and has no special repeat handling. The HTTP handler validates the requested meeting-ID file afterward and owns database/file/status processing. No chat guard, transcript guard, additional summary guard, request-specific folder, or initial stale-file cleanup is added. The approved limitations and cleanup scope are in zoom_description.md. Do not log source content, prompts, rosters, submission arguments/results, or provider responses.
+
 ## Excluded designs
 
-- Frontend screens, Zoom/transcript ingestion, RAG/embeddings, task processing, durable jobs, workers, deployment infrastructure, containers, caller authentication, or identity/organization-management APIs.
+- Decided to not add extraction history, chat Messages, weather tools, or frontend SSE to the summary runner. Separate implemented Zoom ingestion and approved manual new-task extraction are governed by zoom.md; RAG, task matching, durable jobs, and workers remain outside this extension.
 - Busy-user queues, multi-process shared guards in this milestone, database status fields as guards, and background generation independent of response lifetime.
 - Bundled Gemini/local fallback entries, provider allowlists, fixed token budgets or zero-only retry settings, custom endpoints, frontend routing/credentials, raw HTTP model forwarding, provider wrapper classes, persistent health tracking, credential preflight, application-level same-candidate retries, and switching after any model output.
 - Shared agents/tool clients, custom provider history conversion, token counting, history trimming/condensation, checkpointers, structured-output layers, custom model/tool middleware, and additional model-call/graph-step limits.
@@ -281,3 +289,4 @@ Application error logs retain request_id when known, fixed operation, numeric HT
 - Reasoning/tool/metadata frontend delivery, JSON wrappers around text deltas, raw HTTP/provider error dumps, terminal events after cancellation, and success before final saving.
 - Extra identity/history/store/re-export modules beyond the agreed utils layout, circular imports, database-to-handler imports, shared close helpers, SQL duplicated in handlers, import-time I/O, and database setup during server startup.
 - Credential scanning/redaction of stored content, separate output filters, extra logging helpers, and raw tool/SSE exception logging. The approved unexpected-HTTP-error middleware and traceback logging are explicit exceptions.
+- Decided to not replace chat's prompt/tool defaults or reuse its SSE/Message-persistence runner for standalone summary extraction.

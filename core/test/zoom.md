@@ -1,6 +1,6 @@
 # Zoom unit and integration tests
 
-Connection/access, the fresh meeting schema, registration, actual-session listing, manual transcript retrieval, and the meeting guard are implemented. Contracts through step 12 are executable; native cases require the dedicated test database.
+Connection/access, the fresh meeting schema, registration, actual-session listing, manual transcript retrieval, and the meeting guard are implemented. Contracts through step 12 cover implemented behavior; stages 14–17 add prepared, unimplemented manual extraction/read contracts. Native cases require the dedicated test database. This revision prepares tests and updates stale tests without executing or collecting them.
 
 ## Stages matching the implementation plan
 
@@ -20,8 +20,12 @@ The --zoom-step option is cumulative; its default remains 0. The numbers match t
 | 10 | Implemented | Actual-session details and listing, UUID encoding, one-calendar-month window, host/number filtering, sessions route |
 | 11 | Implemented | Association SQL, summary request, manual verification/admission, processed-meeting rejection, same-organization UUID rejection and short organization-lock serialization |
 | 12 | Implemented | Transcript status SQL, guarded file replacement, status/error transactions, retries, cancellation and complete native ASGI workflows |
+| 14 | Planned | Configurable model prompt/tools, standalone runner, native submission schema/file, full inputs, exact prompt, native tool errors, repeated overwrite, startup fallback and resource cleanup |
+| 15 | Planned | Meeting-source snapshot and summary-status SQL, affected rows, date/string-array storage, native transaction rollback |
+| 16 | Planned | Manual extraction handler/route, current authority/source status, result/member validation, visibility skips, final JSON, atomic task/history/status writes, failure/retry and requested-temp cleanup |
+| 17 | Planned | Four-field summary reader, stored people/skipped-task names, no error_reason, latest created-task assignee names in the existing query |
 
-Step 13 in the implementation document is documentation maintenance, not a runtime test stage. Select through step 12 for the complete implemented Zoom contract. Collection alone does not establish branch coverage.
+Steps 13 and 18 in the implementation document are documentation maintenance, not runtime test stages. Select through step 12 for implemented Zoom behavior and through step 17 for planned extraction contracts. Revised Information reader cases also require --information-step 12. The complete five-function and changed-function map is in [summary.md](summary.md). Missing selected implementations fail; collection alone does not establish coverage.
 
 ## Function and branch map
 
@@ -43,6 +47,8 @@ Step 13 in the implementation document is documentation maintenance, not a runti
 | set_zoom_transcript_status | test_zoom_meeting_sql.py: ready/error, affected counts, caller ownership and SQL failures | Native selected-ID update and transaction rollback; final status in complete retrieval |
 | handle_zoom_meeting_transcript | test_zoom_meeting_handlers.py: admission, guard ownership, UUID/host/number verification, duplicate and processed rejection, committed pending association, second access check, all eligible retry states, original file content, missing content, provider/file/status/commit failures, error-recording failure, permission loss, cancellation and core-relative paths | test_zoom_meeting_integration.py: registration through ready, self retry, same-organization rejection, cross-organization copies, missing-summary error then retry, processed preservation, resource 401 without refresh/deletion |
 | lifespan and explicit meeting routes | test_zoom_meeting_routes.py plus existing test_lifetime.py: separate chat/meeting guards, exact handlers/methods/statuses and resource lifetime | Registered routes used by native end-to-end workflows; deprecated webhook/access routes remain absent |
+
+The planned extension adds test_summary_tools.py, test_summary_agent.py, test_summary_sql.py, test_summary_handlers.py, test_summary_routes.py, test_summary_postgres.py, and test_summary_integration.py with summary_support.py. Stale generic-diagnostic tests are replaced rather than retained as compatibility requirements. See summary.md for the per-function map and accepted limits.
 
 The contract matrices describe approved branches. Measure statement/branch coverage through the runtime functions with the complete suite. The suite does not add test-only production functions or assert implementation from source-text patterns.
 
@@ -84,5 +90,6 @@ Record future execution results in [validation.md](validation.md). Historical ru
 
 - Decided to not call a missing implementation a passed, skipped, or expected-failure test.
 - Decided to not claim measured branch coverage for functions that have not been written.
-- Decided to not test deprecated webhook ingestion, automatic polling, downstream task processing, distributed guards, or first-connection race coordination as active MVP behavior.
+- Decided to not test deprecated webhook ingestion, automatic polling/task matching, distributed guards, or first-connection race coordination as active behavior. Manual summary/new-task extraction is approved planned work covered by stages 14–17.
 - Decided to not use live Zoom credentials, install dependencies, reset the deployment database, or change production behavior to satisfy the tests.
+- Decided to not execute the newly prepared extraction tests or report coverage before their implementation exists.
