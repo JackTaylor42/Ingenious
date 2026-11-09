@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from information_support import patch_dependency, response
-from summary_support import function, load
+from summary_support import TIMEZONE, function, load
 from support import Database, asgi_call
 
 pytestmark = pytest.mark.zoom(16)
@@ -19,9 +19,12 @@ def test_manual_summary_is_registered_once_as_post_with_empty_204():
 
 
 @pytest.mark.parametrize('body,status', [
-    (b'{', 400), ({}, 422), ({'user_id': True, 'args': {'meeting_id': 31}}, 422),
-    ({'user_id': 7, 'args': []}, 422), ({'user_id': 7, 'args': {}}, 422),
-    ({'user_id': 7, 'args': {'meeting_id': True}}, 422),
+    (b'{', 400), ({}, 422), ({'user_id': True, 'args': {'meeting_id': 31, 'timezone': TIMEZONE}}, 422),
+    ({'user_id': 7, 'args': []}, 422), ({'user_id': 7, 'args': {'timezone': TIMEZONE}}, 422),
+    ({'user_id': 7, 'args': {'meeting_id': True, 'timezone': TIMEZONE}}, 422),
+    ({'user_id': 7, 'args': {'meeting_id': 31}}, 422),
+    ({'user_id': 7, 'args': {'meeting_id': 31, 'timezone': None}}, 422),
+    ({'user_id': 7, 'args': {'meeting_id': 31, 'timezone': 'Unknown/Timezone'}}, 422),
 ])
 async def test_registered_summary_uses_real_parser_and_rejects_before_model(body, status, monkeypatch):
     handler = load('handlers.meetings')
