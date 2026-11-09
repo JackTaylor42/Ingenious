@@ -1,6 +1,7 @@
 # API usage
 
-POST /meetings/summary and the revised /meetings/read summary fields below are implemented. The six Zoom routes remain implemented. See implementation/zoom.md for the exact extraction workflow and implementation status.
+
+POST /meetings/summary and its meeting-read baseline are implemented, including the required timezone argument, local-date model input, and broader grouped-task prompt below. The six Zoom routes remain implemented. See implementation/zoom.md for the exact extraction workflow and implementation status.
 
 ### Common request format
 
@@ -554,13 +555,13 @@ The final summary artifact under core-relative SUMMARY_DIRECTORY/{meeting_id}.js
 
 **Successful status:** HTTP 204, empty body after extraction and storage complete.
 
-**Input:** the common user_id envelope with args.meeting_id, the internal registration ID. No org_id, UUID, timezone, transcript, prompt, roster, or model override is required or consumed.
+**Input, revised contract:** the common user_id envelope with args.meeting_id, the internal registration ID, and required args.timezone, a nonblank valid IANA name such as America/Detroit or UTC. Missing, blank, non-string, unknown, or invalid names return controlled 422 before model execution, file writes, or status changes. There is no UTC/server-timezone fallback. No org_id, UUID, precomputed meeting date, transcript, prompt, roster, or model override is consumed.
 
 Only Executives and the Leader of the meeting's organization may call it. summary_status must be pending or error; ready returns 409 with Meeting has already been processed. transcript_status must be ready. Pending/error source statuses reject without changes. If the ready source file is unavailable, record transcript_status error and leave summary_status unchanged; do not call the model.
 
-Read the full stored Zoom summary from TRANSCRIPT_DIRECTORY/{meeting_id}.md and provide it, actual UTC meeting start time, meeting ID, and roster IDs/names to the standalone extraction model. No Zoom API/token check or chat history is involved. The summary_submission tool writes a temporary proposed result under core/data/tmp/summary/{submitted_meeting_id}.json. After successful model completion, validate the requested meeting-ID file and every referenced user ID against current membership. Any invalid ID, malformed result, tool error, or model failure fails extraction.
+Read the full stored Zoom summary from TRANSCRIPT_DIRECTORY/{meeting_id}.md. Convert the stored actual_time instant to args.timezone using zoneinfo.ZoneInfo, including the zone's rules at the meeting instant, and extract its calendar date. Provide the full source, this local meeting_date as YYYY-MM-DD, internal meeting ID, and roster IDs/names to the standalone model. The backend performs the conversion; the model receives a date instead of the UTC timestamp. No Zoom API/token check or chat history is involved. The summary_submission tool writes a temporary proposed result under core/data/tmp/summary/{submitted_meeting_id}.json. After successful model completion, validate the requested meeting-ID file and every referenced user ID against current membership. Any invalid ID, malformed result, tool error, or model failure fails extraction.
 
-For an executives-only meeting, skip only each task having an ordinary Member assignee and include it in not_applied. Insert the other tasks as new tasks with inherited visibility, incomplete status, and source-meeting histories. Empty tasks/all tasks skipped are valid successful results. Tasks are independent commitments; explicitly stated supporting steps are to_dos string lists. Dates are date-only YYYY-MM-DD values, with clear relative deadlines resolved from the UTC meeting date; no local-time conversion is added.
+For an executives-only meeting, skip only each task having an ordinary Member assignee and include it in not_applied. Insert the other tasks as new tasks with inherited visibility, incomplete status, and source-meeting histories. Empty tasks/all tasks skipped are valid successful results. Tasks group relevant committed actions toward broader project outcomes, even across owners or action deadlines; to_dos retains the concrete actions, owners, and action-specific deadlines as strings. Use short broad topic labels and exclude incidental future-interest chat, even when listed under Next steps. Group assignees are combined matched responsible user IDs; a Member assignee skips the entire executives-only group. Use an explicit overall group deadline or null, resolving clear relative dates against the supplied local meeting_date. Dates remain PostgreSQL date/JSON YYYY-MM-DD values, shared across the organization without per-viewer conversion. Do not persist the request timezone or alter the stored start instant.
 
 In one transaction insert all applicable tasks/histories, write the final four-field summary JSON, set summary_status ready, and commit. Roll back task/history inserts on failure and attempt summary_status error separately. A final file may remain after a database failure. Clean the requested temporary file at the end; wrong-ID files may remain. Repeated successful submissions simply overwrite their file. No new extraction guard, stale-file cleanup before invocation, request-specific folder, or concurrency guarantee is added.
 
@@ -1193,5 +1194,7 @@ The fixed 502 details are Unable to retrieve Zoom meeting., Unable to list Zoom 
 - Decided to not return error_reason or general diagnostic messages, keep mentioned people as strings, or store created tasks in the final JSON.
 - Decided to not match existing tasks, infer hypothetical work, or invent people, overview details, steps, or deadlines.
 - Decided to not mark summary_status error for an unavailable ready transcript; record transcript_status error instead.
-- Decided to not use local-time conversion, new extraction guards, initial stale-file cleanup, or request-specific temporary folders now.
+- Decided to not add new extraction guards, initial stale-file cleanup, or request-specific temporary folders now; named-timezone conversion in the handler is approved.
+- Decided to not default a missing/invalid timezone, use a fixed UTC offset or UTC/server/request date for interpretation, ask the model to convert timestamps, or store timezone-bearing due dates.
+- Decided to not keep exhaustive topics, split groups solely by individual owners/deadlines, or promote incidental conversation to project tasks merely from a Next steps label.
 - Decided to not accept a file after model/tool failure, commit tasks individually, or roll back final-file replacement after a database failure.

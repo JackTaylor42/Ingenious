@@ -1,5 +1,6 @@
 # Chat, Information, and Zoom backend
 
+
 Assumes PostgreSQL 18 is running and `psql` is on PATH.
 
 ## Configure once
@@ -168,9 +169,9 @@ Meeting-resource HTTP 401 becomes authorization-required 403. Missing meeting/se
 
 ## Manual summary extraction
 
-POST /meetings/summary is implemented. Send user_id and args.meeting_id. The backend derives the organization and requires Executive/Leader authority, summary_status pending/error, and transcript_status ready. A missing/unreadable ready source file changes transcript_status to error, leaving summary_status unchanged.
+POST /meetings/summary requires user_id with args.meeting_id and args.timezone, a named IANA timezone such as America/Detroit. Required timezone, local-date model input, and broader task grouping are implemented. Missing/invalid timezone returns 422 without model execution or status/file changes. The backend derives the organization and requires Executive/Leader authority, summary_status pending/error, and transcript_status ready. A missing/unreadable ready source file changes transcript_status to error, leaving summary_status unchanged.
 
-A standalone model receives the full stored Zoom summary, actual UTC start time, internal meeting ID, and organization IDs/names. Reuse configured models and model construction with the approved extraction prompt and summary_submission, without chat history, Messages, frontend SSE, or another Zoom call. Extract explicit commitments as tasks and supporting steps as to_dos; topics, decisions, and to_dos are string lists. Resolve clear relative due dates from the UTC meeting date and store PostgreSQL date values without timezone conversion.
+The handler converts stored actual_time into the supplied timezone using standard-library zoneinfo.ZoneInfo and extracts its calendar date. A standalone model receives the full stored Zoom summary, this local meeting_date as YYYY-MM-DD, internal meeting ID, and roster IDs/names. It receives no UTC timestamp to convert. Keep the configured model pipeline, standalone prompt/tool, and absence of chat history, Messages, frontend SSE, and Zoom calls. The revised prompt uses a few short broad topics and groups related committed actions by project outcome, with concrete actions in to_dos and incidental chat excluded. Clear relative deadlines use the supplied local date; store resulting PostgreSQL date values without converting them again for viewers. Keep the stored start instant unchanged and add no timezone column.
 
 The tool writes core/data/tmp/summary/{submitted_meeting_id}.json. After model completion, validate the requested-ID file and current member IDs. Any invalid ID or model/tool error fails extraction. For executives-only meetings, skip only tasks containing Member assignees and put them in not_applied. Other tasks become new incomplete tasks with inherited visibility and meeting-sourced initial histories; no existing-task matching is performed.
 
@@ -188,4 +189,6 @@ Insert applicable tasks/histories in one transaction, save SUMMARY_DIRECTORY/{me
 - Decided to not add automatic processing or task matching; manual summary/new-task extraction is implemented. Distributed guards, legacy-data conversion, and separate schema-update programs remain excluded.
 - Deployment and test results are recorded separately in test/validation.md; the full exclusion list remains at the end of the Zoom design document.
 - Decided to not keep error_reason/general diagnostics, store created-task copies in the summary file, or refresh stored mentioned/skipped-task names on every read.
-- Decided to not add local-time conversion, extraction guards, initial stale-file cleanup, or request-specific temporary directories now.
+- Decided to not add extraction guards, initial stale-file cleanup, or request-specific temporary directories now. Backend conversion using the required named request timezone is approved.
+- Decided to not default missing/invalid timezone input, derive the reference date from UTC/server/request time, ask the model to convert timestamps, or add a timezone-bearing due date.
+- Decided to not retain exhaustive topic lists or split related grouped work solely because its actions have different owners/deadlines.

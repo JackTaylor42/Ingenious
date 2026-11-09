@@ -3,7 +3,7 @@ import importlib
 import asyncio
 import json
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -15,6 +15,8 @@ from information_support import patch_dependency, person, response
 from support import Database, asgi_call
 
 START = datetime(2026, 11, 8, 1, 0, tzinfo=UTC)
+TIMEZONE = 'UTC'
+MEETING_DATE = date(2026, 11, 8)
 SOURCE = '# Meeting summary\nAlice will decide on a vendor tomorrow.\n世界\n'
 SUMMARY_KEYS = ('topics', 'decisions', 'people_mentioned', 'not_applied')
 TASK_KEYS = {'task_id', 'task_history_id', 'task_name', 'status', 'due_date', 'assignees'}
@@ -142,7 +144,7 @@ class Endpoint:
         return [(args, kwargs) for called, args, kwargs in self.calls if called == name]
 
     async def invoke(self, args=None, user_id=7):
-        return response(await asgi_call(self.app, dict(user_id=user_id, args={'meeting_id': 31} if args is None else args),
+        return response(await asgi_call(self.app, dict(user_id=user_id, args={'meeting_id': 31, 'timezone': TIMEZONE} if args is None else args),
                                         path='/meetings/summary'))
 
     async def failure(self, args=None):

@@ -1,8 +1,5 @@
 # Information API implementation plan
 
-Current extension: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern implemented Zoom registration/manual transcript retrieval and implemented POST /meetings/summary. Extraction derives organization from internal meeting_id, creates new meeting-sourced tasks, and changes the summary/read contracts below. The existing transcript guard remains unchanged; no extraction guard is added. Webhooks stay deprecated. Database setup uses explicit create.sql reconstruction.
-
-The approved [request parsing and logging plan](request_logging.md) supersedes every Request insertion/audit commit and save_request reference below. All frontend handlers call parse_api_request for envelope/user validation and metadata-only logging; domain transactions and authorization remain as specified here. Account deletion cascades directly to Messages instead of through Requests. The detailed contracts describe the existing baseline except for the extraction, assignee-query, and summary-reader changes, which are now implemented.
 
 ## Scope and boundaries
 
@@ -774,10 +771,10 @@ Read accessible meeting metadata, current linked tasks, and the four final summa
 
 #### handle_generate_meeting_summary — /meetings/summary
 
-- **Inputs:** user_id and args.meeting_id only; derive organization from the meeting.
+- **Inputs:** revised contract requires user_id, args.meeting_id, and args.timezone as a valid nonblank IANA timezone name; derive organization from the meeting. Missing/invalid timezone returns 422 before model execution or any status/file mutation.
 - **Authority:** Executive or Leader; summary_status pending/error and transcript_status ready. Reject processed summaries before mutation.
-- **Workflow and functions:** Follow the approved ordered call sequence and five new function contracts in [zoom.md](zoom.md#manual-summary-extraction-implementation), including full-source model inputs, summary_submission, current member validation, individual visibility skips, source history insertion, final JSON, transactional ready status, and error/temp cleanup.
-- **Output:** Empty HTTP 204 after generation and storage. This route and the reader changes above are implemented.
+- **Workflow and functions:** Follow [zoom.md](zoom.md#manual-summary-extraction-implementation). The handler converts the stored actual_time instant to args.timezone with zoneinfo.ZoneInfo, extracts its date, and supplies local meeting_date rather than the UTC timestamp to run_summary_agent. The revised prompt selects relevant work, groups concrete actions by broader outcome, and uses short topics. Preserve current member validation, whole-group visibility skips, source histories, final JSON, transactional ready/error behavior, and temp cleanup.
+- **Output:** Empty HTTP 204 after generation and storage. The route/readers, required timezone, local-date model context, and revised grouping prompt are implemented. Execution results are recorded in core/test/validation.md.
 - **Failure distinction:** An unavailable ready transcript sets transcript_status error and leaves summary_status unchanged. Model/tool/result/application failures roll back created tasks and attempt summary_status error separately.
 
 #### handle_preview_meeting_visibility — /meetings/visibility-preview

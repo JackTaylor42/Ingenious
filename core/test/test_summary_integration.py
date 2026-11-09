@@ -1,11 +1,12 @@
 """Steps 16/17: real parser, ASGI, model graph/tool, PostgreSQL and files; model boundary only is replaced."""
 import json
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from information_support import patch_dependency, response
-from summary_support import SOURCE, START, SUMMARY_KEYS, function, isolate, load, proposed, scripted_agent, submission
+from summary_support import SOURCE, START, SUMMARY_KEYS, TIMEZONE, function, isolate, load, proposed, scripted_agent, submission
 from support import asgi_call
 from test_postgres import postgres, create_organization, second_user
 from test_information_postgres import add_meeting
@@ -13,7 +14,8 @@ from test_information_postgres import add_meeting
 pytestmark = [pytest.mark.database, pytest.mark.integration]
 
 
-async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility='all', status='pending'):
+async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility='all', status='pending',
+                   timezone=TIMEZONE, start_time=START):
     handler = load('handlers.meetings')
     function(handler, 'handle_generate_meeting_summary')
     model_module = load('utils.harness.summary')
@@ -24,7 +26,7 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     async with p.pool.connection() as connection:
         await connection.execute('INSERT INTO belongs (user_id,org_id,position) VALUES (%s,%s,%s),(%s,%s,%s)',
                                  (executive, org, 'Executive', member, org, 'Member'))
-    meeting = await add_meeting(p, org, actual_time=START, meeting_zoom_uuid='selected',
+    meeting = await add_meeting(p, org, actual_time=start_time, meeting_zoom_uuid='selected',
                                 transcript_status='ready', summary_status=status, meeting_visibility=visibility)
     (paths.transcript / f'{meeting}.md').write_text(SOURCE, encoding='utf-8')
     payload = submission(meeting_id=meeting, people_mentioned=[member], tasks=[
@@ -48,7 +50,7 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     monkeypatch.setattr(main.app.state, 'meeting_guards', {}, raising=False)
     async def call(route='meetings/summary', args=None, user=None):
         return response(await asgi_call(main.app, dict(user_id=p.user if user is None else user,
-                         args={'meeting_id': meeting} if args is None else args), path='/'+route))
+                         args={'meeting_id': meeting, 'timezone': timezone} if args is None else args), path='/'+route))
     return SimpleNamespace(org=org, meeting=meeting, executive=executive, member=member, paths=paths,
                            controls=controls, call=call, module=handler)
 
@@ -225,3 +227,67 @@ async def test_native_generation_updates_only_selected_internal_meeting(postgres
     untouched, tasks, _ = await stored(p, other)
     assert untouched['summary_status'] == 'pending' and tasks == []
     assert not (w.paths.summary / f'{other}.json').exists()
+
+
+@pytest.mark.zoom(16)
+@pytest.mark.parametrize('timezone,start,meeting_date,due_date', [
+    ('America/Detroit', START, date(2026, 11, 7), date(2026, 11, 8)),
+    ('Asia/Tokyo', datetime(2026, 11, 8, 23, 30, tzinfo=UTC), date(2026, 11, 9), date(2026, 11, 10)),
+    ('America/New_York', datetime(2026, 1, 1, 4, 30, tzinfo=UTC), date(2025, 12, 31), date(2026, 1, 1)),
+    ('America/New_York', datetime(2026, 7, 1, 4, 30, tzinfo=UTC), date(2026, 7, 1), date(2026, 7, 2)),
+])
+async def test_native_requested_timezone_reaches_model_as_date_and_due_date_stays_date(
+        postgres, monkeypatch, tmp_path, candidate, messages, timezone, start, meeting_date, due_date):
+    p = postgres
+    w = await workflow(p, monkeypatch, tmp_path, candidate, messages, timezone=timezone, start_time=start)
+    # The scripted model supplies a known deadline; this checks date context and persistence, not LLM arithmetic.
+    w.controls.payload['tasks'] = [proposed(assignees=[w.executive], due_date=due_date.isoformat())]
+    assert await w.call() == (204, None)
+    human = '\n'.join(str(message.content) for message in w.controls.models[0].inputs[0] if message.type == 'human')
+    assert meeting_date.isoformat() in human
+    assert start.isoformat() not in human and start.strftime('%H:%M:%S') not in human
+    row, tasks, _ = await stored(p, w.meeting)
+    assert row['actual_time'] == start
+    assert len(tasks) == 1 and type(tasks[0]['due_date']) is date and tasks[0]['due_date'] == due_date
+
+
+@pytest.mark.zoom(16)
+@pytest.mark.parametrize('timezone_fields', [{}, {'timezone': None}, {'timezone': ''},
+                                            {'timezone': 'Unknown/Timezone'}, {'timezone': '-05:00'}])
+async def test_native_invalid_timezone_preserves_statuses_and_files(
+        postgres, monkeypatch, tmp_path, candidate, messages, timezone_fields):
+    p = postgres
+    w = await workflow(p, monkeypatch, tmp_path, candidate, messages)
+    target = w.paths.summary / f'{w.meeting}.json'
+    target.write_text('Existing artifact', encoding='utf-8')
+    assert (await w.call(args={'meeting_id': w.meeting} | timezone_fields))[0] == 422
+    assert w.controls.builds == 0
+    row, tasks, _ = await stored(p, w.meeting)
+    assert row['summary_status'] == 'pending' and row['transcript_status'] == 'ready' and tasks == []
+    assert target.read_text() == 'Existing artifact'
+    assert (w.paths.transcript / f'{w.meeting}.md').read_text() == SOURCE
+    assert not (w.paths.temporary / f'{w.meeting}.json').exists()
+
+
+@pytest.mark.zoom(16)
+@pytest.mark.parametrize('visibility,count', [('all', 1), ('executives', 0)])
+async def test_native_grouped_actions_remain_one_task_or_one_visibility_skip(
+        postgres, monkeypatch, tmp_path, candidate, messages, visibility, count):
+    p = postgres
+    w = await workflow(p, monkeypatch, tmp_path, candidate, messages, visibility=visibility)
+    actions = ['Add a testing account', 'Implement meeting registration', 'Implement task extraction']
+    w.controls.payload = submission(meeting_id=w.meeting, topics=['Skeletal product'], people_mentioned=[],
+                                    tasks=[proposed(task_name='Develop Zoom features', to_dos=actions,
+                                                    assignees=[w.executive, w.member], due_date=None)])
+    assert await w.call() == (204, None)
+    row, tasks, _ = await stored(p, w.meeting)
+    assert row['summary_status'] == 'ready' and len(tasks) == count
+    final = json.loads((w.paths.summary / f'{w.meeting}.json').read_text())
+    assert final['topics'] == ['Skeletal product'] and len(final['not_applied']) == 1-count
+    if tasks:
+        assert tasks[0]['task_name'] == 'Develop Zoom features' and tasks[0]['to_dos'] == actions
+        assert set(tasks[0]['assignees']) == {w.executive, w.member} and tasks[0]['due_date'] is None
+    else:
+        skipped = final['not_applied'][0]
+        assert skipped['task_name'] == 'Develop Zoom features' and skipped['task_id'] is None
+        assert {person['user_id'] for person in skipped['assignees']} == {w.executive, w.member}

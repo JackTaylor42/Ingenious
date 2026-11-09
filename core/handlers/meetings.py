@@ -5,8 +5,9 @@ import asyncio
 import json
 import logging
 import os
-from datetime import UTC, date
+from datetime import date
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from starlette.responses import Response
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
@@ -226,6 +227,13 @@ async def handle_generate_meeting_summary(request: Request):
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
     if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
         raise HTTPException(422, detail='meeting_id must be a supported integer.')
+    timezone = parsed['args'].get('timezone')
+    if not isinstance(timezone, str) or not timezone.strip():
+        raise HTTPException(422, detail='timezone must be a valid IANA timezone name.')
+    try:
+        timezone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, detail='timezone must be a valid IANA timezone name.') from None
     pool = request.app.state.pool
     core = Path(__file__).resolve().parents[1]
     async with pool.connection() as connection:
@@ -254,10 +262,11 @@ async def handle_generate_meeting_summary(request: Request):
         raise HTTPException(500, detail='Meeting transcript is unavailable.') from None
     temporary = core / 'data/tmp/summary' / f'{meeting_id}.json'
     try:
+        meeting_date = meeting['actual_time'].astimezone(timezone).date()
         async with pool.connection() as connection:
             members = await list_organization_members(connection, meeting['org_id'])
         roster = [{key: member[key] for key in ('user_id', 'user_name', 'first_name', 'last_name')} for member in members]
-        await run_summary_agent(request.app.state.runners, transcript, meeting_id, meeting['actual_time'].astimezone(UTC), roster)
+        await run_summary_agent(request.app.state.runners, transcript, meeting_id, meeting_date, roster)
         result = json.loads(await asyncio.to_thread(temporary.read_text, encoding='utf-8'))
         if (not isinstance(result, dict) or type(result.get('meeting_id')) is not int
                 or any(not isinstance(result.get(field), list) or not all(isinstance(item, str) for item in result[field])

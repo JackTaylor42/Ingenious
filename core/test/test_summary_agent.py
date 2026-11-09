@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from information_support import patch_dependency
-from summary_support import ROSTER, SOURCE, START, function, isolate, load, scripted_agent, submission
+from summary_support import MEETING_DATE, ROSTER, SOURCE, function, isolate, load, scripted_agent, submission
 from test_build_agent import construction
 
 pytestmark = pytest.mark.zoom(14)
@@ -78,13 +78,16 @@ async def test_runner_uses_full_inputs_exact_prompt_and_only_submission_tool(tmp
     ordered = Mock(return_value=[candidate])
     patch_dependency(monkeypatch, module, 'order_runners', ordered)
     patch_dependency(monkeypatch, module, 'build_agent', build)
-    await function(module, 'run_summary_agent')([candidate], SOURCE, 31, START, ROSTER)
+    await function(module, 'run_summary_agent')([candidate], SOURCE, 31, MEETING_DATE, ROSTER)
     ordered.assert_called_once()
     client.aclose.assert_awaited_once()
     supplied = '\n'.join(str(message.content) for message in seen[0].inputs[0])
     assert SOURCE in supplied and '31' in supplied and '2026-11-08' in supplied
+    assert '"meeting_weekday": "Sunday"' in supplied
+    assert '"organization_roster": [' in supplied and '"members":' not in supplied
     for member in ROSTER:
-        assert member['user_name'] in supplied and member['last_name'] in supplied
+        name = ' '.join(value for value in (member.get('first_name'), member.get('last_name')) if value)
+        assert f'{member["user_id"]}: "{name or member["user_name"]}"' in supplied
     assert len([message for message in seen[0].inputs[0] if message.type == 'human']) == 1
     assert (paths.temporary / '31.json').exists()
 
@@ -118,7 +121,7 @@ async def test_runner_rejects_any_tool_or_later_model_failure_even_with_a_file(f
     expected = asyncio.CancelledError if failure == 'cancel-after-submit' else Exception
     run = function(module, 'run_summary_agent')
     with pytest.raises(expected):
-        await run([candidate], SOURCE, 31, START, ROSTER)
+        await run([candidate], SOURCE, 31, MEETING_DATE, ROSTER)
     assert (paths.temporary / '31.json').exists()
     client.aclose.assert_awaited_once()
 
@@ -135,7 +138,7 @@ async def test_repeated_native_submissions_are_not_rejected(tmp_path, monkeypatc
         return scripted_agent(steps, options['tools'])[0], []
     patch_dependency(monkeypatch, module, 'build_agent', build)
     patch_dependency(monkeypatch, module, 'order_runners', lambda values: values)
-    await function(module, 'run_summary_agent')([candidate], SOURCE, 31, START, ROSTER)
+    await function(module, 'run_summary_agent')([candidate], SOURCE, 31, MEETING_DATE, ROSTER)
     assert json.loads((paths.temporary / '31.json').read_text())['topics'] == ['Last']
 
 
@@ -156,9 +159,9 @@ async def test_runner_startup_fallback_and_exhaustion(monkeypatch, tmp_path, can
     call = function(module, 'run_summary_agent')
     if all_failed:
         with pytest.raises(Exception):
-            await call([candidate, second], SOURCE, 31, START, ROSTER)
+            await call([candidate, second], SOURCE, 31, MEETING_DATE, ROSTER)
     else:
-        await call([candidate, second], SOURCE, 31, START, ROSTER)
+        await call([candidate, second], SOURCE, 31, MEETING_DATE, ROSTER)
         client.aclose.assert_awaited_once()
     assert calls == [candidate, second]
 
@@ -178,7 +181,7 @@ async def test_no_fallback_after_tool_effect_and_all_clients_close(tmp_path, mon
     patch_dependency(monkeypatch, module, 'order_runners', lambda values: values)
     run = function(module, 'run_summary_agent')
     with pytest.raises(Exception):
-        await run([candidate, candidate | {'model': 'unused'}], SOURCE, 31, START, ROSTER)
+        await run([candidate, candidate | {'model': 'unused'}], SOURCE, 31, MEETING_DATE, ROSTER)
     assert len(builds) == 1
     first.close.assert_called_once()
     second.aclose.assert_awaited_once()
@@ -196,7 +199,7 @@ async def test_runner_close_failure_does_not_prevent_other_client_cleanup(tmp_pa
     patch_dependency(monkeypatch, module, 'order_runners', lambda values: values)
     run = function(module, 'run_summary_agent')
     with pytest.raises(Exception):
-        await run([candidate], SOURCE, 31, START, ROSTER)
+        await run([candidate], SOURCE, 31, MEETING_DATE, ROSTER)
     first.close.assert_called_once()
     second.aclose.assert_awaited_once()
 
@@ -215,5 +218,5 @@ async def test_runner_timeout_closes_returned_clients(tmp_path, monkeypatch, can
     patch_dependency(monkeypatch, module, 'timeout', lambda *args: Expired())
     run = function(module, 'run_summary_agent')
     with pytest.raises(Exception):
-        await run([candidate], SOURCE, 31, START, ROSTER)
+        await run([candidate], SOURCE, 31, MEETING_DATE, ROSTER)
     client.aclose.assert_awaited_once()

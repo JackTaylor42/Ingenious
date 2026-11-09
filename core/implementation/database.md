@@ -1,6 +1,5 @@
 # Database implementation
 
-Request logging and Zoom connection/access are implemented: Messages belong directly to users, requests log safe metadata, and Credentials stores shared user-issued tokens. core/db/create.sql also declares the meeting schema for the current [Zoom plan](zoom.md); registration and guarded manual retrieval are implemented. Manual POST /meetings/summary extraction is implemented, creates meeting-sourced task histories, and requires no schema change. The prototype database is reconstructed explicitly from that file rather than converted from legacy meeting rows; startup never applies schema changes.
 
 ## Scope and authority
 
@@ -161,9 +160,9 @@ Each row is a complete snapshot, including all assignees. to_dos stores descript
 
 ## Manual summary storage and source histories
 
-POST /meetings/summary uses the existing eight-table schema. Topics and decisions are string lists in SUMMARY_DIRECTORY/{meeting_id}.json, not new columns. The final file also stores people_mentioned and not_applied, with roster-verified user IDs, usernames, first names, and last names. It stores no created tasks or error_reason. The temporary tool file at core/data/tmp/summary/{submitted_meeting_id}.json includes all proposed task fields and is separate from the final artifact.
+POST /meetings/summary uses the existing eight-table schema. The extraction request requires request-only args.timezone: the handler converts stored actual_time using zoneinfo.ZoneInfo and supplies its local calendar date to the model. Keep actual_time as its existing timestamptz instant and due_date as date. Do not store the supplied timezone, add a column/table, or convert due dates again when reading for other users. Topics and decisions are string lists in SUMMARY_DIRECTORY/{meeting_id}.json, not new columns. The final file also stores people_mentioned and not_applied, with roster-verified user IDs, usernames, first names, and last names. It stores no created tasks or error_reason. The temporary tool file at core/data/tmp/summary/{submitted_meeting_id}.json includes all proposed task fields and is separate from the final artifact.
 
-For every applicable proposal, insert one tasks row with the meeting's org_id, then one complete tasks_history row with meeting_id as source, editor NULL, status incomplete, inherited meeting visibility, and the submitted name, overview, due date, to_dos, and assignee IDs. due_date remains PostgreSQL date, with no time/timezone; to_dos remains ordered text[] without per-step IDs or states. Let existing identity and timestamp defaults apply. The writer does not match/update existing tasks. Existing insert_snapshot is manual-only; add insert_meeting_snapshot(connection, task_id, meeting_id, snapshot) for this provenance and set_meeting_summary_status(connection, meeting_id, status) for the selected meeting. Both return database results without committing or deciding permissions.
+For every applicable grouped project outcome, insert one tasks row with the meeting's org_id, then one complete tasks_history row with meeting_id as source, editor NULL, status incomplete, inherited meeting visibility, and the submitted name, overview, due date, to_dos, and assignee IDs. due_date remains PostgreSQL date, with no time/timezone; to_dos remains ordered text[] without per-step IDs or states; concrete grouped actions can retain their source-supported owners and individual deadlines in this text. A group uses the combined matched responsible user IDs and an explicitly stated overall deadline or null. Let existing identity and timestamp defaults apply. The writer does not match/update existing tasks. Existing insert_snapshot is manual-only; add insert_meeting_snapshot(connection, task_id, meeting_id, snapshot) for this provenance and set_meeting_summary_status(connection, meeting_id, status) for the selected meeting. Both return database results without committing or deciding permissions.
 
 Reload current organization membership before applying results. Unknown IDs fail the extraction. Under executives-only meeting visibility, a task with any Member assignee is skipped into not_applied; other eligible tasks are inserted. Skipped tasks get no database IDs. Store their agreed task-display fields with null task/history IDs in the JSON. Zero created tasks is a successful ready result when extraction is otherwise valid.
 
@@ -266,7 +265,7 @@ The completed connection/access foundation and fresh-schema source are distingui
 
 ## Excluded manual summary schema choices
 
-- Decided to not add decisions columns, new task tables/statuses, a timezone-bearing due date, or structured/per-step to-do records.
+- Decided to not add decisions columns, new task tables/statuses, a timezone-bearing due date, stored request timezone, or structured/per-step to-do records. The named request timezone affects date interpretation only.
 - Decided to not identify generated snapshots as manual edits or commit individual task creations separately.
 - Decided to not store applied-task copies, generic diagnostics, or error_reason in the final summary file.
 - Decided to not add task matching, new extraction guards, distributed coordination, filesystem rollback, or schema reconstruction for this feature.

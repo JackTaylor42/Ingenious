@@ -2,12 +2,12 @@
 import asyncio
 import json
 from copy import deepcopy
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 
-from summary_support import Endpoint, ROSTER, SOURCE, START, SUMMARY_KEYS, TASK_KEYS, proposed, submission
+from summary_support import Endpoint, MEETING_DATE, ROSTER, SOURCE, START, SUMMARY_KEYS, TASK_KEYS, TIMEZONE, proposed, submission
 
 pytestmark = pytest.mark.zoom(16)
 
@@ -15,13 +15,13 @@ pytestmark = pytest.mark.zoom(16)
 @pytest.mark.parametrize('value', [None, True, '31', 1.5, [], {}, -(2 ** 31) - 1, 2 ** 31])
 async def test_summary_invalid_internal_id_stops_before_lookup(value, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    assert (await endpoint.invoke({'meeting_id': value}))[0] == 422
+    assert (await endpoint.invoke({'meeting_id': value, 'timezone': TIMEZONE}))[0] == 422
     assert [name for name, _, _ in endpoint.calls] == ['parse_api_request']
 
 
 async def test_summary_missing_internal_id_is_rejected(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    assert (await endpoint.invoke({}))[0] == 422
+    assert (await endpoint.invoke({'timezone': TIMEZONE}))[0] == 422
     assert not endpoint.named('run_summary_agent')
 
 
@@ -90,7 +90,9 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
     async def verify_inputs():
         args, kwargs = endpoint.named('run_summary_agent')[0]
         values = [*args, *kwargs.values()]
-        assert SOURCE in values and START in values and 31 in values
+        assert SOURCE in values and MEETING_DATE in values and 31 in values
+        assert START not in values
+        assert any(type(value) is date and value == MEETING_DATE for value in values)
         assert any(isinstance(value, list) and value and value[0].get('user_id') == 7 for value in values)
         assert endpoint.app.state.guards == {7: 'unrelated-chat'}
     endpoint.model_hook = verify_inputs
@@ -102,7 +104,7 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
         return await original(*args, **kwargs)
     from information_support import patch_dependency
     patch_dependency(monkeypatch, endpoint.module, 'set_meeting_summary_status', status)
-    result = await endpoint.invoke({'meeting_id': 31, 'org_id': 999, 'timezone': 'ignored',
+    result = await endpoint.invoke({'meeting_id': 31, 'org_id': 999, 'timezone': TIMEZONE, 'meeting_date': '1900-01-01',
                                     'prompt': 'ignored', 'transcript': 'ignored', 'members': []})
     assert result == (204, None) and endpoint.payload == before
     assert len(endpoint.named('insert_task')) == len(endpoint.named('insert_meeting_snapshot')) == 2
@@ -376,3 +378,63 @@ async def test_cleanup_failure_preserves_committed_success_or_initiating_failure
     assert endpoint.statuses() == (['error'] if failed else ['ready'])
     assert 'Meeting submission cleanup failed.' in caplog.text
     assert target.exists()
+
+
+@pytest.mark.parametrize('timezone', [None, True, 1, [], {}, '', ' \t', 'Unknown/Timezone', '-05:00', 'UTC-05:00', '/UTC', '../UTC'])
+async def test_invalid_timezone_rejects_before_model_files_or_status_mutations(timezone, tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    before = deepcopy(endpoint.meeting)
+    assert (await endpoint.invoke({'meeting_id': 31, 'timezone': timezone}))[0] == 422
+    assert endpoint.meeting == before
+    assert not endpoint.named('run_summary_agent')
+    assert not endpoint.statuses() and not endpoint.statuses('set_zoom_transcript_status')
+    assert not endpoint.named('insert_task')
+    assert not (endpoint.paths.summary / '31.json').exists()
+    assert not endpoint.paths.temporary.exists()
+
+
+async def test_missing_timezone_has_no_utc_fallback(tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    assert (await endpoint.invoke({'meeting_id': 31}))[0] == 422
+    assert not endpoint.named('run_summary_agent')
+    assert not endpoint.statuses() and not endpoint.statuses('set_zoom_transcript_status')
+    assert not endpoint.named('insert_task')
+
+
+@pytest.mark.parametrize('timezone,start,expected', [
+    ('UTC', START, date(2026, 11, 8)),
+    ('America/Detroit', START, date(2026, 11, 7)),
+    ('Asia/Tokyo', datetime(2026, 11, 8, 23, 30, tzinfo=UTC), date(2026, 11, 9)),
+    ('America/New_York', datetime(2026, 1, 1, 4, 30, tzinfo=UTC), date(2025, 12, 31)),
+    ('America/New_York', datetime(2026, 7, 1, 4, 30, tzinfo=UTC), date(2026, 7, 1)),
+])
+async def test_handler_passes_only_meeting_date_in_requested_zone(timezone, start, expected, tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    endpoint.meeting['actual_time'] = start
+    endpoint.meeting['scheduled_time'] = datetime(2000, 1, 1, tzinfo=UTC)
+    before = deepcopy(endpoint.meeting)
+    async def verify():
+        args, kwargs = endpoint.named('run_summary_agent')[0]
+        values = [*args, *kwargs.values()]
+        assert [value for value in values if type(value) is date] == [expected]
+        assert not any(isinstance(value, datetime) for value in values)
+    endpoint.model_hook = verify
+    assert await endpoint.invoke({'meeting_id': 31, 'timezone': timezone, 'meeting_date': '1900-01-01'}) == (204, None)
+    assert endpoint.meeting == before
+    assert not endpoint.statuses('set_zoom_transcript_status')
+
+
+async def test_grouped_outcomes_keep_actions_and_combined_assignees_without_splitting(tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    actions = ['Add a testing account', 'Implement meeting registration', 'Implement task extraction']
+    endpoint.payload = submission(topics=['Skeletal product'], tasks=[
+        proposed(task_name='Develop Zoom features', to_dos=actions, assignees=[7, 8], due_date=None),
+        proposed(task_name='Code review', to_dos=['Review backend code', 'Review frontend code'],
+                 assignees=[8, 7], due_date=None)])
+    assert await endpoint.invoke() == (204, None)
+    histories = [args[-1] for args, _ in endpoint.named('insert_meeting_snapshot')]
+    assert len(endpoint.named('insert_task')) == len(histories) == 2
+    assert histories[0]['task_name'] == 'Develop Zoom features' and histories[0]['to_dos'] == actions
+    assert set(histories[0]['assignees']) == {7, 8} and histories[0]['due_date'] is None
+    final = json.loads((endpoint.paths.summary / '31.json').read_text())
+    assert final['topics'] == ['Skeletal product']

@@ -1,8 +1,5 @@
 # Information API design decisions
 
-Current extension: [zoom.md](zoom.md) and [zoom_description.md](zoom_description.md) govern implemented Zoom connection, registration, and manual transcript retrieval, plus planned POST /meetings/summary. Extraction creates new tasks from the stored transcript and replaces the meeting summary/read choices below. Its prompt, complete workflow, accepted limitations, and rejected alternatives are recorded there. Webhooks remain deprecated.
-
-The approved [request parsing and logging plan](request_logging.md) is implemented and replaces the request-auditing choices below: Requests is removed, parse_api_request logs safe metadata without args, and Messages belongs directly to Users. JSONB request-auditing failures no longer apply. The detailed endpoint and permission decisions otherwise describe the existing Information baseline; the extraction route and the changed people/not_applied/error_reason contracts below are planned, not already implemented.
 
 ## API overview
 
@@ -302,13 +299,15 @@ Meeting reads tolerate missing/unreadable/invalid-root artifacts by returning fo
 
 ### POST /meetings/summary
 
-**Input:** user_id and integer args.meeting_id only. Derive the organization from the registration.
+The API, required timezone, local-date model context, and revised grouping prompt are implemented. Execution and deployment evidence is recorded in core/test/validation.md.
+
+**Input, revised contract:** user_id, integer args.meeting_id, and required string args.timezone with a valid IANA name such as America/Detroit. Derive the organization from the registration. Missing, blank, non-string, unknown, or invalid timezone names return controlled 422 without changing either status or starting the model. No frontend date or UTC offset replaces this named timezone.
 
 **Return:** empty HTTP 204 after successful extraction, final-file storage, and one database commit for all applicable new tasks, source histories, and summary_status ready. The frontend then reads /meetings/read.
 
 Only Executives and the Leader may call this API, and only with summary_status pending/error and transcript_status ready. An unavailable ready transcript changes transcript_status to error and leaves summary_status unchanged. Other input/authority/source-status precondition rejections also leave summary_status unchanged.
 
-Use the full stored Zoom summary as the transcript, actual UTC meeting start time, and organization IDs/names with a separate fixed prompt and summary_submission tool. Validate the submitted file and all referenced user IDs against the current organization roster. Invalid IDs or any model/tool/result error fail extraction; visibility-ineligible tasks alone enter not_applied while other tasks are created. The existing PostgreSQL date and text[] task columns already support due_date and to_dos.
+Before model execution, convert stored actual_time to the supplied timezone using zoneinfo.ZoneInfo and extract its calendar date. Supply the full stored Zoom summary, backend-derived local meeting_date as YYYY-MM-DD, internal meeting ID, and organization IDs/names with the fixed prompt and summary_submission tool. The model resolves relative deadlines from that supplied date without doing timezone conversion itself. Topics are broad short labels; related committed actions are grouped by broader project outcome, including across owners or action deadlines. Incidental chat is excluded. An overall group deadline is a date or null; differing action deadlines remain in to_dos text. Validate the submitted file and all referenced user IDs against the current organization roster. Invalid IDs or any model/tool/result error fail extraction; visibility-ineligible tasks alone enter not_applied while other tasks are created. The existing PostgreSQL date and text[] task columns already support due_date and to_dos.
 
 The full prompt, task-versus-to-do boundary, five new functions, write order, rollback/status handling, temporary cleanup, and accepted concurrency limitations are specified in zoom.md and zoom_description.md. These documents approve manual extraction rather than the old excluded /meetings/reprocess proposal; no automatic worker or task matching is added.
 
@@ -575,6 +574,8 @@ This document records design decisions only. It does not claim that the APIs, fi
 - Decided to not retain error_reason, generic not_applied diagnostics, or string-only people_mentioned.
 - Decided to not store created tasks in the final summary JSON or replace latest task state with extraction-time copies.
 - Decided to not refresh stored mentioned/skipped-task names on each meeting read.
-- Decided to not add task matching, automatic extraction, timezone conversion, or new temporary-file/concurrency coordination now.
+- Decided to not add task matching, automatic extraction, new temporary-file/concurrency coordination, a timezone column, or per-viewer conversion of date-only deadlines. Named-timezone conversion in the extraction handler is now approved.
+- Decided to not use a UTC/server/request date as the model reference, default missing/invalid timezone input, or ask the model to convert the timestamp.
+- Decided to not keep exhaustive topics, separate every responsibility/deadline into its own task, or treat incidental next-step suggestions as committed project work.
 - Decided to not mark summary_status error when a ready transcript file is unavailable; mark transcript_status error instead.
 - Decided to not change runtime code or run tests in this documentation revision. The complete exclusions remain at the end of zoom_description.md.
