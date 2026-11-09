@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MeetingsScreen: View {
     @Environment(AppModel.self) private var model
+    @State private var registering = false
     @State private var failure: String?
 
     var body: some View {
@@ -28,6 +29,12 @@ struct MeetingsScreen: View {
         .refreshable { failure = await model.loadMeetings()?.detail }
         .navigationTitle("Meetings")
         .navigationDestination(for: Int.self) { MeetingDetailScreen(meetingID: $0) }
+        .toolbar {
+            if model.myPosition.canEdit {
+                Button("Register a meeting", systemImage: "plus") { registering = true }
+            }
+        }
+        .sheet(isPresented: $registering) { RegisterMeetingSheet() }
     }
 }
 
@@ -37,6 +44,8 @@ struct MeetingDetailScreen: View {
     let meetingID: Int
     @State private var meeting: Meeting?
     @State private var editingAudience = false
+    @State private var fetchingSummary = false
+    @State private var creatingSummary = false
     @State private var confirmingDelete = false
     @State private var failure: String?
 
@@ -52,6 +61,15 @@ struct MeetingDetailScreen: View {
         let result = await model.readMeeting(meetingID)
         if case let .success(meeting) = result { self.meeting = meeting }
         return result.failure
+    }
+
+    private func createSummary() async {
+        creatingSummary = true
+        defer { creatingSummary = false }
+        // A failed extraction still changes the meeting's status, so reload either way and keep the first error.
+        let error = await model.createSummary(meetingID)
+        let reloadError = await reload()
+        failure = (error ?? reloadError)?.detail
     }
 
     private func content(_ meeting: Meeting) -> some View {
@@ -74,6 +92,21 @@ struct MeetingDetailScreen: View {
 
             if model.myPosition.canEdit {
                 Band(title: "Executive controls")
+                if meeting.summaryStatus != .ready {
+                    Button { fetchingSummary = true } label: {
+                        ValueRow(title: "Get Zoom summary", titleColor: .textAccent, note: "Choose the ended Zoom session for this meeting.")
+                    }
+                }
+                if meeting.transcriptStatus == .ready && meeting.summaryStatus != .ready {
+                    Button { Task { await createSummary() } } label: {
+                        ValueRow(
+                            title: creatingSummary ? "Creating summary…" : "Create summary",
+                            titleColor: .textAccent,
+                            note: creatingSummary ? "This can take up to two minutes." : "Turn Zoom's saved summary into topics, decisions and tasks."
+                        )
+                    }
+                    .disabled(creatingSummary)
+                }
                 Button { editingAudience = true } label: {
                     ValueRow(title: "Who can see this", value: meeting.audience.rawValue, titleColor: .textAccent)
                 }
@@ -87,6 +120,9 @@ struct MeetingDetailScreen: View {
         .navigationDestination(for: OrgTaskLink.self) { TaskDetailScreen(taskID: $0.id) }
         .sheet(isPresented: $editingAudience, onDismiss: { Task { failure = await reload()?.detail } }) {
             MeetingAudienceSheet(meeting: meeting)
+        }
+        .sheet(isPresented: $fetchingSummary, onDismiss: { Task { failure = await reload()?.detail } }) {
+            ZoomSummarySheet(meeting: meeting)
         }
         .alert("Delete \(meeting.title)?", isPresented: $confirmingDelete) {
             Button("Cancel", role: .cancel) {}
@@ -105,24 +141,27 @@ struct MeetingDetailScreen: View {
     private func phaseContent(_ meeting: Meeting) -> some View {
         switch meeting.phase {
         case .waiting:
-            Text("No transcript yet. It appears here after the meeting has ended.")
+            Text("No summary yet. After the meeting ends, an executive gets its Zoom summary here.")
                 .font(.metaRegular).foregroundStyle(Color.textPrimary)
         case .downloading:
             VStack(alignment: .leading, spacing: 8) {
-                Text("Downloading transcript").font(.bodyStrong).foregroundStyle(Color.textPrimary)
+                Text("Fetching Zoom's summary").font(.bodyStrong).foregroundStyle(Color.textPrimary)
                 IndeterminateBar()
-                Text("If the download fails partway, it's cancelled and nothing is uploaded.")
-                    .font(.caption).foregroundStyle(Color.textSecondary)
             }
         case .processing:
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Reading the transcript").font(.bodyStrong).foregroundStyle(Color.textPrimary)
-                IndeterminateBar()
+            if creatingSummary {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Creating the summary").font(.bodyStrong).foregroundStyle(Color.textPrimary)
+                    IndeterminateBar()
+                }
+            } else {
+                Text("Zoom's summary is saved. Topics, decisions and tasks appear after an executive creates the summary.")
+                    .font(.metaRegular).foregroundStyle(Color.textPrimary)
             }
         case .problem:
             VStack(alignment: .leading, spacing: 5) {
-                Text(meeting.transcriptStatus == .error ? "Transcript download cancelled." : "Summary couldn't be created.").font(.bodyStrong).foregroundStyle(Color.textPrimary)
-                Text(meeting.errorReason ?? "This meeting couldn't be processed.").font(.metaRegular).foregroundStyle(Color.textPrimary)
+                Text(meeting.transcriptStatus == .error ? "Zoom's summary couldn't be fetched." : "Summary couldn't be created.").font(.bodyStrong).foregroundStyle(Color.textPrimary)
+                Text(meeting.transcriptStatus == .error ? "An executive can try again with Get Zoom summary." : "An executive can try again with Create summary.").font(.metaRegular).foregroundStyle(Color.textPrimary)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,7 +176,7 @@ struct MeetingDetailScreen: View {
             }
             summary("Decisions", meeting.decisions)
             summary("Topics", meeting.topics)
-            summary("People mentioned", meeting.peopleMentioned)
+            summary("People mentioned", meeting.peopleMentioned?.map(\.fullName))
         }
     }
 
@@ -168,16 +207,22 @@ struct ProcessingDetailsScreen: View {
                 Text(meeting.time.dayAndTime).font(.caption).foregroundStyle(Color.textSecondary)
             }
             .listRowSeparator(.hidden)
-            LabeledValue(label: "Transcript", lines: [transcriptText]) { EmptyView() }
-            LabeledValue(label: "Summary", lines: [summaryText]) { EmptyView() }
+            LabeledValue(label: "Zoom summary", lines: [transcriptText]) { EmptyView() }
+            LabeledValue(label: "Ingenious summary", lines: [summaryText]) { EmptyView() }
             LabeledValue(label: "Tasks found", lines: ["\(meeting.tasksCreated ?? 0) created, \(meeting.tasksUpdated ?? 0) changed"]) { EmptyView() }
             LabeledValue(label: "Registered by", lines: [meeting.registeredBy.fullName]) { EmptyView() }
-            Band(title: "Not applied")
-            if let notApplied = meeting.notApplied {
-                if notApplied.isEmpty {
+            Band(title: "Skipped tasks")
+            if let skipped = meeting.notApplied {
+                Text("An executives-only meeting can't give tasks to Members, so tasks assigned to one weren't created.")
+                    .font(.caption).foregroundStyle(Color.textSecondary)
+                    .listRowSeparator(.hidden)
+                if skipped.isEmpty {
                     Text("None").font(.bodyRegular).foregroundStyle(Color.textSecondary)
                 }
-                ForEach(notApplied, id: \.self) { ValueRow(title: $0.taskName ?? "Not linked to a task", note: $0.message) }
+                ForEach(skipped, id: \.self) { task in
+                    let people = task.assignees.map(\.fullName).joined(separator: ", ")
+                    ValueRow(title: task.name, note: ([people.isEmpty ? nil : "For \(people)", task.due.map { "Due \($0.shortDay)" }].compactMap(\.self)).joined(separator: " · "))
+                }
             } else {
                 Text("This isn't available right now.").font(.metaRegular).foregroundStyle(Color.textSecondary)
             }
@@ -189,9 +234,9 @@ struct ProcessingDetailsScreen: View {
 
     private var transcriptText: String {
         switch meeting.transcriptStatus {
-        case .ready: "Stored"
-        case .error: meeting.errorReason ?? "Failed"
-        case .pending: meeting.hasHappened ? "Downloading" : "Not received yet"
+        case .ready: "Saved"
+        case .error: "Couldn't be fetched"
+        case .pending: meeting.hasHappened ? "Fetching" : "Not fetched yet"
         }
     }
 
@@ -199,7 +244,7 @@ struct ProcessingDetailsScreen: View {
         switch meeting.summaryStatus {
         case .ready: "Done"
         case .error: "Failed"
-        case .pending: meeting.transcriptStatus == .ready ? "In progress" : "Not started"
+        case .pending: meeting.transcriptStatus == .ready ? "Not created yet" : "Not started"
         }
     }
 }
