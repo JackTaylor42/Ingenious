@@ -4,7 +4,7 @@
 
 Implementation status: logging-only parsing and direct user-owned Messages are already implemented. Historical conversion instructions below describe the original transition; current prototype setup reconstructs the database directly from create.sql. The planned manual Zoom endpoints reuse this completed foundation.
 
-Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, verifies the existing caller, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
+Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, authenticates protected callers through their bearer sessions, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
 
 This user-approved design supersedes the Request table, Request-before-guard ordering, database-generated request IDs, and original-args audit requirements in [database.md](database.md), [server_chat.md](server_chat.md), [information.md](information.md), [information_description.md](information_description.md), and the project instructions. It also supersedes the earlier Zoom-only empty-args audit exception. Other chat, organization, meeting, task, and Zoom connection decisions remain in effect.
 
@@ -14,7 +14,7 @@ The parser/message changes below are implemented. This document update does not 
 
 | File | Responsibility |
 | --- | --- |
-| core/utils/verify/verify.py | Rename parse_api_input to parse_api_request; generate correlation metadata, parse the existing envelope, verify the caller, and log accepted request metadata without a Request insertion |
+| core/utils/verify/verify.py | Rename parse_api_input to parse_api_request; generate correlation metadata, parse public/protected envelopes, authenticate protected callers, and log accepted request metadata without a Request insertion |
 | core/utils/db/users.py | Retain check_user and direct user deletion; message deletion follows the new direct foreign key |
 | core/utils/db/harness_db.py | Read messages directly by user_id; save_messages accepts user_id instead of request_id |
 | core/utils/db/common.py | Remove save_request and its now-unused Jsonb import; remove the empty module once all imports are gone |
@@ -48,7 +48,7 @@ Replace request_id with the direct owner user_id. Preserve all other columns and
 
 Replace messages_request_message_idx with messages_user_message_idx on (user_id, message_id). Do not store a separate request_id column, API name, request timestamp, or admission-order field on Messages. Native HumanMessage.id remains part of message_data; it identifies the current input for existing message-suffix selection without acting as a database ownership key.
 
-The seven existing non-Request tables remain. Adding the Credentials table in the Zoom plan makes eight, not nine. Deleting a user directly cascades their messages and, once implemented, their credentials. Organization deletion still preserves user-owned chat. No organization partition is added to conversation ownership.
+The seven existing non-Request tables remain; Credentials and Sessions bring the schema to nine tables. Deleting a user directly cascades their messages, credentials, and session. Organization deletion still preserves user-owned chat. No organization partition is added to conversation ownership.
 
 Only chat saves Messages. Information APIs, Zoom connection, callbacks, and future webhooks create no conversation messages. load_user_messages selects WHERE user_id = %s ORDER BY message_id ASC with no Requests join or API-name predicate. All rows in this table are canonical conversation messages, not request logs.
 
@@ -56,9 +56,9 @@ Only chat saves Messages. Information APIs, Zoom connection, callbacks, and futu
 
 Create str(uuid.uuid4()) at frontend parser entry, before reading JSON or checking the database. Set request.state.request_id immediately and capture request_ts with datetime.now(UTC). These are request-local metadata, not SQL identities. Never accept a frontend request ID as guard ownership. IDs are opaque strings; numeric database request IDs and UUID database primary keys are not introduced.
 
-Use that same ID in existing error, tool, and SSE diagnostics when available. The accepted-request log uses operation equal to the fixed backend-supplied API name, request_id, verified user_id, and request_ts. Emit it at INFO after envelope parsing and successful user verification, before endpoint-specific validation. Do not report a success status here: parsing cannot know the action's final result. Existing error handling supplies the numeric failure status and exception class. Successful response logging and timing instrumentation are outside this change.
+Use that same ID in existing error, tool, and SSE diagnostics when available. The accepted-request log uses operation equal to the fixed backend-supplied API name, request_id, verified user_id, and request_ts. Emit it at INFO after envelope parsing and committed session authentication, before endpoint-specific validation. Public users/create and users/login log correlation ID, fixed operation, and arrival time without a verified user ID; they require no ticket. Logout requires empty args before validation can delete its session. Do not report a success status here: parsing cannot know the action's final result. Existing error handling supplies the numeric failure status and exception class. Successful response logging and timing instrumentation are outside this change.
 
-Malformed or rejected common requests still have a generated request_id on request.state, allowing the existing error formatter to log them even though no accepted-request log was emitted. Do not log a submitted user_id as verified until check_user succeeds. Errors remain controlled and cancellation propagates. A failure or cancellation during logging/parsing does not start the handler action.
+Malformed or rejected common requests still have a generated request_id on request.state, allowing the existing error formatter to log them even though no accepted-request log was emitted. Do not log a submitted user_id as verified until validate_session succeeds and its transaction commits. Errors remain controlled and cancellation propagates. A failure or cancellation during logging/parsing does not start the handler action.
 
 Request metadata excludes args, body, prompt, authorization code, OAuth state, headers, query string, client secret, access/refresh tokens, provider response, and exception objects. Do not serialize args into logs as a substitute for removing request_args from the database. Use fixed operation names rather than a raw URL. Retain the existing unexpected-HTTP-error exception/traceback rule, with Zoom errors translated to controlled exceptions before reaching it.
 
@@ -71,8 +71,8 @@ Logging uses the standard application logging configuration and deployment log d
 Parse the common frontend request and log safe metadata before the action.
 
 - **Inputs:** request: FastAPI Request; request_api_name: fixed backend-supplied operation string without a leading slash.
-- **Modifies:** Generate request.state.request_id and UTC arrival timestamp. Read JSON; require an object, an actual PostgreSQL-range integer user_id excluding Boolean, and an args object. Use a short pool.connection() context and check_user to verify the caller. No INSERT, save_request, JSONB adaptation, or audit commit occurs. After the read context exits successfully, log the accepted metadata once. Do not validate endpoint args, reserve a chat guard, or mutate domain data.
-- **Output:** Dictionary containing user_id and the original args object. Preserve existing 400 malformed-JSON and 422 invalid-envelope/unknown-user behavior. Remove failures whose sole cause was fitting arbitrary request args into JSONB. Endpoint validation and actual message/domain serialization still apply where those values are used.
+- **Modifies:** Generate request.state.request_id and UTC arrival metadata. Read a JSON object and args object. Only fixed backend names users/create and users/login select the public path, validating shared username/password rules without caller identity. Protected calls require a PostgreSQL-range integer user_id excluding Boolean and a Bearer header. For users/logout reject nonempty args first. Call validate_session, which locks the matching account/ticket row before capturing authentication time and commits refresh, matching expiry cleanup, or logout deletion before returning or raising a controlled 401. Log accepted metadata once after success. No Requests row, JSONB auditing, guard acquisition, or domain mutation occurs. Later endpoint failure does not undo the session change.
+- **Output:** Protected calls return user_id and original args; public calls return original args only. Malformed JSON is 400, invalid envelope/credentials shape is 422, and rejected bearer/session authentication is 401. Database errors retain existing handling. No raw credential appears in authored errors. Endpoint validation and actual message/domain serialization still apply where used.
 
 All current frontend handlers adopt the new name and retain the same two input arguments. No compatibility alias, second frontend parser, or extra audit flag is needed. The Zoom code remains available in memory for token exchange but is never included in logging metadata. There is no Zoom-specific empty request_args record anymore.
 
@@ -111,7 +111,7 @@ lock_user and release_user keep their existing ownership comparison and cleanup 
 
 ### handle_delete_user
 
-Retain the existing per-user guard coordination, sorted organization locks, leadership rejection, and assignment cleanup. Use the generated request ID as guard owner. Delete the user last in the action transaction; direct foreign keys cascade messages and credentials. No Request cleanup remains. The existing chat existence recheck after guard acquisition continues to prevent generation for a successfully deleted user.
+Retain the existing per-user guard coordination, sorted organization locks, leadership rejection, and assignment cleanup. Use the generated request ID as guard owner. Delete the user last in the action transaction; direct foreign keys cascade messages, credentials, and the session. No Request cleanup remains. The existing chat existence recheck after guard acquisition continues to prevent generation for a successfully deleted user.
 
 ## Historical existing-database conversion
 

@@ -1,4 +1,5 @@
 """Step 16: explicit endpoint registration and real common request parsing."""
+import secrets
 from unittest.mock import AsyncMock
 
 import pytest
@@ -32,9 +33,13 @@ async def test_registered_summary_uses_real_parser_and_rejects_before_model(body
     main = load('main')
     pool = Database()
     monkeypatch.setattr(main.app.state, 'pool', pool, raising=False)
+    verify = load('utils.verify.verify')
+    function(verify, 'validate_session')
+    patch_dependency(monkeypatch, verify, 'validate_session', AsyncMock())
     runner = AsyncMock(side_effect=AssertionError('Invalid request reached the model'))
     patch_dependency(monkeypatch, handler, 'run_summary_agent', runner)
-    actual, reply = response(await asgi_call(main.app, body, path='/meetings/summary'))
+    actual, reply = response(await asgi_call(main.app, body, path='/meetings/summary',
+                                                 headers={'Authorization':'Bearer '+secrets.token_urlsafe(32)}))
     assert actual == status and set(reply) == {'detail'}
     runner.assert_not_awaited()
     assert not any('insert into tasks' in sql.lower() or 'insert into messages' in sql.lower() for sql, _ in pool.calls)

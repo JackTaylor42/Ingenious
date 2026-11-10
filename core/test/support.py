@@ -48,7 +48,7 @@ def events_from_wire(frames):
     return events
 
 
-async def asgi_call(app, body, *, path='/chat', method='POST', query=b'', disconnect=None, send_hook=None):
+async def asgi_call(app, body, *, path='/chat', method='POST', query=b'', disconnect=None, send_hook=None, headers=None, timeout=3):
     frames = []
     first = True
     disconnected = disconnect or asyncio.Event()
@@ -56,7 +56,8 @@ async def asgi_call(app, body, *, path='/chat', method='POST', query=b'', discon
     scope = dict(type='http', asgi={'version':'3.0','spec_version':'2.4'},
                  http_version='1.1', method=method, scheme='http', path=path,
                  raw_path=path.encode(), query_string=query, root_path='',
-                 headers=[(b'content-type',b'application/json')],
+                 headers=[(b'content-type',b'application/json'),
+                          *((name.lower().encode(),value.encode()) for name,value in (headers or {}).items())],
                  client=('127.0.0.1',1), server=('test',80))
     async def receive():
         nonlocal first
@@ -69,7 +70,7 @@ async def asgi_call(app, body, *, path='/chat', method='POST', query=b'', discon
         frames.append(dict(frame))
         if send_hook:
             await send_hook(frame)
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(timeout):
         await app(scope, receive, send)
     return frames
 

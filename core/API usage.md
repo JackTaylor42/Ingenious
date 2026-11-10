@@ -7,7 +7,7 @@ POST /meetings/summary and its meeting-read baseline are implemented, including 
 
 Send `Content-Type: application/json`. The following structures describe fields and types, not sample values. Quoted type labels stand for values of that type. `string: a | b` lists permitted string values; `T | null` allows JSON null. An array containing one type/object template describes every element and may be empty. `T[]` is shorthand for an array of `T`. Fields are required unless marked optional or conditionally present. Optional fields may be omitted; this does not make them nullable.
 
-Every frontend POST endpoint uses the following request envelope:
+Every protected frontend POST endpoint uses this envelope and an `Authorization: Bearer <ticket>` header. The placeholder denotes the login ticket; never put it in the body or URL:
 
 ```json
 {
@@ -16,11 +16,13 @@ Every frontend POST endpoint uses the following request envelope:
 }
 ```
 
-`user_id` identifies the acting account, which must already exist. It is separate from target member or assignee IDs inside `args`. This prototype checks account existence; it does not authenticate callers. `args` must be an object, including `{}` for APIs with no endpoint arguments.
+`user_id` identifies the account owning the bearer ticket. It is separate from target member or assignee IDs inside `args`. `args` must be an object, including `{}` for APIs with no endpoint arguments. Only `/users/create` and `/users/login` use an args-only public body. The Zoom browser callback retains its query format without an application ticket.
+
+Authentication locks the matching session before checking expiration against current UTC time. A valid protected call extends expiration to at least one hour after that check, without rotating the ticket or changing login time. The refresh commits before endpoint validation or domain work and survives a later endpoint error. An expired matching row is deleted and committed before HTTP 401. Missing, incorrect, and replaced tickets return 401 without changing another session. An admitted request, including a chat stream or summary operation, may finish after logout or replacement login.
 
 Account, organization, meeting, and task IDs are JSON integers in the range −2147483648 through 2147483647; booleans and numeric strings are rejected. Zoom meeting numbers are returned as 64-bit integers. Dates use the exact string format `YYYY-MM-DD`. Timestamps include timezone information. An empty array means a collection is available but empty; `null` means unavailable or absent where specified.
 
-Accepted requests log only a generated correlation ID, fixed operation name, verified user ID, and arrival timestamp. Arguments are never logged or stored as API request history. Only chat creates Messages, which belong directly to the user. Successful account deletion cascades that user's Messages and Credentials.
+Accepted requests log only a generated correlation ID, fixed operation name, verified user ID, and arrival timestamp. Public account requests omit verified user ID. Arguments, passwords, and tickets are never logged or stored as API request history. Only chat creates Messages, which belong directly to the user. Successful account deletion cascades that user's Messages, Credentials, and Session.
 
 ### Access, changes, and errors
 
@@ -39,7 +41,8 @@ Successful Information reads and previews return HTTP 200. Organization and task
 | Status | Meaning |
 | --- | --- |
 | 400 | Malformed JSON. |
-| 422 | Missing or invalid inputs, unknown caller, unavailable resources, insufficient authority, or ineligible assignees. |
+| 401 | Invalid login credentials, missing/malformed bearer header, or missing/incorrect/replaced/expired session. |
+| 422 | Missing or invalid inputs, unavailable resources, insufficient authority, or ineligible assignees. |
 | 409 | Duplicate membership/name, unchanged value, assignment conflict, unmet leadership/demotion prerequisite, or an occupied user guard. |
 | 500 | Unexpected failure; the response detail is `Internal server error.` |
 | 503 | Database connection unavailability for Information endpoints; the detail is `Database is unavailable.` |
@@ -66,6 +69,54 @@ Historical users retain their IDs after account deletion; unavailable names are 
 not_applied uses the same task-entry fields as /meetings/read tasks, with task_id and task_history_id null, a nonblank task_name, status incomplete, nullable due_date, and assignees as Person objects. It means only a task skipped because of executives-only visibility, not a general error or omitted-material diagnostic. Stored person names come from the validated roster at extraction time.
 
 Person | null and Person[] | null below refer to the shared person structure. A visibility-skipped task list may be empty or null when unavailable. No diagnostic message or error_reason is returned.
+
+### Account APIs
+
+#### POST /users/create
+
+No ticket or user_id is required. Input (type labels, not sample credentials):
+
+```json
+{
+  "args": {
+    "user_name": "string",
+    "first_name": "string",
+    "last_name": "string",
+    "password": "string (8–20 characters, no whitespace)"
+  }
+}
+```
+
+Names are stored lowercase; username length is at most 30 after lowercasing. Empty names remain permitted. Passwords retain exact case and characters and must encode as UTF-8. HTTP 201 returns `{"user_id": "integer"}`. Duplicate usernames return 409, invalid fields 422. Creation grants no session or membership; log in separately.
+
+#### POST /users/login
+
+No ticket or user_id is required. Input:
+
+```json
+{
+  "args": {
+    "user_name": "string",
+    "password": "string (8–20 characters, no whitespace)"
+  }
+}
+```
+
+Username and password validation follows creation. Unknown username and wrong password both return 401 with `Invalid login credentials.`. HTTP 200 returns:
+
+```json
+{
+  "user_id": "integer",
+  "ticket": "string",
+  "end_time": "string (timestamp with timezone)"
+}
+```
+
+Expiration is one hour after login. Every successful login replaces only that account's previous ticket, preserving session_id. Other accounts' sessions remain valid. Use the returned ticket in the bearer header. The database stores only its SHA-256 hash; passwords use salted scrypt.
+
+#### POST /users/logout
+
+Requires the bearer header and `{"user_id": "integer", "args": {}}`. Nonempty args return 422 before any session change. A valid ticket is deleted and committed before empty HTTP 204. Missing or expired sessions return 401 with `User is already logged out.`; matching expired rows are deleted before that error. An incorrect or replaced ticket returns a distinct 401 and preserves the current session.
 
 ### POST /chat
 
@@ -104,7 +155,7 @@ The response is an SSE stream. This object catalogs event names and their typed 
 
 `done.data.error` is false after the final response is saved, or true after a stream error. An error event is followed by a done event. Leading/trailing prompt whitespace is retained. Later calls with the same user reuse saved conversation history across organization memberships; provider/model selection comes from backend configuration.
 
-Before streaming, malformed JSON returns 400, invalid input or an unknown account returns 422, and a busy per-user guard returns 409. Prompt validation precedes guard acquisition; a rejected prompt or busy call adds no Message. Chat and account deletion share that guard. Chat rechecks account existence after admission so a request prepared before account deletion cannot start generation afterward.
+Before streaming, malformed JSON returns 400, invalid input returns 422, session rejection returns 401, and a busy per-user guard returns 409. Prompt validation follows committed authentication and precedes guard acquisition; a rejected prompt or busy call adds no Message. Chat and account deletion share that guard. Chat rechecks account existence after admission so a request prepared before account deletion cannot start generation afterward.
 
 ### Organization APIs
 
@@ -423,7 +474,7 @@ Preserve the account, chat history, historical snapshots, registered meetings, a
 
 HTTP 204 with an empty body. There is no JSON output.
 
-Only the current Leader may permanently delete the organization. Delete its memberships, meetings, tasks, and task histories together. Preserve user accounts, their user-owned Requests and Messages, other organization memberships, and other organizations' data. A missing organization is an error. There is no soft deletion or restoration API.
+Only the current Leader may permanently delete the organization. Delete its memberships, meetings, tasks, and task histories together. Preserve user accounts, their user-owned Messages, Sessions, and Credentials, other organization memberships, and other organizations' data. A missing organization is an error. There is no soft deletion or restoration API.
 
 **Order:** no collection.
 

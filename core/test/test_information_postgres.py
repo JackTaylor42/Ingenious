@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 
 from information_support import APIS, FIELDS, NOW, changing, load, response, snapshot
+from session_support import session_headers
 from support import asgi_call
 from test_postgres import postgres, create_organization, second_user
 
@@ -186,7 +187,8 @@ def app_for(p,step):
 
 
 async def call(app,user,route,args):
-    return response(await asgi_call(app,{'user_id':user,'args':args},path='/'+route))
+    headers=await session_headers(app.state.pool,user)
+    return response(await asgi_call(app,{'user_id':user,'args':args},path='/'+route,headers=headers))
 
 
 @pytest.mark.information(8)
@@ -344,11 +346,12 @@ async def test_native_registered_application_error_middleware(postgres,monkeypat
     p=postgres;main=load('main');monkeypatch.setattr(main.app.state,'pool',p.pool,raising=False)
     monkeypatch.setattr(main.app.state,'guards',{},raising=False)
     assert response(await asgi_call(main.app,b'{',path='/organizations/list'))[0]==400
-    assert response(await asgi_call(main.app,{'user_id':-1,'args':{}},path='/organizations/list'))[0]==422
+    headers=await session_headers(p.pool,p.user)
+    assert response(await asgi_call(main.app,{'user_id':-1,'args':{}},path='/organizations/list',headers=headers))[0]==401
     from information_support import patch_dependency
     async def failed(*args):raise RuntimeError('synthetic backend failure')
     patch_dependency(monkeypatch,load('handlers.organizations'),'list_user_organizations',failed)
-    status,body=response(await asgi_call(main.app,{'user_id':p.user,'args':{}},path='/organizations/list'))
+    status,body=await call(main.app,p.user,'organizations/list',{})
     assert status==500 and body=={'detail':'Internal server error.'}
 
 

@@ -5,7 +5,7 @@
 
 This document records the final PostgreSQL 18 schema and database module design for the chat prototype. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [database contracts](../archive/db_description.md) describe storage behavior. [Server and chat implementation](server_chat.md) defines the request lifecycle and complete production function catalog.
 
-The schema contains eight tables. Chat uses Users and directly owned Messages; API requests exist only as safe log metadata. Organization, meeting, and task tables retain their agreed constraints. Their implemented management APIs and manual summary writer are specified in information.md and zoom.md; this document records their database ownership and source-history rules. SQL identifiers are unquoted lowercase names.
+The schema contains nine tables: users, sessions, credentials, organizations, belongs, messages, meetings, tasks, and tasks_history. Chat uses Users and directly owned Messages; API requests exist only as safe log metadata. Organization, meeting, and task tables retain their agreed constraints. Their implemented management APIs and manual summary writer are specified in information.md and zoom.md; this document records their database ownership and source-history rules. SQL identifiers are unquoted lowercase names.
 
 ## Files and responsibilities
 
@@ -15,7 +15,8 @@ Paths are relative to the repository root. Runtime Python files live under core/
 | --- | --- |
 | core/db/create.sql | Create the named database, connect to it, and create all types, tables, constraints, indexes, and the development identity |
 | core/db/delete.sql | Drop the named application database from a maintenance connection; fail if connections remain |
-| core/utils/db/users.py | Existing-user checks and account SQL |
+| core/utils/db/users.py | Account creation/login reads, existence checks, and deletion SQL |
+| core/utils/db/sessions.py | Matching-ticket locks, existence reads, upsert, refresh, and deletion |
 | core/utils/db/credentials.py | Credential reads, ordered group locks, upsert, shared update/deletion |
 | core/db/convert_request_logging.sql | Historical one-time conversion of old request-linked chat ownership; not required by current fresh setup |
 | core/db/add_zoom_credentials.sql | Explicit additive Credentials setup for an existing database |
@@ -51,7 +52,22 @@ Every identity below is integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY. Each t
 | user_name | varchar(30) | UNIQUE; no default |
 | first_name | text | No default |
 | last_name | text | No default |
+| password_hash | text | Required salted scrypt hash; no default |
 | sign_up_ts | timestamptz | Explicit account creation time |
+
+password_hash stores `scrypt$131072$8$1$<salt_hex>$<hash_hex>` with a random 16-byte salt and 64-byte derived hash. Calculation preserves UTF-8 characters and uses a 256 MiB memory allowance. The admin seed stores only the encoded hash generated once by the runtime hash_password function. No plaintext password or additional provisioning system is stored.
+
+### sessions
+
+| Column | Type | Constraint or default |
+| --- | --- | --- |
+| session_id | integer | Identity primary key |
+| user_id | integer | UNIQUE; references users.user_id ON DELETE CASCADE |
+| ticket | text | SHA-256 hash of the random login ticket |
+| start_time | timestamptz | Most recent successful login time |
+| end_time | timestamptz | Current expiration time |
+
+All fields are required with no defaults other than identity. Login uses ON CONFLICT (user_id) DO UPDATE to replace the ticket and both times while preserving session_id. Authentication locks the row matching both user_id and ticket before capturing UTC time. Valid requests refresh only end_time using GREATEST(end_time, authentication time plus one hour). Expiration and logout delete only the matching ticket. Session changes commit before domain work or an expired-session 401. The unique user_id constraint supplies its lookup index; add no duplicate index. Account deletion cascades its session.
 
 ### credentials
 
@@ -160,7 +176,7 @@ Each row is a complete snapshot, including all assignees. to_dos stores descript
 
 ## Manual summary storage and source histories
 
-POST /meetings/summary uses the existing eight-table schema. The extraction request requires request-only args.timezone: the handler converts stored actual_time using zoneinfo.ZoneInfo and supplies its local calendar date to the model. Keep actual_time as its existing timestamptz instant and due_date as date. Do not store the supplied timezone, add a column/table, or convert due dates again when reading for other users. Topics and decisions are string lists in SUMMARY_DIRECTORY/{meeting_id}.json, not new columns. The final file also stores people_mentioned and not_applied, with roster-verified user IDs, usernames, first names, and last names. It stores no created tasks or error_reason. The temporary tool file at core/data/tmp/summary/{submitted_meeting_id}.json includes all proposed task fields and is separate from the final artifact.
+POST /meetings/summary uses the existing nine-table schema. The extraction request requires request-only args.timezone: the handler converts stored actual_time using zoneinfo.ZoneInfo and supplies its local calendar date to the model. Keep actual_time as its existing timestamptz instant and due_date as date. Do not store the supplied timezone, add a column/table, or convert due dates again when reading for other users. Topics and decisions are string lists in SUMMARY_DIRECTORY/{meeting_id}.json, not new columns. The final file also stores people_mentioned and not_applied, with roster-verified user IDs, usernames, first names, and last names. It stores no created tasks or error_reason. The temporary tool file at core/data/tmp/summary/{submitted_meeting_id}.json includes all proposed task fields and is separate from the final artifact.
 
 For every applicable grouped project outcome, insert one tasks row with the meeting's org_id, then one complete tasks_history row with meeting_id as source, editor NULL, status incomplete, inherited meeting visibility, and the submitted name, overview, due date, to_dos, and assignee IDs. due_date remains PostgreSQL date, with no time/timezone; to_dos remains ordered text[] without per-step IDs or states; concrete grouped actions can retain their source-supported owners and individual deadlines in this text. A group uses the combined matched responsible user IDs and an explicitly stated overall deadline or null. Let existing identity and timestamp defaults apply. The writer does not match/update existing tasks. Existing insert_snapshot is manual-only; add insert_meeting_snapshot(connection, task_id, meeting_id, snapshot) for this provenance and set_meeting_summary_status(connection, meeting_id, status) for the selected meeting. Both return database results without committing or deciding permissions.
 
@@ -176,7 +192,7 @@ Created tasks continue to use their latest snapshots in meeting reads. Extend th
 
 Store user_name, first_name, last_name, and org_name in lowercase on insertion and update. Normalize names in the calling handler/provisioning code before passing them to database functions; information organization creation/search uses Python lowercase and strips surrounding whitespace. SQL helpers store/search the supplied normalized values and do not repeat normalization. Already lowercase seed literals need no redundant conversion.
 
-Plain UNIQUE constraints compare stored values; they do not normalize arbitrary direct SQL. Manual provisioning and fixtures follow the same lowercase rule. The current chat runtime checks integer IDs and has no name-based writer or search, so it needs no separate to_lower helper. This rule excludes meeting_title, enum labels, prompts, and serialized messages. No extra nonblank or length constraint applies to names beyond the declared user_name limit.
+Plain UNIQUE constraints compare stored values; they do not normalize arbitrary direct SQL. Manual provisioning and fixtures follow the same lowercase rule. Account handlers normalize names before creation/login SQL; no separate to_lower helper is needed. This rule excludes meeting_title, enum labels, prompts, and serialized messages. No extra nonblank or length constraint applies to names beyond the declared user_name limit.
 
 ## Leadership constraints
 
@@ -188,7 +204,7 @@ Existing Information mutation handlers lock the organization row FOR NO KEY UPDA
 
 Creating an organization requires a transaction that explicitly defers only organizations_leader_membership, inserts the organization with its real existing leader, and inserts that leader's Executive membership using the returned org_id. Commit validates membership existence; the API supplies the correct position.
 
-Deleting a current leader or their referenced membership is restricted. Deleting an organization removes its memberships, meetings, and tasks; task deletion removes its history. Deleting a user removes their messages, credentials, and ordinary memberships. Historical meeting registrants, source meeting IDs, editor IDs, and assignee arrays are preserved. Referenced-key updates do not cascade; IDs are treated as immutable.
+Deleting a current leader or their referenced membership is restricted. Deleting an organization removes its memberships, meetings, and tasks; task deletion removes its history. Deleting a user removes their session, messages, credentials, and ordinary memberships. Historical meeting registrants, source meeting IDs, editor IDs, and assignee arrays are preserved. Referenced-key updates do not cascade; IDs are treated as immutable.
 
 ## Indexes
 
@@ -205,13 +221,20 @@ All database functions take an existing connection. They never borrow, commit, r
 
 | Function | File | Inputs | Database work | Result |
 | --- | --- | --- | --- | --- |
+| insert_user | users.py | Connection, normalized names, password hash, signup time | Insert on username conflict DO NOTHING | New ID or null |
+| load_user_login | users.py | Connection, normalized username | Read user_id and password_hash only | Internal row or null |
+| load_session | sessions.py | Connection, user_id, ticket hash | Matching FOR UPDATE read | end_time row or null |
+| check_session | sessions.py | Connection, user_id | Session existence read for unmatched logout | Boolean |
+| upsert_session | sessions.py | Connection, user_id, ticket hash, start/end times | Insert or update on user_id conflict | None |
+| refresh_session | sessions.py | Connection, user_id, ticket hash, requested end | Matching GREATEST update | None |
+| delete_session | sessions.py | Connection, user_id, ticket hash | Matching deletion | Affected count |
 | check_user | users.py | Connection, user_id | Parameterized user-existence read | Boolean |
 | load_user_messages | harness_db.py | Connection, user_id | Read Messages directly by user_id | Rows ordered by message_id ascending alone |
 | save_messages | harness_db.py | Connection, user_id, ordered prepared row dictionaries | Ordered message inserts with Jsonb(message_data) | Message IDs in input order before caller commit |
 
 Pure conversion lives in core/utils/harness/agent.py. db_message accepts a finalized HumanMessage, AIMessage, or ToolMessage and a record timestamp, preserves the complete message_to_dict envelope, validates standard JSON serialization, and returns message_type, message_data, message_ts, error, and err_msg. tool_error_description preserves actual nonblank text, JSON-encodes nonempty structured content, or returns NULL without inventing a diagnosis. Neither converter performs database I/O. Database modules have no project-module imports.
 
-parse_api_request generates a UUID string before JSON parsing, verifies the user in a short caller-owned pool context, and logs only correlation ID, fixed operation, verified user ID, and UTC arrival time. It returns original args without JSONB auditing or a Request insertion. Chat validates its prompt, takes the user guard with that ID, rechecks user existence, and saves its HumanMessage under user_id before reading history. Native HumanMessage.id remains the correlation string; it never orders history.
+parse_api_request generates a UUID string before JSON parsing, authenticates protected calls and commits session changes in a short pool context, and logs only correlation ID, fixed operation, verified user ID, and UTC arrival time. Public creation/login return original args without a verified user ID; protected calls return user_id and args. Neither inserts a Request or audits args as JSONB. Chat validates its prompt, takes the user guard with that ID, rechecks user existence, and saves its HumanMessage under user_id before reading history. Native HumanMessage.id remains the correlation string; it never orders history.
 
 Initial input and final generated batches commit separately while the same user guard is held. Finalization prepares canonical rows before acquisition, inserts only the current generated suffix in one atomic batch, and commits before reporting completion. There are no save retries, cancellation shields, compensating deletes, or commit readback. Invalid/busy calls produce no messages; previously committed input survives later failure. Only chat writes Messages.
 
@@ -240,7 +263,7 @@ Creation fails if the database already exists. Schema failure may leave the newl
 
 ## Excluded designs
 
-- Separate identity/chat databases or required schemas; extra tables beyond the agreed eight; migration runners, setup.py, numbered migrations, migration-history tables, standalone seed programs, and startup schema execution.
+- Separate identity/chat databases or required schemas; extra tables beyond the agreed nine; migration runners, setup.py, numbered migrations, migration-history tables, standalone seed programs, and startup schema execution.
 - Identity, organization, meeting, task, individual-record deletion, or conversation-purge APIs/helpers in this milestone; automatic user creation or organization deletion with its leader.
 - UUID primary keys or request_uuid; gap-free IDs; duplicated user/org ownership on Messages; conversation partitioning by organization; admission-order columns.
 - Requests outcome/status fields, provider/model/key fields, APIKeys/Tools tables, backend routing tables, encrypted-key storage, or additional API-argument constraints.

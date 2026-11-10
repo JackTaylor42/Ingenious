@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 from types import SimpleNamespace
 from uuid import UUID
 from unittest.mock import AsyncMock
@@ -9,6 +10,11 @@ import pytest
 from support import Database,asgi_call,bind,built,events_from_wire,native_graph
 
 pytestmark=pytest.mark.integration
+
+
+async def authenticated_call(*args, **kwargs):
+    return await asgi_call(*args, headers={'Authorization':'Bearer '+secrets.token_urlsafe(32)}, **kwargs)
+
 
 
 @pytest.fixture
@@ -25,6 +31,10 @@ def backend(modules,messages,candidate,monkeypatch):
     bind(monkeypatch,main,'load_runners',lambda *args:(candidate,))
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     async def exists(connection,user):return user in {7,8}
+    async def validate(pool,user,ticket,logout=False):
+        from fastapi import HTTPException
+        if not await exists(pool,user):raise HTTPException(401,detail='Invalid session ticket.')
+    bind(monkeypatch,modules('verify'),'validate_session',validate)
     async def save(pool,user,values):
         generated=not values or values[0]['message_type']!='human'
         if generated:
@@ -41,7 +51,7 @@ def backend(modules,messages,candidate,monkeypatch):
         trace.append('history')
         return [r for r in rows if r['user_id']==user]
     for name,value in [('check_user',exists),('save_messages',save),('load_user_messages',history)]:
-        module=modules('verify') if name=='check_user' else chat
+        module=chat
         bind(monkeypatch,module,name,value)
     async def build(*args):
         trace.append('build');controls.builds+=1;controls.entered.set()
@@ -62,7 +72,7 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
         if b'event: done' in frame.get('body',b''):b.trace.append('done')
     async with b.app.router.lifespan_context(b.app):
         for _ in range(2):
-            frames=await asgi_call(b.app,{'user_id':7,'args':{'prompt':'prompt'}},send_hook=send)
+            frames=await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'prompt'}},send_hook=send)
             assert frames[0]['status']==200
             events=events_from_wire(frames)
             assert ''.join(x for name,x in events if name=='message')=='hello\n世界'
@@ -77,30 +87,30 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
 
 
 @pytest.mark.parametrize('body,status',[({},422),({'user_id':True,'args':{'prompt':'x'}},422),
-    ({'user_id':99,'args':{'prompt':'x'}},422),
+    ({'user_id':99,'args':{'prompt':'x'}},401),
     # Valid JSON with the wrong shape is distinct from undecodable body content.
     (None,422),([],422),(7,422),('prompt',422),
     (b'{',400),(b'',400),(b'{"user_id":',400),(b'\xff',400)])
 async def test_preparation_errors_are_http_without_persistence(backend,body,status):
     async with backend.app.router.lifespan_context(backend.app):
-        frames=await asgi_call(backend.app,body)
+        frames=await authenticated_call(backend.app,body)
         assert frames[0]['status']==status and not backend.rows
         reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
         # Malformed JSON must use a fixed explanation without parser input or detail.
         if status==400:assert reply=={'detail':'Malformed JSON body.'}
         else:assert reply['detail'] in ('Request body must be a JSON object.',
-                                       'user_id must be an integer.','args must be a JSON object.','User not found.')
+                                       'user_id must be an integer.','args must be a JSON object.','Invalid session ticket.')
         assert backend.controls.builds==0 and backend.app.state.guards=={}
 
 
 @pytest.mark.parametrize('recorded',[False,True])
 async def test_unexpected_http_failure_logs_once_without_reraising(backend,modules,monkeypatch,caplog,canary,recorded):
     main=modules('main');chat=modules('chat');verify=modules('verify')
-    target,name=(chat,'load_user_messages') if recorded else (verify,'check_user')
+    target,name=(chat,'load_user_messages') if recorded else (verify,'validate_session')
     monkeypatch.setattr(target,name,AsyncMock(side_effect=RuntimeError(canary)))
     async with backend.app.router.lifespan_context(backend.app):
         with caplog.at_level('ERROR'):
-            frames=await asgi_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
+            frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
     assert frames[0]['status']==500
     reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
     assert reply=={'detail':'Internal server error.'} and canary not in str(reply)
@@ -118,7 +128,7 @@ async def test_unexpected_http_failure_logs_once_without_reraising(backend,modul
     ('/unknown-api','POST',404,'Not Found'),('/chat','GET',405,'Method Not Allowed')])
 async def test_framework_routing_errors_preserve_details(backend,path,method,status,detail):
     async with backend.app.router.lifespan_context(backend.app):
-        frames=await asgi_call(backend.app,{},path=path,method=method)
+        frames=await authenticated_call(backend.app,{},path=path,method=method)
         assert frames[0]['status']==status
         reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
         assert reply=={'detail':detail}
@@ -131,7 +141,7 @@ async def test_framework_routing_errors_preserve_details(backend,path,method,sta
 @pytest.mark.parametrize('args',[{}, *[{'prompt':value} for value in [None,1,False,[],{},'', ' \n\t']]])
 async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog):
     async with backend.app.router.lifespan_context(backend.app):
-        frames=await asgi_call(backend.app,{'user_id':7,'args':args})
+        frames=await authenticated_call(backend.app,{'user_id':7,'args':args})
         assert frames[0]['status']==422
         reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
         # The shared request ID is available to logging even when chat parsing fails.
@@ -145,7 +155,7 @@ async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog
 async def test_failure_after_sse_is_error_done_and_keeps_input(backend,phase,canary):
     setattr(backend.controls,phase+'_error',RuntimeError(canary))
     async with backend.app.router.lifespan_context(backend.app):
-        frames=await asgi_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
+        frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
         assert frames[0]['status']==200
         events=events_from_wire(frames)
         assert [name for name,_ in events][-2:]==['error','done']
@@ -158,7 +168,7 @@ async def test_done_waits_for_database_completion(backend):
     b=backend;b.controls.save_gate=asyncio.Event();seen=[]
     async def send(frame):seen.append(frame)
     async with b.app.router.lifespan_context(b.app):
-        task=asyncio.create_task(asgi_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send))
+        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send))
         try:
             await asyncio.wait_for(b.controls.saving.wait(),1)
             assert all(name!='done' for name,_ in events_from_wire(seen))
@@ -173,7 +183,7 @@ async def test_disconnect_cancels_work_and_releases_guard(backend,phase):
     b=backend;gate=asyncio.Event();setattr(b.controls,phase+'_gate',gate)
     disconnect=asyncio.Event()
     async with b.app.router.lifespan_context(b.app):
-        task=asyncio.create_task(asgi_call(b.app,{'user_id':7,'args':{'prompt':'x'}},disconnect=disconnect))
+        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},disconnect=disconnect))
         await asyncio.wait_for((b.controls.entered if phase=='build' else b.controls.saving).wait(),1)
         disconnect.set()
         await asyncio.wait_for(task,1)
@@ -187,7 +197,7 @@ async def test_transport_send_failure_stops_producer(backend):
         if frame.get('body'):raise OSError('transport closed')
     async with b.app.router.lifespan_context(b.app):
         try:
-            await asgi_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send)
+            await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send)
         except TimeoutError:
             raise
         except Exception:
@@ -200,10 +210,10 @@ async def test_transport_send_failure_stops_producer(backend):
 async def test_user_guard_concurrency(backend,second_user,second_status):
     b=backend;b.controls.build_gate=asyncio.Event()
     async with b.app.router.lifespan_context(b.app):
-        first=asyncio.create_task(asgi_call(b.app,{'user_id':7,'args':{'prompt':'first'}}))
+        first=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'first'}}))
         try:
             await asyncio.wait_for(b.controls.entered.wait(),1)
-            second=await asgi_call(b.app,{'user_id':second_user,'args':{'prompt':'second'}})
+            second=await authenticated_call(b.app,{'user_id':second_user,'args':{'prompt':'second'}})
             assert second[0]['status']==second_status
             UUID(b.app.state.guards[7])
         finally:b.controls.build_gate.set()

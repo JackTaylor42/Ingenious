@@ -1,16 +1,81 @@
 """Delete accounts atomically after leadership checks and assignment cleanup."""
 
+import asyncio
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg import OperationalError
+from psycopg.errors import ForeignKeyViolation
 from psycopg_pool import PoolTimeout
 from handlers.chat import lock_user, release_user
 from utils.verify.verify import parse_api_request
+from utils.verify.passwords import hash_password, verify_password
+from utils.db.sessions import upsert_session
 from utils.db.organizations import list_user_led_organizations, lock_organization
 from utils.db.members import list_user_memberships, list_member_positions
 from utils.db.tasks import insert_snapshot
-from utils.db.users import delete_user
+from utils.db.users import insert_user, load_user_login, delete_user
 from utils.information.members import remove_membership
+
+
+async def handle_create_user(request: Request):
+    """Create an account without admitting a session or granting memberships."""
+    try:
+        parsed = await parse_api_request(request, 'users/create')
+        args = parsed['args']
+        if not isinstance(args.get('first_name'), str) or not isinstance(args.get('last_name'), str):
+            raise HTTPException(422, detail='first_name and last_name must be strings.')
+        password_hash = await asyncio.to_thread(hash_password, args['password'])
+        async with request.app.state.pool.connection() as connection:
+            user_id = await insert_user(connection, args['user_name'].lower(), args['first_name'].lower(),
+                                        args['last_name'].lower(), password_hash, datetime.now(UTC))
+        if user_id is None:
+            raise HTTPException(409, detail='Username already exists.')
+        return {'user_id': user_id}
+    except (PoolTimeout, OperationalError) as error:
+        if error.sqlstate is not None and not error.sqlstate.startswith('08'):
+            raise
+        raise HTTPException(503, detail='Database is unavailable.') from None
+
+
+async def handle_login_user(request: Request):
+    """Replace only the authenticated account's ticket after password verification."""
+    try:
+        parsed = await parse_api_request(request, 'users/login')
+        args = parsed['args']
+        async with request.app.state.pool.connection() as connection:
+            user = await load_user_login(connection, args['user_name'].lower())
+        if user is None or not await asyncio.to_thread(verify_password, args['password'], user['password_hash']):
+            raise HTTPException(401, detail='Invalid login credentials.')
+        ticket = secrets.token_urlsafe(32)
+        ticket_hash = hashlib.sha256(ticket.encode('utf-8')).hexdigest()
+        start_time = datetime.now(UTC)
+        end_time = start_time + timedelta(hours=1)
+        try:
+            async with request.app.state.pool.connection() as connection:
+                await upsert_session(connection, user['user_id'], ticket_hash, start_time, end_time)
+        except ForeignKeyViolation as error:
+            if error.diag.constraint_name != 'sessions_user_id_fkey':
+                raise
+            raise HTTPException(401, detail='Invalid login credentials.') from None
+        return dict(user_id=user['user_id'], ticket=ticket, end_time=end_time)
+    except (PoolTimeout, OperationalError) as error:
+        if error.sqlstate is not None and not error.sqlstate.startswith('08'):
+            raise
+        raise HTTPException(503, detail='Database is unavailable.') from None
+
+
+async def handle_logout_user(request: Request):
+    """Return after the parser has committed matching-ticket logout."""
+    try:
+        await parse_api_request(request, 'users/logout')
+        return Response(status_code=204)
+    except (PoolTimeout, OperationalError) as error:
+        if error.sqlstate is not None and not error.sqlstate.startswith('08'):
+            raise
+        raise HTTPException(503, detail='Database is unavailable.') from None
 
 
 async def handle_delete_user(request: Request):

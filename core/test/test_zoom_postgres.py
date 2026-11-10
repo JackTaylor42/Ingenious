@@ -7,6 +7,8 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from session_support import password_hash
+
 from zoom_support import function, load, tokens
 
 pytestmark = [pytest.mark.database, pytest.mark.integration]
@@ -27,8 +29,8 @@ async def zoom_database():
         for _ in range(3):
             name='zoom_'+secrets.token_hex(8)
             row=await (await connection.execute(
-                'INSERT INTO users (user_name,first_name,last_name,sign_up_ts) VALUES (%s,%s,%s,%s) RETURNING user_id',
-                (name,'zoom','test',datetime.now(UTC)))).fetchone()
+                'INSERT INTO users (user_name,first_name,last_name,password_hash,sign_up_ts) VALUES (%s,%s,%s,%s,%s) RETURNING user_id',
+                (name,'zoom','test',password_hash(),datetime.now(UTC)))).fetchone()
             users.append(row['user_id'])
         await connection.commit()
         yield connection,dsn,users

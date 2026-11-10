@@ -8,6 +8,7 @@ import pytest
 from information_support import patch_dependency, response
 from summary_support import SOURCE, START, SUMMARY_KEYS, TIMEZONE, function, isolate, load, proposed, scripted_agent, submission
 from support import asgi_call
+from session_support import session_headers
 from test_postgres import postgres, create_organization, second_user
 from test_information_postgres import add_meeting
 
@@ -49,8 +50,11 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     monkeypatch.setattr(main.app.state, 'guards', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'meeting_guards', {}, raising=False)
     async def call(route='meetings/summary', args=None, user=None):
-        return response(await asgi_call(main.app, dict(user_id=p.user if user is None else user,
-                         args={'meeting_id': meeting, 'timezone': timezone} if args is None else args), path='/'+route))
+        user_id = p.user if user is None else user
+        headers = await session_headers(p.pool, user_id)
+        return response(await asgi_call(main.app, dict(user_id=user_id,
+                         args={'meeting_id': meeting, 'timezone': timezone} if args is None else args), path='/'+route,
+                         headers=headers))
     return SimpleNamespace(org=org, meeting=meeting, executive=executive, member=member, paths=paths,
                            controls=controls, call=call, module=handler)
 
