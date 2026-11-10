@@ -300,3 +300,12 @@ Focused runner tests: 12 passed. Plain text and fenced text reach grouping uncha
 Restored the saved one-pass runner with prompt revision 2, recorded as the best partial one-pass trial. Removed the intermediate extraction/grouping implementation and tests. Preserved timezone inputs, final schema, storage, and unrelated changes. Earlier trial records are historical, not the current workflow.
 
 Restoration checks: 18 focused runner tests and 26 native summary integration tests passed. Native checks used a temporary dedicated-test schema, removed afterward. No live model calls, application database reset, or service restart.
+
+## Local review alignment — 2026-11-10
+
+- Updated implementation catalogs and test plans for user-ID session locking, standalone account parsing/logout, effective member roles, task summary/full-snapshot separation, meeting summary classification, separate single-meeting loading, and reconnect timestamps.
+- Removed tests of the deleted one-time request-history conversion script. Historical validation entries above remain unchanged.
+- Full offline command: `core/.venv/bin/python -m pytest -c core/test/pyproject.toml core/test --information-step=12 --zoom-step=17 --tb=short --show-capture=no -q`: 2,428 passed, 112 skipped, 16 dependency warnings.
+- Follow-up changed-contract/catalog run: 202 passed, one strict expected failure, 14 dependency warnings. The expected failure documents account deletion reading state.guards although startup defines state.chat_guards; the runtime fix awaits explicit authorization.
+- The configured native test database was unreachable (OperationalError). Native test cases were repaired and parsed, but actual PostgreSQL semantics and integration remain unverified in this run.
+- Modified only local documentation and tests. No runtime code, server, Git commits, dependencies, or databases were changed.

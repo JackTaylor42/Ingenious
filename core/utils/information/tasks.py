@@ -1,7 +1,7 @@
 """Validate assignment eligibility and prepare complete task snapshots without writes."""
 
 from fastapi import HTTPException
-from utils.db.members import list_member_positions
+from utils.db.members import list_organization_members
 from utils.db.tasks import load_organization_tasks
 from utils.information.access import require_task
 
@@ -10,7 +10,7 @@ async def validate_assignees(connection, org_id, assignee_ids, task_visibility):
     """Return deduplicated eligible member IDs in submitted order or reject the first invalid ID."""
     assignee_ids = list(dict.fromkeys(assignee_ids))
     positions_by_user_id = {row['user_id']: row['position'] for row in
-                            await list_member_positions(connection, org_id, assignee_ids)}
+                            await list_organization_members(connection, org_id, assignee_ids)}
     for user_id in assignee_ids:
         position = positions_by_user_id.get(user_id)
         if position is None:
@@ -28,7 +28,7 @@ async def visibility_effects(connection, org_id, current_assignee_ids, current_v
         return []
     assignee_ids = list(dict.fromkeys(current_assignee_ids))
     positions_by_user_id = {row['user_id']: row['position'] for row in
-                            await list_member_positions(connection, org_id, assignee_ids)}
+                            await list_organization_members(connection, org_id, assignee_ids)}
     return sorted(user_id for user_id in assignee_ids
                   if positions_by_user_id.get(user_id) not in ('Executive', 'Leader'))
 
@@ -54,7 +54,18 @@ async def remove_user_assignments(connection, org_id, member_user_id, visibility
         connection, org_id, assignee_id=member_user_id,
         task_visibility='executives' if visibility == 'executives' else None,
     )
-    return [dict(task_id=task['task_id'], snapshot={key: task[key] for key in
-                 ('task_name', 'status', 'task_visibility', 'overview', 'due_date', 'to_dos', 'assignees')} |
-                 {'assignees': [user_id for user_id in task['assignees'] if user_id != member_user_id]})
-            for task in tasks]
+    changes = []
+    for task in tasks:
+        current = await require_task(connection, org_id, task['task_id'])
+        snapshot = {
+            key: current[key]
+            for key in (
+                'task_name', 'status', 'task_visibility',
+                'overview', 'due_date', 'to_dos', 'assignees',
+            )
+        }
+        snapshot['assignees'] = [
+            user_id for user_id in current['assignees'] if user_id != member_user_id
+        ]
+        changes.append(dict(task_id=task['task_id'], snapshot=snapshot))
+    return changes

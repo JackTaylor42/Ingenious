@@ -107,13 +107,13 @@ Use one Credentials table in the existing application database.
 | access_token | Latest saved access token. |
 | refresh_token | Latest saved refresh token. |
 | access_token_expires_at | When the saved access token expires. |
-| created_at | When this user's association with this issuer was first inserted. |
+| created_at | When this user last connected or reconnected this issuer. |
 
 All seven fields are required. The pair user_id and issuer allows each Ingenious user to connect one account per provider. Multiple Ingenious users may separately connect the same issuer and issuer_user_id.
 
 Each user authorizes their own association. When a new token pair is received, every existing row with the same issuer and issuer_user_id receives that pair and its access-token expiration. Connecting a matching Zoom account does not automatically create associations for other Ingenious users.
 
-The connecting user's row is inserted or updated, and the shared rows are updated in the same transaction. Reconnection replaces that user's Zoom identity if it changed, while other users keep their own associations. Existing created_at values are preserved. If a row was deleted, authorization creates a new row with a new creation time.
+The connecting user's row is inserted or updated, and the shared rows are updated in the same transaction. Reconnection replaces that user's Zoom identity if it changed, while other users keep their own associations. The reconnecting row gets a new created_at; shared token replacement preserves other rows’ timestamps. If a row was deleted, authorization creates a new row with a new creation time.
 
 The backend verifies the provider identity before storing connection changes. A failed exchange or identity lookup leaves local credentials unchanged. Zoom may already have changed its tokens by that point; that accepted limitation is described below.
 

@@ -11,9 +11,9 @@ pytestmark=pytest.mark.information(8)
 async def test_read_organization_role_name_and_username_tie_order(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/read'))
     roster=[person(i)|{'position':role,'first_name':first,'last_name':last,'user_name':username} for i,role,first,last,username in
-      [(8,'Executive','b','a','exec-b'),(9,'Member','a','a','member'),(7,'Executive','z','z','leader'),
+      [(8,'Executive','b','a','exec-b'),(9,'Member','a','a','member'),(7,'Leader','z','z','leader'),
        (10,'Executive','a','b','exec-a'),(12,'Member','a','a','aa'),(13,'Member','a','b','ab')]]
-    endpoint.overrides['list_organization_members']=roster;before=deepcopy(roster)
+    endpoint.overrides['list_organization_members']=lambda connection,org_id,user_ids=None:[row for row in roster if user_ids is None or row['user_id'] in user_ids];before=deepcopy(roster)
     status,body=await endpoint.invoke()
     assert status==200 and set(body)=={'org_name','people_count','people'}
     assert body['org_name']=='club' and body['people_count']==6
@@ -27,7 +27,7 @@ async def test_read_organization_role_name_and_username_tie_order(monkeypatch):
 async def test_list_organizations_role_then_name(monkeypatch,empty):
     endpoint=Endpoint(monkeypatch,api('organizations/list'))
     endpoint.overrides['list_user_organizations']=[] if empty else [
-      dict(org_id=i,org_name=name,leader_id=leader,position=role) for i,name,leader,role in
+      dict(org_id=i,org_name=name,position='Leader' if leader==7 else role) for i,name,leader,role in
       [(1,'z',7,'Executive'),(2,'a',8,'Member'),(3,'b',8,'Executive'),(4,'a',7,'Executive'),(5,'a',8,'Executive')]]
     status,body=await endpoint.invoke()
     assert status==200 and set(body)=={'organizations'}

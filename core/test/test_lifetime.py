@@ -36,7 +36,7 @@ async def test_lifespan_loads_once_and_closes(lifetime,candidate):
     async with x.module.lifespan(x.module.app):
         assert x.module.app.state.pool is x.pool
         assert x.module.app.state.runners==(candidate,)
-        assert x.module.app.state.guards=={}
+        assert x.module.app.state.chat_guards=={}
         client=x.module.app.state.zoom_client
         assert not client.is_closed
         assert 'close' not in x.events

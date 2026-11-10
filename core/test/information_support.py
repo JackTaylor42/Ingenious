@@ -55,12 +55,11 @@ SQL={
  'organizations':(2,{'get_organization':(11,), 'lock_organization':(11,), 'list_user_organizations':(7,),
   'find_organization':('club',), 'list_all_organizations':(), 'list_user_led_organizations':(7,),
   'insert_organization':('club',7,NOW), 'update_organization_leader':(11,8), 'delete_organization':(11,)}),
- 'members':(2,{'list_organization_members':(11,), 'list_member_positions':(11,[7,8]),
-  'list_user_memberships':(7,), 'insert_membership':(11,8,'Member'),
+ 'members':(2,{'list_organization_members':(11,[7,8]), 'insert_membership':(11,8,'Member'),
   'update_member_role':(11,8,'Executive'), 'delete_membership':(11,8)}),
- 'tasks':(3,{'load_organization_tasks':(11,), 'load_task_history':(21,), 'count_task_history':(21,),
-  'load_meeting_outcomes':(11,31), 'insert_task':(11,), 'insert_snapshot':(21,7,None), 'delete_task':(21,)}),
- 'meetings':(3,{'load_organization_meetings':(11,), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
+ 'tasks':(3,{'load_organization_tasks':(11,), 'load_task':(11,21), 'load_task_history':(21,), 'count_task_history':(21,),
+  'load_meeting_related_tasks':(31,), 'insert_task':(11,), 'insert_manual_snapshot':(21,7,None), 'delete_task':(21,)}),
+ 'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting':(11,31), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
 
 
 def load(name):
@@ -110,10 +109,11 @@ class Endpoint:
     def __init__(self,monkeypatch,api):
         self.api=api;self.module=load('handlers.'+api[1]);self.db=Database();self.calls=[]
         self.positions={7:'Leader',8:'Executive',9:'Member'};self.overrides={};self.errors={}
-        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.guards={}
+        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.chat_guards={}
         self.app.add_api_route('/'+api[3],getattr(self.module,api[2]),methods=['POST'],status_code=api[4])
         self.monkeypatch=monkeypatch
-        async def parse(request,api_name):
+        async def parse(request):
+            api_name=api[3]
             self.calls.append(('parse_api_request',(request,api_name),{}))
             assert api_name==api[3]
             request.state.request_id=41
@@ -141,13 +141,13 @@ class Endpoint:
                 return value(*args,**kwargs) if callable(value) else deepcopy(value)
             defaults={'get_organization':dict(org_id=11,org_name='club',leader_id=7,register_ts=NOW),
               'find_organization':dict(org_id=11,org_name='club'),'require_task':snapshot(),'require_meeting':meeting(),
-              'count_task_history':3,'insert_task':21,'insert_snapshot':102,'insert_organization':11,
+              'count_task_history':3,'insert_task':21,'insert_manual_snapshot':102,'insert_organization':11,
               'insert_membership':1,'update_member_role':1,'delete_user':1,'delete_task':1,'delete_meeting':1,
               'delete_organization':1,'delete_membership':1,'update_organization_leader':1,'set_meeting_visibility':1,
               'lock_organization':None,'check_user':True,'load_meeting_summary':dict.fromkeys(SUMMARY_KEYS)}
-            if name=='list_member_positions':
+            if name=='list_organization_members':
                 ids=kwargs.get('user_ids',args[2] if len(args)>2 else None)
-                return [dict(user_id=uid,position=role) for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
+                return [person(uid) | dict(position=role) for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
             if name=='load_people':return [person(uid) for uid in sorted(set(args[1]))]
             if name=='validate_assignees':return list(dict.fromkeys(args[2]))
             if name=='change_task_field':return changing(snapshot()) | {args[3]:args[4]}

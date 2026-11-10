@@ -66,11 +66,13 @@ async def test_native_shared_update_reconnect_created_at_and_deletion(zoom_datab
     for user_id,subject in zip(users,['shared','shared','other']):
         await upsert(connection,user_id,'zoom',subject,old)
     created=(await read(connection,users[0],'zoom'))['created_at']
+    shared_created=(await read(connection,users[1],'zoom'))['created_at']
     await upsert(connection,users[0],'zoom','shared',new)
-    assert (await read(connection,users[0],'zoom'))['created_at']==created
+    assert (await read(connection,users[0],'zoom'))['created_at']>created
     assert await update(connection,'zoom','shared',new)==2
     first=await read(connection,users[0],'zoom');second=await read(connection,users[1],'zoom')
     assert first['access_token']==second['access_token']==new['access_token']
+    assert second['created_at']==shared_created
     assert (await read(connection,users[2],'zoom'))['access_token']==old['access_token']
     assert await delete(connection,'zoom','shared')==2
     assert await read(connection,users[0],'zoom') is None

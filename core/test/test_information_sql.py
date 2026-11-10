@@ -10,13 +10,13 @@ from support import Database
 CASES=[pytest.param(module,name,args,marks=pytest.mark.information(step),id=f'{module}.{name}')
        for module,(step,functions) in SQL.items() for name,args in functions.items()]
 MANY={'load_people','list_user_organizations','list_all_organizations','list_user_led_organizations',
-      'list_organization_members','list_member_positions','list_user_memberships','load_organization_tasks',
-      'load_task_history','load_meeting_outcomes','load_organization_meetings'}
-ONE={'get_organization','find_organization'}
-IDS={'insert_organization':'org_id','insert_task':'task_id','insert_snapshot':'task_history_id'}
+      'list_organization_members','list_organization_members','list_user_organizations','load_organization_tasks',
+      'load_task_history','load_meeting_related_tasks','load_organization_meetings'}
+ONE={'get_organization','find_organization','load_task','load_meeting'}
+IDS={'insert_organization':'org_id','insert_task':'task_id','insert_manual_snapshot':'task_history_id'}
 
 
-def arguments(name,args):return (*args[:-1],changing(snapshot())) if name=='insert_snapshot' else deepcopy(args)
+def arguments(name,args):return (*args[:-1],changing(snapshot())) if name=='insert_manual_snapshot' else deepcopy(args)
 
 
 @pytest.mark.parametrize('module,name,args',CASES)
@@ -99,7 +99,7 @@ async def test_organization_lock_and_deferred_constraint_are_separate():
 async def test_snapshot_insertion_copies_only_the_seven_changing_fields():
     db=Database();db.row={'task_history_id':102}
     old=snapshot(meeting_id=31,editor=None);before=deepcopy(old)
-    assert await load('utils.db.tasks').insert_snapshot(db,21,7,old)==102
+    assert await load('utils.db.tasks').insert_manual_snapshot(db,21,7,old)==102
     sql=' '.join(query.lower() for query,_ in db.calls)
     inserted=sql.split('values',1)[0]
     assert 'task_history_ts' not in inserted and old==before

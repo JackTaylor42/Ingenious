@@ -18,8 +18,8 @@ from summary_support import skipped
 async def test_require_element(kind,found,monkeypatch):
     module=load('utils.information.access');connection=object()
     row=snapshot(task_visibility='executives') if kind=='task' else meeting(meeting_visibility='executives')
-    query=AsyncMock(return_value=[row] if found else [])
-    patch_dependency(monkeypatch,module,'load_organization_tasks' if kind=='task' else 'load_organization_meetings',query)
+    query=AsyncMock(return_value=row if found else None)
+    patch_dependency(monkeypatch,module,'load_task' if kind=='task' else 'load_meeting',query)
     if found:assert await getattr(module,'require_'+kind)(connection,11,21 if kind=='task' else 31)==row
     else:
         with pytest.raises(HTTPException) as caught:await getattr(module,'require_'+kind)(connection,11,21 if kind=='task' else 31)
@@ -27,7 +27,7 @@ async def test_require_element(kind,found,monkeypatch):
     assert query.await_count==1 and query.call_args.args[0] is connection
     assert 11 in query.call_args.args
     values=list(query.call_args.args[2:])+list(query.call_args.kwargs.values())
-    assert ([21] if kind=='task' else 31) in values
+    assert (21 if kind=='task' else 31) in values
 
 
 @pytest.mark.information(4)
@@ -35,7 +35,7 @@ async def test_require_element(kind,found,monkeypatch):
 @pytest.mark.parametrize('cancel',[False,True])
 async def test_require_query_failure(kind,cancel,monkeypatch):
     module=load('utils.information.access');error=asyncio.CancelledError() if cancel else RuntimeError('read')
-    patch_dependency(monkeypatch,module,'load_organization_tasks' if kind=='task' else 'load_organization_meetings',AsyncMock(side_effect=error))
+    patch_dependency(monkeypatch,module,'load_task' if kind=='task' else 'load_meeting',AsyncMock(side_effect=error))
     with pytest.raises(type(error)) as raised:await getattr(module,'require_'+kind)(object(),11,21)
     assert raised.value is error
 
@@ -52,7 +52,7 @@ async def test_require_query_failure(kind,cancel,monkeypatch):
 async def test_validate_assignees(visibility,positions,ids,expected,error,monkeypatch):
     module=load('utils.information.tasks');connection=object();before=ids.copy()
     query=AsyncMock(return_value=[dict(user_id=i,position=p) for i,p in positions.items()])
-    patch_dependency(monkeypatch,module,'list_member_positions',query)
+    patch_dependency(monkeypatch,module,'list_organization_members',query)
     if expected is None:
         with pytest.raises(HTTPException) as caught:await module.validate_assignees(connection,11,ids,visibility)
         assert caught.value.status_code==422 and isinstance(caught.value.detail,str)
@@ -76,7 +76,7 @@ async def test_validate_assignees(visibility,positions,ids,expected,error,monkey
 async def test_visibility_effects(old,new,ids,expected,queries,monkeypatch):
     module=load('utils.information.tasks');before=ids.copy();connection=object()
     query=AsyncMock(return_value=[{'user_id':2,'position':'Member'},{'user_id':3,'position':'Executive'},{'user_id':4,'position':'Leader'}])
-    patch_dependency(monkeypatch,module,'list_member_positions',query)
+    patch_dependency(monkeypatch,module,'list_organization_members',query)
     if expected is None:
         with pytest.raises(HTTPException) as caught:await module.visibility_effects(connection,11,ids,old,new)
         assert caught.value.status_code==409 and caught.value.detail=='Task visibility is unchanged.'
@@ -115,6 +115,7 @@ async def test_remove_user_assignments(visibility,empty,monkeypatch):
     rows=[] if empty else [snapshot(task_id=21,status='complete'),snapshot(task_id=22,task_visibility='executives',assignees=[8])]
     before=deepcopy(rows);query=AsyncMock(return_value=rows)
     patch_dependency(monkeypatch,module,'load_organization_tasks',query)
+    patch_dependency(monkeypatch,module,'require_task',AsyncMock(side_effect=lambda connection,org_id,task_id:next(row for row in rows if row['task_id']==task_id)))
     result=await module.remove_user_assignments(connection,11,8,visibility)
     assert result==[{'task_id':r['task_id'],'snapshot':changing(r)|{'assignees':[i for i in r['assignees'] if i!=8]}} for r in rows]
     assert rows==before and query.await_count==1
@@ -125,8 +126,8 @@ async def test_remove_user_assignments(visibility,empty,monkeypatch):
 
 @pytest.mark.information(5)
 @pytest.mark.parametrize('function,dependency,args',[
- ('validate_assignees','list_member_positions',(11,[8],'all')),
- ('visibility_effects','list_member_positions',(11,[8],'all','executives')),
+ ('validate_assignees','list_organization_members',(11,[8],'all')),
+ ('visibility_effects','list_organization_members',(11,[8],'all','executives')),
  ('change_task_field','require_task',(11,21,'overview','new')),
  ('remove_user_assignments','load_organization_tasks',(11,8,'all'))])
 @pytest.mark.parametrize('error',[HTTPException(422,'unavailable'),RuntimeError('failure'),asyncio.CancelledError()])

@@ -138,11 +138,11 @@ Initialize the HTTP client in the existing lifespan, close it through its async 
 
 ### parse_api_request — core/utils/verify/verify.py
 
-The implemented parse_api_request follows [request_logging.md](request_logging.md), retaining its two-argument signature, envelope checks, and centralized bearer authentication. The old parse_api_input name is no longer used. Generate a string request_id at entry and attach it to request.state for correlation; do not allocate it through SQL.
+The implemented parse_api_request follows [request_logging.md](request_logging.md), retaining its one-argument signature, envelope checks, and centralized bearer authentication. The old parse_api_input name is no longer used. Generate a string request_id at entry and attach it to request.state for correlation; do not allocate it through SQL.
 
-For the fixed backend-supplied request_api_name zoom/connect, log only the generated request ID, operation, verified user ID, and arrival timestamp. Return the original args in memory for handler validation and exchange. Never log the authorization code, arbitrary extra fields, or frontend state. The same metadata-only rule applies to other frontend APIs; no Zoom-only audit exception or save_request call remains. Invalid codes may produce controlled error logs but never a Requests row.
+For the matched backend route zoom/connect, log only the generated request ID, operation, verified user ID, and arrival timestamp. Return the original args in memory for handler validation and exchange. Never log the authorization code, arbitrary extra fields, or frontend state. The same metadata-only rule applies to other frontend APIs; no Zoom-only audit exception or save_request call remains. Invalid codes may produce controlled error logs but never a Requests row.
 
-The GET callback does not use this verifier: its state branch has no Ingenious actor ID, its code-only branch uses the configured test actor, and its code is carried in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. The sessions and transcript APIs also use parse_api_request with fixed operation names. The separate signature-first webhook workflow is deprecated.
+The GET callback does not use this verifier: its state branch has no Ingenious actor ID, its code-only branch uses the configured test actor, and its code is carried in the query string. Its handler generates local correlation metadata and logs only the fixed callback operation, never query values. The sessions and transcript APIs also use parse_api_request using the matched backend route for logging. The separate signature-first webhook workflow is deprecated.
 
 ### lifespan and route registration — core/main.py
 
@@ -173,7 +173,7 @@ Every function receives connection first, returns native data, and never acquire
 ### upsert_credential — core/utils/db/credentials.py
 
 - **Inputs:** connection; user_id; issuer; issuer_user_id; tokens.
-- **Modifies:** INSERT the connection with ON CONFLICT (user_id, issuer) DO UPDATE for issuer_user_id, access_token, refresh_token, and access_token_expires_at. Omit created_at from both supplied fields and the conflict update.
+- **Modifies:** INSERT the connection with ON CONFLICT (user_id, issuer) DO UPDATE for issuer_user_id, access_token, refresh_token, and access_token_expires_at. Use the database default for created_at on insert and set created_at = EXCLUDED.created_at on conflict. Other users sharing the issuer identity retain their existing timestamps.
 - **Output:** None. Caller owns the transaction with the following shared update.
 
 ### update_issuer_credentials — core/utils/db/credentials.py
@@ -334,7 +334,7 @@ Shared connection orchestration used by the callback and POST handler. Inputs: p
 ### handle_connect_zoom — POST /zoom/connect
 
 - **Inputs:** request only. Shared JSON envelope user_id: integer, args: object. args.code must be a nonempty string with non-whitespace content; preserve its value for exchange. No issuer, issuer_user_id, tokens, client configuration, redirect URI, or state is accepted as connection authority.
-- **Modifies:** Await parse_api_request(request, zoom/connect), which verifies the user and logs safe request metadata without args. Validate code. Call connect_zoom with the pool/client, verified actor, and original code; it owns the shared exchange, identity lookup, and credential transaction. Return only after it commits. Failed exchange or identity lookup performs no local credential mutation. Reconnection preserves the actor row's created_at and the first-connection times of all matching users. Concurrent authorization before the identity is locked remains the accepted MVP limitation.
+- **Modifies:** Await parse_api_request(request), which verifies the user and logs safe request metadata without args. Validate code. Call connect_zoom with the pool/client, verified actor, and original code; it owns the shared exchange, identity lookup, and credential transaction. Return only after it commits. Failed exchange or identity lookup performs no local credential mutation. Reconnection resets the actor row's created_at and preserves the timestamps of other matching users. Concurrent authorization before the identity is locked remains the accepted MVP limitation.
 - **Output:** Empty 204 after successful commit. The response never contains tokens, the authorization code, a profile, or a credential row. Failures use the shared controlled detail response.
 
 ### handle_check_zoom_meeting — POST /zoom/meeting/check
@@ -432,13 +432,13 @@ This extension is implemented, including required frontend timezone, backend-der
 | core/utils/harness/agent.py | Reuse build_agent with configurable prompt/tools, preserving existing chat defaults and provider/client construction |
 | core/utils/db/tasks.py | Existing insert_task; new insert_meeting_snapshot for meeting-sourced complete history rows |
 | core/utils/db/meetings.py | Existing load_zoom_meeting and set_zoom_transcript_status; new set_meeting_summary_status |
-| core/utils/db/members.py | Reuse list_member_positions and list_organization_members |
+| core/utils/db/members.py | Reuse list_organization_members and list_organization_members |
 | core/utils/harness/runners.py | Reuse order_runners and the already loaded configuration |
 | core/utils/information/meetings.py | Change load_meeting_summary to the four-field artifact/person/skipped-task shapes; retire filter_not_applied's old diagnostics contract |
 | core/utils/db/tasks.py and core/handlers/meetings.py | Include current assignee person objects in the existing linked-task query and consume them in meeting reads, without per-task name queries |
 | core/implementation/information.md and information_description.md | Replace old error_reason/string-people/general-diagnostic contracts with the implemented extraction/read contracts |
 
-Add exactly five functions: handle_generate_meeting_summary, run_summary_agent, summary_submission, insert_meeting_snapshot, and set_meeting_summary_status. Reuse the existing namespace layout and dependencies. Keep one-use JSON validation, person mapping, task partitioning, and file operations inline. SQL functions perform SQL only, take caller-owned connections, and never commit or raise business HTTP errors. Existing insert_snapshot remains the manual-edit function; it explicitly writes editor and a null meeting_id, so it is not the meeting-source writer.
+Add exactly five functions: handle_generate_meeting_summary, run_summary_agent, summary_submission, insert_meeting_snapshot, and set_meeting_summary_status. Reuse the existing namespace layout and dependencies. Keep one-use JSON validation, person mapping, task partitioning, and file operations inline. SQL functions perform SQL only, take caller-owned connections, and never commit or raise business HTTP errors. Existing insert_manual_snapshot remains the manual-edit function; it explicitly writes editor and a null meeting_id, so it is not the meeting-source writer.
 
 ### Records and artifact formats
 
@@ -463,9 +463,9 @@ Read the transcript from the environment-configured TRANSCRIPT_DIRECTORY/{meetin
 - **Workflow:** Follow the exact ordered calls below; keep validation and response assembly in this handler.
 - **Modifies:** Only this meeting's transcript availability status when its source is unavailable, or its summary status, final summary file, and newly created tasks/histories. Do not change the meeting's selected UUID, times, title, transcript content, other meetings, chat history, or credentials.
 
-1. Call parse_api_request(request, meetings/summary), then validate args.meeting_id and resolve required args.timezone using zoneinfo.ZoneInfo. Perform no model call or status/file write for invalid input.
+1. Call parse_api_request(request), then validate args.meeting_id and resolve required args.timezone using zoneinfo.ZoneInfo. Perform no model call or status/file write for invalid input.
 2. In a read connection, call load_zoom_meeting(connection, meeting_id). Derive org_id, actual_time, meeting_visibility, and statuses from this row. The existing SQL function returns the complete meeting despite its Zoom-specific name; do not add a second loader or rename it for this use.
-3. Call list_member_positions(connection, org_id, [user_id]); require current Executive/Leader authority. Reject summary_status ready before any model/file/task mutation. Only pending/error summary states are eligible.
+3. Call list_organization_members(connection, org_id, [user_id]); require current Executive/Leader authority. Reject summary_status ready before any model/file/task mutation. Only pending/error summary states are eligible.
 4. Require transcript_status ready. Pending/error source states reject without status mutations. Read the full source file. If it is missing or unreadable, call set_zoom_transcript_status(connection, [meeting_id], error) in a committed status transaction, leave summary_status unchanged, and return failure before running the model.
 5. Convert the stored aware actual_time to the validated request timezone and extract meeting_date; use the historical timezone rules at the meeting instant, not the caller's current fixed offset. Call list_organization_members(connection, org_id) for the roster. Release database connections, then call run_summary_agent with configured runners, full transcript, internal meeting ID, local meeting_date, and roster ID/name fields. The model receives the ISO calendar date only, not the original UTC start timestamp.
 6. After successful model completion and no tool error, read data/tmp/summary/{requested_meeting_id}.json under core/. Require the file and validate its root, required fields, list item types, task names/content fields, and nullable dates. Do not use a prose response as a fallback.
@@ -565,7 +565,7 @@ The request-logging conversion and connection/access foundation are completed pr
 | Step | Work and current status | Completion condition |
 | --- | --- | --- |
 | 1 | Completed foundation: credentials declaration, index, and database document | With Requests removed, fresh explicit SQL setup now contains nine tables including Sessions; user deletion cascades only that user's credentials |
-| 2 | Completed foundation: Five SQL helpers | Group locking orders rows by user_id; upsert preserves created_at; shared update/deletion affect only the specified issuer/identity; different users may share that identity |
+| 2 | Completed foundation: Five SQL helpers | Group locking orders rows by user_id; upsert resets the reconnecting row’s created_at; shared update/deletion affect only the specified issuer/identity; different users may share that identity |
 | 3 | Completed foundation: Request-logging plan integration and launcher access-log changes | zoom/connect logs metadata while its handler receives the original code; no Request is inserted; callback query strings are not logged |
 | 4 | Completed foundation: HTTP resource lifetime and existing Zoom network helpers | exchange_zoom_code, _exchange_zoom_refresh_token, and load_zoom_user_id work through controlled error boundaries; invalid grants are distinguished from outages and client-configuration failures |
 | 5 | Completed foundation: Two handlers and explicit routes | Callback encodes values and returns 302 to the exact app URI; connect commits the actor association and shared credentials before empty 204 |

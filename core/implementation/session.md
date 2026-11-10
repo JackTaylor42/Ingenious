@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | core/db/create.sql | Implemented | Provides users.password_hash and sessions; includes only a salted hash of the approved admin password in the seed. |
 | core/utils/db/users.py | Implemented | Provides insert_user and load_user_login alongside existing existence, displayed-person, and account-deletion SQL. |
-| core/utils/db/sessions.py | Implemented | Provides load_session, check_session, upsert_session, refresh_session, and delete_session. |
+| core/utils/db/sessions.py | Implemented | Provides load_session, upsert_session, refresh_session, and delete_session. |
 | core/utils/verify/passwords.py | Implemented | Provides hash_password and verify_password using hashlib.scrypt. |
-| core/utils/verify/verify.py | Implemented | Implements public/protected request parsing and validate_session for bearer authentication. |
+| core/utils/verify/verify.py | Implemented | Implements protected request parsing and validate_session, excluding handler-owned account creation, login, and logout. |
 | core/handlers/users.py | Implemented | Provides handle_create_user, handle_login_user, and handle_logout_user alongside the existing account-deletion workflow. |
 | core/main.py | Implemented | Imports and explicitly registers the three new handlers. No new application resource or middleware. |
 | core/API usage.md | Implemented | Describes creation/login/logout, the bearer header, request bodies, responses, sliding expiration, and authentication errors. |
@@ -112,17 +112,9 @@
 
 ### load_session — core/utils/db/sessions.py — implemented
 
-- **Description:** Find and lock the session matching the submitted account and ticket.
-- **Input:** Caller-owned connection, integer user_id, and hashed ticket.
-- **Modify:** Select the matching row using both user_id and ticket, with FOR UPDATE. The caller retains the row lock until commit or rollback, so login replacement cannot occur between the check and the matching refresh/deletion.
-- **Output:** Dictionary containing end_time, or null for no match. No HTTP error and no commit.
-
-### check_session — core/utils/db/sessions.py — implemented
-
-- **Description:** Distinguish a missing session from an incorrect ticket during logout.
-- **Input:** Caller-owned connection and integer user_id.
-- **Modify:** Read whether any session exists for that user. Call this only when logout found no matching ticket. No writes.
-- **Output:** Boolean existence result. The caller chooses the explanation; this function never grants access.
+- **Input:** Caller-owned connection and user_id.
+- **Modify:** Select ticket and end_time by user_id with FOR UPDATE. The caller retains the lock through comparison and mutation.
+- **Output:** Row or None. No HTTP errors or transaction completion.
 
 ### upsert_session — core/utils/db/sessions.py — implemented
 
@@ -133,48 +125,29 @@
 
 ### refresh_session — core/utils/db/sessions.py — implemented
 
-- **Description:** Save the new expiration for a session already validated under its row lock.
-- **Input:** Caller-owned connection, user_id, hashed ticket, and requested_end_time equal to authentication time plus one hour.
-- **Modify:** Update only end_time on the row matching both user_id and ticket, using GREATEST(end_time, requested_end_time). A refresh must never shorten the stored expiration. Keep session_id, ticket, and start_time unchanged.
-- **Output:** None after SQL execution. The caller owns commit. This function neither decides expiration nor accepts an expired session.
+- **Input:** Connection, user_id, requested_end_time.
+- **Modify:** Update end_time by user_id using GREATEST(end_time, requested_end_time). The caller must first validate the ticket under the same transaction's row lock.
+- **Output:** None; the caller commits.
 
 ### delete_session — core/utils/db/sessions.py — implemented
 
-- **Description:** Remove exactly the ticket being expired or logged out.
-- **Input:** Caller-owned connection, user_id, and hashed ticket.
-- **Modify:** Delete only the row matching both values. Do not delete by user_id alone.
-- **Output:** Integer affected-row count. The caller owns commit and error interpretation.
+- **Input:** Connection and user_id.
+- **Modify:** Delete by user_id after the caller validates the ticket under the same transaction's row lock.
+- **Output:** Affected row count; the caller commits.
 
 ## Request parsing and authentication function catalog
 
 ### validate_session — core/utils/verify/verify.py — implemented
 
-- **Description:** Check the bearer ticket and commit its refresh, expiry cleanup, or logout before returning control.
-- **Input:** Existing pool; user_id; plaintext bearer ticket; logout Boolean, default false. The parser derives logout from its fixed backend operation name, never from request arguments. No parser-entry/arrival timestamp is supplied for expiration decisions.
-- **Modify:** Hash the ticket with SHA-256, open a short connection transaction, and call load_session. After acquiring a matching row's lock, capture the current UTC authentication time and use that same instant for both the expiration check and requested_end_time calculation. Apply the outcomes below while retaining the matching row lock. Commit the transaction before returning or raising a controlled authentication error. Do not alter organization data, chat history, Zoom credentials, or guards.
-- **Output:** None for an accepted authenticated request or successful logout. Otherwise raise HTTP 401 with a controlled explanation after any required deletion has committed.
-
-| Result of lookup/check | Ordinary protected request | Logout |
-| --- | --- | --- |
-| Matching session, end_time after authentication time | Update end_time to GREATEST(end_time, authentication time plus one hour); commit; accept. | Delete the matching row; commit; accept. |
-| Matching session, end_time at/before authentication time | Delete the matching row; commit; return 401 for expiration. | Delete the matching row; commit; return 401 saying already logged out. |
-| No matching ticket | Return 401 without changing a session. | Use check_session: missing row means already logged out; an existing row means incorrect/replaced ticket. Return 401 and change nothing. |
-
-- Do not raise the expired-session HTTP error inside a transaction that still needs to commit the deletion.
-- Successful logout uses deletion instead of first extending a session that will immediately be removed. Keep this decision in the shared function so checking and deletion occur under the same matching-row lock.
-- The parser must reject nonempty logout args before calling this function. Ordinary refresh-before-endpoint-validation policy does not authorize logout deletion before its empty-args check.
-- Authentication means verifying the ticket/account match and expiration. A protected request is admitted only after that check succeeds and its session change commits. Starting the parser before expiry does not preserve eligibility through body-upload, connection, or row-lock waits.
-- Database failures/cancellation roll back unfinished changes. Reuse existing handler/error boundaries rather than treating a database failure as bad credentials.
+- **Input:** Pool, user_id, plaintext ticket. No logout parameter.
+- **Modify:** Hash with SHA-256 and lock the user's session. Missing or mismatched sessions return 401 without mutation. For a matching row, capture current time after locking. Delete expired rows and commit before raising 401; otherwise refresh to at least authentication time plus one hour and commit.
+- **Output:** None on success; controlled 401 for incorrect/replaced or expired sessions. Used only by protected APIs other than logout.
 
 ### parse_api_request — core/utils/verify/verify.py — implemented
 
-- **Description:** Parse the common request, authenticate protected calls, and retain safe request metadata.
-- **Input:** FastAPI Request and fixed backend-supplied request_api_name. Keep its current two-argument signature.
-- **Modify:** Generate request.state.request_id and capture UTC parser-entry time for existing arrival metadata only; parse JSON; validate the common envelope. Only the backend names users/create and users/login select the public path. For those calls, require args without requiring user_id or a ticket, and validate their shared username/password rules. For protected calls, retain integer user_id/args checks and parse Authorization as a Bearer ticket. For users/logout, reject nonempty args with 422 before calling validate_session; for other protected operations, call validate_session before endpoint-specific validation. Pass logout true only for users/logout. Log only existing allowed metadata; public requests have no verified user ID to log. Do not record a Requests row or log bodies, usernames/passwords, or headers.
-- **Output:** For public calls, a dictionary containing the original args. For protected calls, the existing dictionary containing user_id and original args. Preserve malformed-JSON 400 and invalid-input 422 behavior. Missing/malformed bearer headers and rejected sessions return 401. No endpoint work follows a rejected ticket.
-- **Existing dependency change:** Replace its existence-only check_user lookup with session validation. Keep check_user itself because chat's post-guard existence recheck and the Zoom test callback still use it.
-- **Password handling:** Reject any whitespace and lengths outside 8–20 inclusive. Preserve the submitted password exactly; malformed text must produce a controlled validation response rather than an exception containing the password.
-- **Username handling:** For creation and login, require user_name to be a string before calling lower; missing, null, numeric, or object values return 422. Check the 30-character limit after lowercasing because lowercasing can increase length. Return original args; handlers use the lowercase username for storage/lookup. Existing rules permit an empty username; add no nonblank requirement or new trimming rule.
+- **Input:** Request only.
+- **Modify:** Generate UUID and UTC metadata, read JSON, require an object, PostgreSQL-range integer user_id excluding Boolean, args object, and a Bearer header. Call validate_session. Log safe metadata using the matched backend route; no argument or ticket logging.
+- **Output:** user_id and original args. Malformed JSON or a non-object body returns 400; invalid fields return 422; session rejection returns 401. Creation, login, and logout parse directly in their handlers.
 
 ## Account handler catalog
 
@@ -182,23 +155,22 @@
 
 - **Description:** Create an account and return its identity without logging it in.
 - **Input:** Request containing args.user_name, args.first_name, args.last_name, and args.password. No existing user_id or ticket required.
-- **Modify:** Call parse_api_request with users/create, which checks username/password types and limits. Require first_name and last_name to be strings, permitting empty strings under existing rules; normalize the three name fields to lowercase without adding a nonblank requirement. Call hash_password through asyncio.to_thread. Open the account write transaction and call insert_user with an explicit account creation time. Commit before success. Do not create a session, organization, or membership.
+- **Modify:** Parse JSON directly in the handler and check username/password types and limits. Require first_name and last_name to be strings, permitting empty strings under existing rules; normalize the three name fields to lowercase without adding a nonblank requirement. Call hash_password through asyncio.to_thread. Open the account write transaction and call insert_user with an explicit account creation time. Commit before success. Do not create a session, organization, or membership.
 - **Output:** HTTP 201 containing user_id. An existing lowercase username, including a case-only variation, returns HTTP 409 with detail `Username already exists.` and leaves the original account unchanged. Invalid fields return 422. Reuse the existing account handler's database-unavailability handling and shared error formatter.
 
 ### handle_login_user — core/handlers/users.py — implemented
 
 - **Description:** Verify credentials and issue a replacement session ticket for that user.
 - **Input:** Request containing args.user_name and args.password. No existing user_id or ticket required.
-- **Modify:** Call parse_api_request with users/login, which requires a string username and checks its length after lowercasing before any lookup. Use the lowercase username to read load_user_login in a short connection, then release that connection before calling verify_password through asyncio.to_thread. On success, generate a random ticket with secrets.token_urlsafe(32), hash it with SHA-256, capture login time, and set expiration one hour later. Open a write transaction and call upsert_session. Commit before returning the plaintext ticket. No device identity or other user's session is involved.
+- **Modify:** Parse JSON directly in the handler; require a string username and check its length after lowercasing before lookup. Use the lowercase username to read load_user_login in a short connection, then release that connection before calling verify_password through asyncio.to_thread. On success, generate a random ticket with secrets.token_urlsafe(32), hash it with SHA-256, capture login time, and set expiration one hour later. Open a write transaction and call upsert_session. Commit before returning the plaintext ticket. No device identity or other user's session is involved.
 - **Output:** HTTP 200 containing user_id, plaintext ticket, and timezone-aware end_time. Unknown username and wrong password use the same controlled HTTP 401 explanation. Invalid input uses 422. Do not expose the password hash or full database row.
 - **Account-deletion overlap:** If the user is deleted before saving the session, translate the sessions user foreign-key failure to controlled invalid-login 401 after rollback. Do not misclassify unrelated database errors or introduce a new account lock/guard.
 
 ### handle_logout_user — core/handlers/users.py — implemented
 
-- **Description:** Complete the logout already checked and committed by the shared parser path.
-- **Input:** Request with Authorization bearer ticket, integer user_id, and args as an empty object.
-- **Modify:** Call parse_api_request with users/logout. The parser first rejects nonempty args with 422, without changing the session; validate_session then owns the matching-session deletion and commit. Add no second ticket check, duplicate deletion, post-deletion argument validation, or separate logout transaction in the handler.
-- **Output:** Empty HTTP 204 after successful parser completion, or the controlled HTTP 401 from authentication. Reuse the existing database-unavailability and HTTP error paths.
+- **Input:** Request containing user_id, empty args, and a Bearer ticket.
+- **Modify:** Parse directly without parse_api_request or validate_session. Reject invalid arguments before session mutation. Hash the ticket and lock the session by user_id. Missing sessions and malformed/missing Bearer headers return 401 saying User is already logged out. Mismatched tickets return Session ticket is incorrect or replaced and preserve the row. Matching tickets delete the row. Commit before returning an expiration error.
+- **Output:** Empty 204 for a valid logout; 401 saying User is already logged out for an expired matching session. Other input and database error handling remains unchanged.
 
 ## Existing functions and routes to preserve
 

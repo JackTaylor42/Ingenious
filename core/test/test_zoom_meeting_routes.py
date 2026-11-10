@@ -25,7 +25,7 @@ def test_meeting_route_registration_uses_explicit_handler(name,suffix,status):
 async def test_lifespan_initializes_meeting_guards_separately_from_chat(lifetime):
     main=lifetime.module
     async with main.lifespan(main.app):
-        assert main.app.state.meeting_guards=={} and main.app.state.guards=={}
-        assert main.app.state.meeting_guards is not main.app.state.guards
+        assert main.app.state.meeting_guards=={} and main.app.state.chat_guards=={}
+        assert main.app.state.meeting_guards is not main.app.state.chat_guards
         main.app.state.meeting_guards[31]='meeting-owner'
-        assert main.app.state.guards=={}
+        assert main.app.state.chat_guards=={}

@@ -209,23 +209,22 @@ The preceding catalog retains the server/chat baseline. The account/session exte
 | verify_password | utils/verify/passwords.py | Recompute from stored settings/salt; compare with hmac.compare_digest |
 | insert_user | utils/db/users.py | Caller-owned insert with ON CONFLICT (user_name) DO NOTHING; new ID or null |
 | load_user_login | utils/db/users.py | Internal user_id/password_hash row or null |
-| load_session | utils/db/sessions.py | Lock user_id/ticket match FOR UPDATE; end_time row or null |
-| check_session | utils/db/sessions.py | Existence only, for unmatched logout |
+| load_session | utils/db/sessions.py | Lock by user_id FOR UPDATE; stored ticket/end_time row or null |
 | upsert_session | utils/db/sessions.py | Replace ticket and login times on user_id conflict, preserving session_id |
-| refresh_session | utils/db/sessions.py | Matching GREATEST expiration update; ticket/start_time unchanged |
-| delete_session | utils/db/sessions.py | Ticket-qualified deletion; affected count |
-| validate_session | utils/verify/verify.py | Capture UTC time after matching lock; commit refresh/logout/expiry cleanup before return or controlled 401 |
+| refresh_session | utils/db/sessions.py | GREATEST expiration update by user_id after locked validation; ticket/start_time unchanged |
+| delete_session | utils/db/sessions.py | Deletion by user_id after locked ticket validation; affected count |
+| validate_session | utils/verify/verify.py | Capture UTC time after matching lock; commit refresh/expiry cleanup before return or controlled 401 |
 | handle_create_user | handlers/users.py | Public args validation, offloaded hashing before connection, account transaction; 201 ID or 409 duplicate |
 | handle_login_user | handlers/users.py | Public lowercase lookup, release connection before offloaded verification, commit random-ticket hash upsert; 200 user_id/ticket/end_time or 401 |
-| handle_logout_user | handlers/users.py | Delegate once to parser, which validates empty args before deletion; empty 204 |
+| handle_logout_user | handlers/users.py | Parse directly, validate empty args/header and locked ticket, commit deletion; empty 204 or controlled 401 |
 
-Public operations are selected only by backend names users/create and users/login. They require an args object with string username (at most 30 characters after lowercase) and exact UTF-8 password (8–20 characters without whitespace). Creation also requires string first/last names; empty names remain permitted. Public accepted logs omit verified user ID. Protected calls require the existing integer user_id/args body plus Authorization bearer ticket. Only users/logout enables logout, and nonempty args return 422 before authentication changes. Ordinary calls commit authentication before endpoint validation. Errors do not undo a committed refresh; an already-admitted stream or summary may complete after logout/replacement. No session checks are added during model execution. Both Zoom callback branches remain ticket-free.
+Creation and login parse directly in their account handlers. They require an args object with string username (at most 30 characters after lowercase) and exact UTF-8 password (8–20 characters without whitespace). Creation also requires string first/last names; empty names remain permitted. Public accepted logs omit verified user ID. Protected calls require the existing integer user_id/args body plus Authorization bearer ticket. Logout has its own handler parsing and transaction, and nonempty args return 422 before deletion. Ordinary calls commit authentication before endpoint validation. Errors do not undo a committed refresh; an already-admitted stream or summary may complete after logout/replacement. No session checks are added during model execution. Both Zoom callback branches remain ticket-free.
 
 ### Request admission and persistence
 
 POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id must be an actual integer, excluding Boolean; prompt must contain non-whitespace text. Parsing preserves prompt formatting and returns only the documented argument. Frontend provider/model/key/history/system-prompt overrides are not consumed. The shared parser authenticates the bearer ticket against user_id and commits its sliding one-hour refresh before prompt validation. Conversation ownership crosses organization memberships; chat adds no organization authorization.
 
-1. parse_chat_input awaits parse_api_request(request, chat). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
+1. parse_chat_input awaits parse_api_request(request). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
 2. Claim the user guard with the generated request ID. A busy call returns 409 without saving messages. Build the HumanMessage with that string ID, prepare its row, recheck the user in the write context, and save under user_id. Connection exit commits the initial input.
 3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, order runners, and create the request-local queue.
 4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.

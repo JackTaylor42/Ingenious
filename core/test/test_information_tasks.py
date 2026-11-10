@@ -48,13 +48,13 @@ async def test_create_task_initial_snapshot_and_response(defaults,monkeypatch):
     args={'org_id':11,'task_name':'  Keep CASE  '}
     if not defaults:args|={'task_visibility':'executives','overview':'text','due_date':'2026-12-01','to_dos':['b','a'],'assignee_ids':[8,8,7]}
     assert await endpoint.invoke(args)==(201,{'task_id':21})
-    inserted=endpoint.named('insert_snapshot');assert len(inserted)==1
+    inserted=endpoint.named('insert_manual_snapshot');assert len(inserted)==1
     connection,task_id,editor,row=inserted[0]
     assert connection is endpoint.db and (task_id,editor)==(21,7)
     assert row==dict(task_name='Keep CASE',status='incomplete',task_visibility='all' if defaults else 'executives',
                     overview='' if defaults else 'text',due_date=None if defaults else date(2026,12,1),
                     to_dos=[] if defaults else ['b','a'],assignees=[] if defaults else [8,7])
-    assert endpoint.names().index('validate_assignees')<endpoint.names().index('insert_task')<endpoint.names().index('insert_snapshot')
+    assert endpoint.names().index('validate_assignees')<endpoint.names().index('insert_task')<endpoint.names().index('insert_manual_snapshot')
 
 
 @pytest.mark.parametrize('route',['tasks/read','tasks/history'])
@@ -79,18 +79,18 @@ async def test_task_read_and_history_latest_visibility(route,role,visibility,mon
 async def test_unavailable_task_propagates_without_writes(route,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.errors['require_task']=HTTPException(422,'Requested item is unavailable.')
     assert await endpoint.invoke()==(422,{'detail':'Requested item is unavailable.'})
-    assert not endpoint.named('insert_snapshot') and not endpoint.named('delete_task')
+    assert not endpoint.named('insert_manual_snapshot') and not endpoint.named('delete_task')
 
 
 @pytest.mark.parametrize('role',['Member','Executive','Leader'])
 async def test_history_full_snapshots_source_access_and_editor_fallback(role,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/history'));endpoint.positions[7]=role
     rows=[snapshot(task_history_id=history,task_visibility=visibility,meeting_id=source,editor=editor,
-                   source_meeting_org_id=org,source_meeting_visibility=meeting_visibility,
+                   source_meeting_visibility=meeting_visibility,
                    source_meeting_title='Source' if org else None,task_history_ts=snapshot()['task_history_ts']+timedelta(days=105-history))
       for history,visibility,source,editor,org,meeting_visibility in
       [(105,'executives',31,None,11,'all'),(104,'all',32,None,11,'executives'),
-       (103,'all',33,None,None,None),(102,'all',34,None,12,'all'),(101,'all',None,99,None,None)]]
+       (103,'all',33,None,None,None),(102,'all',34,None,11,'all'),(101,'all',None,99,None,None)]]
     endpoint.overrides['load_task_history']=rows
     def identities(connection,ids):
         return [person(i) if i!=99 else dict(user_id=99,user_name=None,first_name=None,last_name=None) for i in ids]
@@ -99,7 +99,7 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
     assert [row['task_history_id'] for row in body['history']]==[105,104,103,102,101]
     for raw,entry in zip(rows,body['history']):
         assert entry['recorded_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['recorded_ts']==raw['task_history_ts'].isoformat()
-        allowed=raw['source_meeting_org_id']==11 and (raw['source_meeting_visibility']=='all' or role!='Member')
+        allowed=raw['source_meeting_visibility'] is not None and (raw['source_meeting_visibility']=='all' or role!='Member')
         assert ('meeting_id' in entry)==allowed and ('meeting_title' in entry)==allowed
         assert set(entry)=={'task_history_id','recorded_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
     assert body['history'][-1]['editor']==dict(user_id=99,user_name=None,first_name=None,last_name=None)
@@ -117,7 +117,7 @@ async def test_four_field_handlers_delegate_and_insert_once(route,field,value,pa
     endpoint.overrides['change_task_field']=row
     assert await endpoint.invoke({'org_id':11,'task_id':21,field:value})==(204,None)
     assert endpoint.named('change_task_field')==[(endpoint.db,11,21,field,parsed)]
-    assert endpoint.named('insert_snapshot')==[(endpoint.db,21,7,row)]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,row)]
 
 
 @pytest.mark.parametrize('route',['tasks/overview','tasks/to-dos','tasks/due-date','tasks/status'])
@@ -125,7 +125,7 @@ async def test_four_field_handlers_delegate_and_insert_once(route,field,value,pa
 async def test_field_helper_conflict_has_only_message_and_no_current_task(route,status,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.errors['change_task_field']=HTTPException(status,'Unchanged or unavailable.')
     assert await endpoint.invoke()==(status,{'detail':'Unchanged or unavailable.'})
-    assert not endpoint.named('insert_snapshot')
+    assert not endpoint.named('insert_manual_snapshot')
 
 
 @pytest.mark.parametrize('current,intended,removed',[('all','executives',[8]),('executives','all',[])])
@@ -134,7 +134,7 @@ async def test_task_visibility_is_one_combined_snapshot(current,intended,removed
     endpoint.overrides['require_task']=old;endpoint.overrides['visibility_effects']=removed
     assert await endpoint.invoke({'org_id':11,'task_id':21,'task_visibility':intended})==(204,None)
     assert endpoint.named('visibility_effects')==[(endpoint.db,11,[7,8],current,intended)]
-    assert endpoint.named('insert_snapshot')==[(endpoint.db,21,7,changing(old)|{
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,changing(old)|{
       'task_visibility':intended,'assignees':[i for i in old['assignees'] if i not in removed]})]
     assert old['assignees']==[7,8]
 
@@ -142,7 +142,7 @@ async def test_task_visibility_is_one_combined_snapshot(current,intended,removed
 async def test_task_visibility_unchanged_does_not_insert(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/visibility'));endpoint.errors['visibility_effects']=HTTPException(409,'Task visibility is unchanged.')
     assert await endpoint.invoke()==(409,{'detail':'Task visibility is unchanged.'})
-    assert not endpoint.named('insert_snapshot')
+    assert not endpoint.named('insert_manual_snapshot')
 
 
 @pytest.mark.parametrize('add,remove,status',[([],[],422),([8],[8],422),([8],[],409),([],[9],409),([8,9],[42],409)])
@@ -154,7 +154,7 @@ async def test_assignee_conflicts_are_atomic(add,remove,status,monkeypatch):
         addition=await endpoint.invoke({'org_id':11,'task_id':21,'add':[8],'remove':[]})
         removal=await endpoint.invoke({'org_id':11,'task_id':21,'add':[],'remove':[42]})
         assert body==addition[1] and addition[1]!=removal[1]
-    assert not endpoint.named('insert_snapshot') and not endpoint.named('validate_assignees')
+    assert not endpoint.named('insert_manual_snapshot') and not endpoint.named('validate_assignees')
     if status==422:assert not endpoint.db.events
 
 
@@ -162,13 +162,13 @@ async def test_assignee_add_remove_dedup_and_complete_snapshot(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/assignees'));old=snapshot(status='complete');endpoint.overrides['require_task']=old
     assert await endpoint.invoke({'org_id':11,'task_id':21,'add':[9,9,10],'remove':[8,8]})==(204,None)
     assert endpoint.named('validate_assignees')==[(endpoint.db,11,[9,10],'all')]
-    args=endpoint.named('insert_snapshot')[0]
+    args=endpoint.named('insert_manual_snapshot')[0]
     assert args[:3]==(endpoint.db,21,7) and set(args[3])==set(FIELDS)
     assert {key:value for key,value in args[3].items() if key!='assignees'}=={key:value for key,value in changing(old).items() if key!='assignees'}
     assert set(args[3]['assignees'])=={7,9,10} and len(args[3]['assignees'])==3 and old['assignees']==[7,8]
 
 
-@pytest.mark.parametrize('failure',['validate_assignees','insert_task','insert_snapshot','delete_task'])
+@pytest.mark.parametrize('failure',['validate_assignees','insert_task','insert_manual_snapshot','delete_task'])
 async def test_task_action_failure_rolls_back(failure,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/delete' if failure=='delete_task' else 'tasks/create'))
     endpoint.errors[failure]=RuntimeError('synthetic failure')
@@ -188,7 +188,7 @@ async def test_task_detail_preserves_database_person_order(monkeypatch):
 async def test_assignee_single_direction_updates(add,remove,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/assignees'))
     assert await endpoint.invoke({'org_id':11,'task_id':21,'add':add,'remove':remove})==(204,None)
-    row=endpoint.named('insert_snapshot')[0][3]
+    row=endpoint.named('insert_manual_snapshot')[0][3]
     assert set(row['assignees'])==(set([7,8])-set(remove))|set(add)
 
 
@@ -196,4 +196,4 @@ async def test_invalid_assignee_addition_rejects_entire_edit(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/assignees'))
     endpoint.errors['validate_assignees']=HTTPException(422,'Assignee is not a member of this organization.')
     assert await endpoint.invoke()==(422,{'detail':'Assignee is not a member of this organization.'})
-    assert not endpoint.named('insert_snapshot')
+    assert not endpoint.named('insert_manual_snapshot')

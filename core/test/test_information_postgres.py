@@ -78,26 +78,25 @@ async def test_native_organization_and_membership_catalog(postgres):
         assert await orgs.find_organization(c,name.upper()) is None
         names=await orgs.list_all_organizations(c);assert names==sorted(names,key=lambda r:r['org_name'])
         assert dict(org_id=org,org_name=name) in names
-        assert await orgs.list_user_organizations(c,p.user)==[dict(org_id=org,org_name=name,leader_id=p.user,position='Executive')]
+        assert await orgs.list_user_organizations(c,p.user)==[dict(org_id=org,org_name=name,position='Leader')]
         assert await orgs.list_user_led_organizations(c,p.user)==[dict(org_id=org)]
         assert await orgs.list_user_organizations(c,-1)==[] and await orgs.list_user_led_organizations(c,-1)==[]
         roster=await members.list_organization_members(c,org)
-        assert {r['user_id']:r['position'] for r in roster}=={p.user:'Executive',other:'Member'}
+        assert {r['user_id']:r['position'] for r in roster}=={p.user:'Leader',other:'Member'}
         assert all(set(r)=={'user_id','user_name','first_name','last_name','position'} for r in roster)
         assert await members.list_organization_members(c,-1)==[]
-        expected=[dict(user_id=i,position=role) for i,role in sorted([(p.user,'Leader'),(other,'Member')])]
-        assert await members.list_member_positions(c,org)==expected
-        assert await members.list_member_positions(c,org,[other,p.user,other,-1])==expected
-        assert await members.list_member_positions(c,org,[])==[]
-        assert await members.list_member_positions(c,-1)==[]
-        assert await members.list_user_memberships(c,other)==[dict(org_id=org,user_id=other,position='Member')]
-        assert await members.list_user_memberships(c,-1)==[]
+        expected=roster
+        assert await members.list_organization_members(c,org)==expected
+        assert await members.list_organization_members(c,org,[other,p.user,other,-1])==expected
+        assert await members.list_organization_members(c,org,[])==[]
+        assert await members.list_organization_members(c,-1)==[]
+        assert await orgs.list_user_organizations(c,other)==[dict(org_id=org,org_name=name,position='Member')]
+        assert await orgs.list_user_organizations(c,-1)==[]
         assert await members.update_member_role(c,org,other,'Executive')==1
         assert await members.update_member_role(c,org,-1,'Member')==0
         assert await orgs.update_organization_leader(c,org,other)==1
         assert await orgs.update_organization_leader(c,-1,other)==0
-        assert await members.list_member_positions(c,org,[p.user,other])==[
-          dict(user_id=i,position=role) for i,role in sorted([(p.user,'Executive'),(other,'Leader')])]
+        assert {row['user_id']:row['position'] for row in await members.list_organization_members(c,org,[p.user,other])}=={p.user:'Executive',other:'Leader'}
         assert await members.delete_membership(c,org,p.user)==1 and await members.delete_membership(c,org,p.user)==0
         assert await orgs.delete_organization(c,org)==1 and await orgs.delete_organization(c,org)==0
         assert await members.list_organization_members(c,org)==[]
@@ -111,39 +110,41 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
     task,ids=await add_task(p,org,[dict(meeting_id=meeting,task_visibility='all',assignees=[p.user]),
       dict(task_visibility='executives',assignees=[],task_name='Latest',status='complete',task_history_ts=NOW-timedelta(days=1))])
     updated,updated_ids=await add_task(p,org,[dict(assignees=[]),dict(meeting_id=meeting,assignees=[p.user])])
-    foreign,_=await add_task(p,other_org,[dict(meeting_id=meeting)])
+    foreign,_=await add_task(p,other_org,[dict()])
     async with p.pool.connection() as c:
         no_history=await tasks.insert_task(c,org)
         rows=await tasks.load_organization_tasks(c,org)
         assert [row['task_id'] for row in rows]==[task,updated] and no_history not in [row['task_id'] for row in rows]
-        current=rows[0];assert current['task_history_id']==ids[-1] and current['task_name']=='Latest' and current['status']=='complete'
+        current=await tasks.load_task(c,org,task)
+        assert current['task_history_id']==ids[-1] and current['task_name']=='Latest' and current['status']=='complete'
         assert current['task_visibility']=='executives' and current['assignees']==[]
-        assert set(current)-{'assignee_people'}=={'task_id','org_id','task_history_id',*FIELDS,'meeting_id','editor','task_history_ts'}
-        assert await tasks.load_organization_tasks(c,org,task_ids=[])==[]
-        assert await tasks.load_organization_tasks(c,org,task_ids=[foreign,-1])==[]
-        assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,task_ids=[task,task])]==[task]
+        assert set(rows[0])=={'task_id','task_name','status','task_visibility','due_date','assignees'}
+        assert await tasks.load_task(c,org,no_history) is None
+        assert await tasks.load_task(c,org,foreign) is None and await tasks.load_task(c,org,-1) is None
+        assert (await tasks.load_task(c,org,task))['task_id']==task
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,task_visibility='all')]==[updated]
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,assignee_id=p.user)]==[updated]
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,meeting_id=meeting)]==[task,updated]
-        assert await tasks.load_organization_tasks(c,org,task_ids=[task],assignee_id=p.user,task_visibility='all')==[]
+        assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,assignee_id=p.user,task_visibility='all')]==[updated]
         history=await tasks.load_task_history(c,task)
         assert [r['task_history_id'] for r in history]==ids[::-1]
-        assert history[-1]['source_meeting_title']=='Meeting' and history[-1]['source_meeting_org_id']==org
+        assert history[-1]['source_meeting_title']=='Meeting'
         assert history[0]['source_meeting_title'] is None
         assert await tasks.count_task_history(c,task)==2 and await tasks.count_task_history(c,no_history)==0
         assert await tasks.load_task_history(c,-1)==[]
-        assert await tasks.load_meeting_outcomes(c,org,meeting)==[
-          dict(task_id=task,earliest_task_history_id=ids[0],meeting_task_history_id=ids[0]),
-          dict(task_id=updated,earliest_task_history_id=updated_ids[0],meeting_task_history_id=updated_ids[1])]
-        assert await tasks.load_meeting_outcomes(c,org,-1)==[]
+        related=await tasks.load_meeting_related_tasks(c,meeting)
+        assert [(row['task_id'],row['created_by_meeting']) for row in related]==[(task,True),(updated,False)]
+        assert related[0]['task_name']=='Latest' and related[0]['assignees']==[]
+        assert related[1]['assignees'][0]['user_id']==p.user
+        assert await tasks.load_meeting_related_tasks(c,-1)==[]
         manual=changing(current)|{'overview':'manual','assignees':[p.user]}
-        new_id=await tasks.insert_snapshot(c,task,p.user,manual)
+        new_id=await tasks.insert_manual_snapshot(c,task,p.user,manual)
         new=(await tasks.load_task_history(c,task))[0]
         assert new_id>ids[-1] and new['editor']==p.user and new['meeting_id'] is None
         assert changing(new)==manual and new['task_history_ts']>NOW-timedelta(days=1)
         assert await tasks.delete_task(c,task)==1 and await tasks.delete_task(c,task)==0
         assert await tasks.count_task_history(c,task)==0
-        assert await load('utils.db.meetings').load_organization_meetings(c,org,meeting)
+        assert await load('utils.db.meetings').load_meeting(c,org,meeting)
 
 
 @pytest.mark.information(3)
@@ -163,8 +164,8 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
         assert rows[1]['transcript_status']=='ready' and rows[1]['summary_status']=='error'
         assert rows[0]['meeting_zoom_number']==98765432103
         assert not {'user_id','user_name','first_name','last_name'} & rows[0].keys()
-        assert await meetings.load_organization_meetings(c,org,-1)==[]
-        assert [r['meeting_id'] for r in await meetings.load_organization_meetings(c,org,second)]==[second]
+        assert await meetings.load_meeting(c,org,-1) is None
+        assert (await meetings.load_meeting(c,org,second))['meeting_id']==second
         assert await meetings.set_meeting_visibility(c,first,'executives')==1
         assert await meetings.set_meeting_visibility(c,-1,'all')==0
         assert await meetings.delete_meeting(c,first)==1 and await meetings.delete_meeting(c,first)==0
@@ -179,7 +180,7 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
 
 
 def app_for(p,step):
-    app=FastAPI();app.state.pool=p.pool;app.state.guards={}
+    app=FastAPI();app.state.pool=p.pool;app.state.chat_guards={}
     for required,module,function,route,status,_ in APIS:
         if required<=step:
             app.add_api_route('/'+route,getattr(load('handlers.'+module),function),methods=['POST'],status_code=status)
@@ -202,7 +203,7 @@ async def test_native_organization_handlers_audit_and_registration_rollback(post
     assert (await call(app,p.user,'organizations/read',{'org_id':True}))[0]==422
     async with p.pool.connection() as c:
         assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(p.user,))).fetchall()==[]
-        assert await load('utils.db.members').list_member_positions(c,org)==[dict(user_id=p.user,position='Leader')]
+        assert [(row['user_id'],row['position']) for row in await load('utils.db.members').list_organization_members(c,org)]==[(p.user,'Leader')]
     listed=await call(app,p.user,'organizations/list',{})
     assert listed==(200,{'organizations':[dict(org_id=org,org_name=name,position='Leader')]})
     assert await call(app,p.user,'organizations/delete',{'org_id':org})==(204,None)
@@ -224,7 +225,8 @@ async def test_native_demotion_transfer_departure_and_account_cascades(postgres)
     async with p.pool.connection() as c:
         rows=await load('utils.db.tasks').load_organization_tasks(c,org)
         assert {row['task_id']:row['assignees'] for row in rows}=={restricted:[p.user],public:[other]}
-        assert rows[0]['editor']==p.user and await load('utils.db.tasks').count_task_history(c,restricted)==2
+        assert (await load('utils.db.tasks').load_task(c,org,restricted))['editor']==p.user
+        assert await load('utils.db.tasks').count_task_history(c,restricted)==2
     assert await call(app,p.user,'organizations/transfer-leadership',{'org_id':org,'new_leader_user_id':other})==(204,None)
     assert (await call(app,other,'users/delete',{}))[0]==409
     assert await call(app,other,'organizations/transfer-leadership',{'org_id':org,'new_leader_user_id':p.user})==(204,None)
@@ -232,12 +234,12 @@ async def test_native_demotion_transfer_departure_and_account_cascades(postgres)
     assert await call(app,other,'users/delete',{})==(204,None)
     async with p.pool.connection() as c:
         assert not await load('utils.db.users').check_user(c,other)
-        assert await load('utils.db.members').list_user_memberships(c,other)==[]
-        row=(await load('utils.db.tasks').load_organization_tasks(c,org,task_ids=[public]))[0]
+        assert await load('utils.db.organizations').list_user_organizations(c,other)==[]
+        row=await load('utils.db.tasks').load_task(c,org,public)
         assert row['assignees']==[] and row['editor']==other
         assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(other,))).fetchall()==[]
         assert await load('utils.db.users').load_people(c,[other])==[dict(user_id=other,user_name=None,first_name=None,last_name=None)]
-    assert app.state.guards=={}
+    assert app.state.chat_guards=={}
 
 
 @pytest.mark.information(9)
@@ -252,12 +254,12 @@ async def test_native_account_failure_rolls_back_every_org_but_retains_audit(pos
     patch_dependency(monkeypatch,module,'delete_user',failure)
     with pytest.raises(RuntimeError):await call(app,other,'users/delete',{})
     async with p.pool.connection() as c:
-        assert len(await load('utils.db.members').list_user_memberships(c,other))==2
+        assert len(await load('utils.db.organizations').list_user_organizations(c,other))==2
         for org,task in zip(orgs,tasks):
-            row=(await load('utils.db.tasks').load_organization_tasks(c,org,task_ids=[task]))[0]
+            row=await load('utils.db.tasks').load_task(c,org,task)
             assert row['assignees']==[other] and await load('utils.db.tasks').count_task_history(c,task)==1
         assert await (await c.execute('SELECT user_id FROM users WHERE user_id=%s',(other,))).fetchone()
-    assert app.state.guards=={}
+    assert app.state.chat_guards=={}
 
 
 @pytest.mark.information(9)
@@ -276,7 +278,7 @@ async def test_native_pending_chat_rechecks_user_after_account_deleted(postgres,
         try:assert await call(app,other,'users/delete',{})==(204,None)
         finally:resume.set()
     status,body=pending.result()
-    assert status==422 and set(body)=={'detail'} and app.state.guards=={}
+    assert status==422 and set(body)=={'detail'} and app.state.chat_guards=={}
     async with p.pool.connection() as c:
         assert await (await c.execute('SELECT message_id FROM messages WHERE user_id=%s',(other,))).fetchall()==[]
 
@@ -332,7 +334,7 @@ async def test_native_meeting_linked_visibility_skips_and_source_deletion(postgr
     assert (await call(app,member,'meetings/read',base))[0]==422
     assert await call(app,p.user,'meetings/visibility',base|{'meeting_visibility':'all','apply_to_linked_tasks':True})==(204,None)
     async with p.pool.connection() as c:
-        current=(await load('utils.db.tasks').load_organization_tasks(c,org,task_ids=[linked]))[0]
+        current=await load('utils.db.tasks').load_task(c,org,linked)
         assert current['assignees']==[] and current['status']=='complete'
         assert await load('utils.db.tasks').count_task_history(c,linked)==4
     assert await call(app,p.user,'meetings/delete',base)==(204,None)
@@ -344,7 +346,7 @@ async def test_native_meeting_linked_visibility_skips_and_source_deletion(postgr
 @pytest.mark.information(12)
 async def test_native_registered_application_error_middleware(postgres,monkeypatch):
     p=postgres;main=load('main');monkeypatch.setattr(main.app.state,'pool',p.pool,raising=False)
-    monkeypatch.setattr(main.app.state,'guards',{},raising=False)
+    monkeypatch.setattr(main.app.state,'chat_guards',{},raising=False)
     assert response(await asgi_call(main.app,b'{',path='/organizations/list'))[0]==400
     headers=await session_headers(p.pool,p.user)
     assert response(await asgi_call(main.app,{'user_id':-1,'args':{}},path='/organizations/list',headers=headers))[0]==401
@@ -385,11 +387,12 @@ async def test_native_remove_and_leave_cleanup_both_visibility_groups(postgres,l
     actor=other if leave else p.user
     assert await call(app,actor,route,args)==(204,None)
     async with p.pool.connection() as c:
-        assert await load('utils.db.members').list_user_memberships(c,other)==[]
+        assert await load('utils.db.organizations').list_user_organizations(c,other)==[]
         assert await load('utils.db.users').check_user(c,other)
         rows=await load('utils.db.tasks').load_organization_tasks(c,org)
         assert [row['task_id'] for row in rows]==tasks
-        assert all(row['assignees']==[p.user] and row['editor']==actor and row['status']=='complete' for row in rows)
+        full=[await load('utils.db.tasks').load_task(c,org,row['task_id']) for row in rows]
+        assert all(row['assignees']==[p.user] and row['editor']==actor and row['status']=='complete' for row in full)
         assert [await load('utils.db.tasks').count_task_history(c,task) for task in tasks]==[2,2]
 
 
@@ -398,7 +401,7 @@ async def test_native_task_creation_failure_leaves_no_ownership_row(postgres,mon
     from information_support import patch_dependency
     p=postgres;org=await create_organization(p);app=app_for(p,10)
     async def failure(*args):raise RuntimeError('synthetic first snapshot failure')
-    patch_dependency(monkeypatch,load('handlers.tasks'),'insert_snapshot',failure)
+    patch_dependency(monkeypatch,load('handlers.tasks'),'insert_manual_snapshot',failure)
     with pytest.raises(RuntimeError):await call(app,p.user,'tasks/create',{'org_id':org,'task_name':'Task'})
     async with p.pool.connection() as c:
         assert await (await c.execute('SELECT task_id FROM tasks WHERE org_id=%s',(org,))).fetchall()==[]
@@ -410,18 +413,18 @@ async def test_native_linked_visibility_failure_rolls_back_prior_snapshots(postg
     from information_support import patch_dependency
     p=postgres;org=await create_organization(p);app=app_for(p,11);meeting=await add_meeting(p,org)
     task_ids=[(await add_task(p,org,[dict(meeting_id=meeting,assignees=[])]))[0] for _ in range(2)]
-    original=load('utils.db.tasks').insert_snapshot;count=0
+    original=load('utils.db.tasks').insert_manual_snapshot;count=0
     async def second_fails(*args):
         nonlocal count
         count+=1
         if count==2:raise RuntimeError('synthetic later snapshot failure')
         return await original(*args)
-    patch_dependency(monkeypatch,load('handlers.meetings'),'insert_snapshot',second_fails)
+    patch_dependency(monkeypatch,load('handlers.meetings'),'insert_manual_snapshot',second_fails)
     with pytest.raises(RuntimeError):
         await call(app,p.user,'meetings/visibility',dict(org_id=org,meeting_id=meeting,meeting_visibility='executives',apply_to_linked_tasks=True))
     assert count==2
     async with p.pool.connection() as c:
-        assert (await load('utils.db.meetings').load_organization_meetings(c,org,meeting))[0]['meeting_visibility']=='all'
+        assert (await load('utils.db.meetings').load_meeting(c,org,meeting))[0]['meeting_visibility']=='all'
         rows=await load('utils.db.tasks').load_organization_tasks(c,org)
         assert [row['task_id'] for row in rows]==task_ids and all(row['task_visibility']=='all' for row in rows)
         assert [await load('utils.db.tasks').count_task_history(c,task) for task in task_ids]==[1,1]

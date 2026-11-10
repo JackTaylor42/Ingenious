@@ -49,7 +49,7 @@ async def workflow(postgres,monkeypatch,tmp_path):
         pytest.fail('Unexpected provider operation')
     main=load('main');app=main.app
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        for name,value in [('pool',p.pool),('zoom_client',client),('guards',{}),('meeting_guards',{})]:
+        for name,value in [('pool',p.pool),('zoom_client',client),('chat_guards',{}),('meeting_guards',{})]:
             monkeypatch.setattr(app.state,name,value,raising=False)
         monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(tmp_path))
         async def call(operation,args,user=None):
@@ -82,7 +82,7 @@ async def test_native_complete_registration_listing_retrieval_and_retry(workflow
         assert row['transcript_status']=='ready' and row['summary_status']=='pending'
         assert row['meeting_title']=='My Title' and row['scheduled_time']==NOW+timedelta(days=3)
     assert await call('transcript',{'meeting_id':meeting,'uuid':'actual'})==(204,None)
-    assert w['app'].state.meeting_guards=={} and w['app'].state.guards=={}
+    assert w['app'].state.meeting_guards=={} and w['app'].state.chat_guards=={}
 
 
 @pytest.mark.zoom(12)

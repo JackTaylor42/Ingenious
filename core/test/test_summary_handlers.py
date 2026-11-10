@@ -94,7 +94,7 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
         assert START not in values
         assert any(type(value) is date and value == MEETING_DATE for value in values)
         assert any(isinstance(value, list) and value and value[0].get('user_id') == 7 for value in values)
-        assert endpoint.app.state.guards == {7: 'unrelated-chat'}
+        assert endpoint.app.state.chat_guards == {7: 'unrelated-chat'}
     endpoint.model_hook = verify_inputs
     original = endpoint.operation('set_meeting_summary_status')
     async def status(*args, **kwargs):
@@ -108,7 +108,7 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
                                     'prompt': 'ignored', 'transcript': 'ignored', 'members': []})
     assert result == (204, None) and endpoint.payload == before
     assert len(endpoint.named('insert_task')) == len(endpoint.named('insert_meeting_snapshot')) == 2
-    assert all(args[1] == 11 for name in ('list_member_positions', 'list_organization_members')
+    assert all(args[1] == 11 for name in ('list_organization_members', 'list_organization_members')
                for args, _ in endpoint.named(name))
     for args, _ in endpoint.named('insert_task'):
         assert args == (endpoint.db, 11)
@@ -438,3 +438,61 @@ async def test_grouped_outcomes_keep_actions_and_combined_assignees_without_spli
     assert set(histories[0]['assignees']) == {7, 8} and histories[0]['due_date'] is None
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
     assert final['topics'] == ['Skeletal product']
+
+
+@pytest.mark.parametrize('owner', ['transcript-request', 'summary-request'])
+async def test_summary_rejects_existing_meeting_guard_before_lookup(owner, tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    endpoint.app.state.meeting_guards[31] = owner
+    status, body = await endpoint.invoke()
+    assert (status, body) == (409, {'detail': 'Meeting processing is already in progress.'})
+    assert not endpoint.named('load_zoom_meeting') and not endpoint.named('run_summary_agent')
+    assert endpoint.app.state.meeting_guards == {31: owner}
+
+
+async def test_summary_guard_blocks_overlap_until_cleanup(tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+    async def hold():
+        assert endpoint.app.state.meeting_guards == {31: 'summary-request'}
+        entered.set()
+        await release.wait()
+    endpoint.model_hook = hold
+    first = asyncio.create_task(endpoint.invoke())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert (await endpoint.invoke())[0] == 409
+        assert len(endpoint.named('run_summary_agent')) == 1
+    finally:
+        release.set()
+        await first
+    assert first.result() == (204, None)
+    assert endpoint.app.state.meeting_guards == {}
+    assert not (endpoint.paths.temporary / '31.json').exists()
+
+
+@pytest.mark.parametrize('outcome', ['success', 'missing', 'model-error', 'cancel'])
+async def test_summary_guard_released_on_every_exit(outcome, tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    endpoint.app.state.meeting_guards[32] = 'other-meeting'
+    if outcome == 'missing':
+        endpoint.meeting = None
+    elif outcome == 'model-error':
+        endpoint.model_error = RuntimeError('synthetic model failure')
+    elif outcome == 'cancel':
+        endpoint.model_error = asyncio.CancelledError()
+    if outcome == 'cancel':
+        with pytest.raises(asyncio.CancelledError):
+            await endpoint.invoke()
+    else:
+        assert (await endpoint.invoke())[0] == {'success': 204, 'missing': 422, 'model-error': 500}[outcome]
+    assert endpoint.app.state.meeting_guards == {32: 'other-meeting'}
+
+
+async def test_summary_cleanup_preserves_replaced_guard_owner(tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    async def replace():
+        endpoint.app.state.meeting_guards[31] = 'replacement-request'
+    endpoint.model_hook = replace
+    assert await endpoint.invoke() == (204, None)
+    assert endpoint.app.state.meeting_guards == {31: 'replacement-request'}

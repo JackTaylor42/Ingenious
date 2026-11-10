@@ -2,11 +2,10 @@
 
 ## Scope and current status
 
-- Test the approved [session decisions](../implementation/session_description.md) and [implementation plan](../implementation/session.md) before implementing runtime code.
-- This change adds executable tests, repairs affected test fixtures/contracts, and writes this plan. It does not implement account/session functions, routes, or SQL setup.
-- Missing functions produce explicit implementation-pending failures at test execution, not import errors during collection. New contracts are not skipped or marked expected-failure merely because implementation is pending.
-- The current runtime should fail the new requirements. Updated older authentication-boundary tests also remain red until validate_session exists. A green result is required after implementation, not manufactured by weakening the tests now.
-- Baseline before test changes: 2,178 passed and 106 native-database cases skipped with all Information and Zoom stages enabled.
+- Test the implemented [session decisions](../implementation/session_description.md) and [function contracts](../implementation/session.md).
+- Account creation, login, and logout parse directly in their handlers. Other protected APIs use the Request-only common parser and shared validation.
+- Coverage includes locked ticket comparison, GREATEST refresh, commit-before-expired-error, replacement login, standalone logout, and the revised SQL interfaces.
+- Earlier preimplementation results below are historical, not the current expected outcome.
 - All test passwords, salts, and tickets are generated locally at execution time. No actual account password, admin credential, provider key, or fixed valid credential is embedded in the test files.
 
 ## Test files and boundaries
@@ -19,7 +18,7 @@
 | test_session_verification.py | Session validation outcomes and transaction boundaries; parser credential/header/envelope rules; logout validation order; authentication-time clock. |
 | test_session_handlers.py | Creation/login/logout orchestration, normalization, offloaded password work, early rejection, controlled errors, cancellation, transaction failures, and route registration. |
 | test_session_routes.py | Every protected frontend route rejects a missing bearer ticket before domain work; account methods, function inventory, module boundaries, and fresh schema declarations. |
-| test_session_postgres.py | Real PostgreSQL constraints, upserts, GREATEST refresh, ticket-qualified mutation, cascade deletion, commit-before-401, row-lock ordering, full HTTP lifecycle, and already-admitted chat completion. |
+| test_session_postgres.py | Real PostgreSQL constraints, upserts, GREATEST refresh, mutation after locked ticket validation, cascade deletion, commit-before-401, row-lock ordering, full HTTP lifecycle, and already-admitted chat completion. |
 
 Existing test doubles replace only the boundary outside a test's purpose. SQL and hashing behavior are not validated solely by mocks: independent scrypt calculation and native PostgreSQL cases cover their meaning.
 
@@ -31,19 +30,18 @@ Existing test doubles replace only the boundary outside a test's purpose. SQL an
 | verify_password | Correct password true; wrong password false; changed case false; independent recomputation; constant-time comparison called. | Both tests in test_session_passwords.py. Malformed stored hashes are explicitly excluded. |
 | insert_user | Returned ID; duplicate returns null; parameterized names/hash/time; caller owns transaction; execute/fetch errors and cancellation propagate. | Parameterized test_session_sql.py cases; native signup success/duplicate lifecycle. |
 | load_user_login | Found row; missing row; limited internal projection; bound username; execute/fetch failures and cancellation. | Parameterized SQL cases and handler unknown/mismatch cases; native login lifecycle. |
-| load_session | Matched end_time; no match; both account and ticket predicates; FOR UPDATE; caller retains lock; failures/cancellation. | SQL cases, validation outcome tests, native replacement-lock test. |
-| check_session | Present true; absent false; read only; used only for unmatched logout; failures/cancellation. | SQL cases and test_no_matching_ticket_never_mutates_current_session. |
+| load_session | Lock by user_id and return stored ticket/end_time or None; caller-owned transaction; failures and cancellation. | Current unit, SQL, and native session cases. |
 | upsert_session | Insert and replacement; preserve session_id; reset ticket/start/end; other user untouched; failures/cancellation. | SQL/handler cases and test_native_session_upsert_refresh_matching_and_cascade. |
-| refresh_session | Correct ticket extends end_time; older requested end_time cannot shorten it; wrong/replaced ticket has no effect; other fields unchanged; failures/cancellation. | SQL GREATEST/predicate checks, validation call contract, native refresh sequence. |
-| delete_session | One matched row deleted; missing/wrong ticket affects zero rows; replacement/other user preserved; failures/cancellation. | SQL cases and native session/lifecycle checks. |
-| validate_session | Valid refresh; exact-expiry and past-expiry delete then 401; valid logout delete; expired logout delete then already-logged-out 401; unmatched normal request; unmatched logout with missing/existing row. | test_matched_session_valid_expired_and_logout and test_no_matching_ticket_never_mutates_current_session. |
+| refresh_session | Update by user_id after locked validation; GREATEST prevents shortening; ticket and start time unchanged. | Current unit, SQL, and native session cases. |
+| delete_session | Delete by user_id after locked validation; affected count; no owned transaction. | Current unit, SQL, and native session cases. |
+| validate_session | Valid refresh; exact/past expiry delete and commit before 401; missing/mismatched ticket never mutates. No logout mode. | Current unit, SQL, and native session cases. |
 | validate_session timing and failure | Clock read after matching lock; no parser timestamp argument; refresh uses that instant plus one hour; failures/cancellation at reads, writes, acquisition, commit, and exit do not report success. | test_expiration_clock_is_read_after_matching_row_lock and test_authentication_failure_and_cancellation_do_not_report_success; native committed expiry cleanup and blocking test. |
-| parse_api_request public path | Creation/login need no identity or ticket; args returned unchanged; verified user ID absent from public logs; malformed JSON/body/args; missing/wrong-type credentials; password length boundaries, whitespace, UTF-8 errors; username length after Unicode lowercase; empty username allowed. | Public-parser parameterized tests in test_session_verification.py. |
-| parse_api_request protected path | Missing/malformed bearer; case-insensitive scheme; unchanged protected result; backend operation chooses exemption/logout; input cannot choose it; reject nonempty logout args before authentication; propagate controlled/unexpected/cancellation failures without accepted-user log. | Protected-parser tests in test_session_verification.py, existing test_chat.py envelope/range/metadata/connection checks, all-route missing-ticket checks. |
+| parse_api_request public path | Removed. Creation/login validate JSON and credentials directly in account handlers. | Current unit, SQL, and native session cases. |
+| parse_api_request protected path | Request-only signature; matched route logging; Bearer/header and envelope checks; non-object JSON is 400; original args retained; no credential logs. | Current unit, SQL, and native session cases. |
 | handle_create_user | Name strings required; missing/wrong types rejected before hashing; lowercase/empty names; hash offloaded with no lease held; successful commit and ID; duplicate 409; no session; parser/work/transaction failures and cancellation. | Creation and parameterized failure tests in test_session_handlers.py; native signup tests. |
 | handle_login_user | Lowercase lookup; unknown user short-circuits password verification; mismatch rejects; valid verification offloaded after read lease; random ticket stored only as hash; one-hour times; return only after write commit. | Login and parameterized failure tests in test_session_handlers.py; native HTTP lifecycle. |
 | handle_login_user error branches | Parser/read/hash/upsert failures; read/write acquisition/commit/exit failures; cancellation; connection errors become 503 while unrelated operational errors propagate; only the sessions-user foreign-key failure becomes 401. | Handler error matrices, test_login_write_transaction_failure_does_not_return_new_ticket, and foreign-key classification test. |
-| handle_logout_user | Delegate exactly once; no independent connection/deletion; empty 204; parser HTTP/connection/unexpected/cancellation outcomes. | Logout and handler parser-error tests; native valid/expired/missing/stale/nonempty-args cases. |
+| handle_logout_user | Direct parsing; empty args checked before DB; valid deletion/204; expiry deletion committed before 401; missing/header failure says already logged out; mismatched ticket uses incorrect/replaced and preserves the row. | Current unit, SQL, and native session cases. |
 
 ## Native database behavior
 
@@ -51,7 +49,7 @@ Existing test doubles replace only the boundary outside a test's purpose. SQL an
 - Fresh-schema checks require password_hash, one unique session owner, non-null session fields, user foreign key/cascade, and the encoded admin seed format.
 - Insert two users' sessions; replace one user's ticket and verify session_id is retained and the other user's session is unchanged.
 - Apply a later expiration followed by an earlier one; the stored expiration must remain at the later value. A stale ticket cannot update or delete the replacement row.
-- At exact expiry, call validation and inspect the session from a new connection after the 401. The row must already be gone, including for logout.
+- At exact expiry, call validation and inspect the session from a new connection after the 401. The row must already be gone, including through the logout handler.
 - For locking, hold the matched session inside validation, start a replacement upsert on a second connection, and inspect pg_blocking_pids from a third connection. Release the first operation, then confirm replacement commits and the old ticket fails. Use bounded waits and release the gate in finally.
 - Exercise creation, login, replacement, stale-ticket rejection, nonempty logout args, valid logout, and repeated logout through real routes/parser/SQL.
 - Send a valid ticket to an endpoint whose arguments fail; verify its session refresh remains committed despite the 422.
@@ -107,7 +105,15 @@ python core/test/run_database.py --information-step=12 --zoom-step=17
 - Before runtime implementation, missing functions prevent those branches from executing. These tests specify branch cases; they do not establish measured branch coverage or passing future behavior yet.
 - Current execution results are recorded below; do not rewrite historical validation records.
 
-## Results of this test-authoring change
+## Local code-review verification — 2026-11-10
+
+- Updated session SQL, Request-only parsing, direct account handlers, and standalone logout coverage; focused session run: 204 passed.
+- Full offline suite with Information step 12 and Zoom step 17: 2,428 passed and 112 native-database cases skipped.
+- Follow-up catalog, SQL, organization/account, and route run: 202 passed and one strict expected failure for the existing account-deletion guard mismatch.
+- TEST_DATABASE_DSN is configured, but its PostgreSQL connection failed with OperationalError. Native SQL cases were updated and syntax-checked, but not executed. No schema, server, or deployment was changed.
+- Account deletion still references state.guards, while startup creates state.chat_guards. The regression expects the handler to work with startup state and is explicitly marked as a known failure; permission to change that runtime reference is pending.
+
+## Historical preimplementation test-authoring results
 
 - Baseline: 2,178 passed, 106 skipped; all Information and Zoom stages enabled.
 - Final collection: 2,546 tests, without collection errors.

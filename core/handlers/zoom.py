@@ -15,7 +15,7 @@ from utils.zoom.zoom import (connect_zoom, check_zoom_access, load_zoom_meeting_
                              load_zoom_registration_meeting, load_zoom_past_session,
                              load_zoom_past_sessions, load_zoom_meeting_summary)
 from utils.db.users import check_user
-from utils.db.members import list_member_positions
+from utils.db.members import list_organization_members
 from utils.db.organizations import lock_organization
 from utils.db.meetings import (load_zoom_meeting, insert_zoom_meeting, associate_zoom_meeting_session,
                                set_zoom_transcript_status)
@@ -62,7 +62,7 @@ async def handle_zoom_callback(request: Request):
 
 async def handle_connect_zoom(request: Request):
     """Validate the frontend code and commit the verified actor's Zoom connection before 204."""
-    parsed = await parse_api_request(request, 'zoom/connect')
+    parsed = await parse_api_request(request)
     code = parsed['args'].get('code')
     if not isinstance(code, str) or not code.strip():
         raise HTTPException(422, detail='code must be a nonempty string.')
@@ -71,7 +71,7 @@ async def handle_connect_zoom(request: Request):
 
 
 async def _require_zoom_authority(connection, org_id, user_id):
-    positions = await list_member_positions(connection, org_id, [user_id])
+    positions = await list_organization_members(connection, org_id, [user_id])
     position = next((row['position'] for row in positions if row['user_id'] == user_id), None)
     if position is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
@@ -80,7 +80,7 @@ async def _require_zoom_authority(connection, org_id, user_id):
 
 
 async def handle_check_zoom_meeting(request: Request):
-    parsed = await parse_api_request(request, 'zoom/meeting/check')
+    parsed = await parse_api_request(request)
     zoom_number = parsed['args'].get('zoom_number')
     if type(zoom_number) is not int or not 0 < zoom_number < 2 ** 63:
         raise HTTPException(422, detail='zoom_number must be a positive 64-bit integer.')
@@ -93,7 +93,7 @@ async def handle_check_zoom_meeting(request: Request):
 
 
 async def handle_add_zoom_meeting(request: Request):
-    parsed = await parse_api_request(request, 'zoom/meeting/add')
+    parsed = await parse_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     org_id = args.get('org_id')
     if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -131,7 +131,7 @@ async def handle_add_zoom_meeting(request: Request):
 
 
 async def handle_zoom_meeting_sessions(request: Request):
-    parsed = await parse_api_request(request, 'zoom/meeting/sessions')
+    parsed = await parse_api_request(request)
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
     if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
         raise HTTPException(422, detail='meeting_id must be a supported integer.')
@@ -147,7 +147,7 @@ async def handle_zoom_meeting_sessions(request: Request):
 
 
 async def handle_zoom_meeting_transcript(request: Request):
-    parsed = await parse_api_request(request, 'zoom/meeting/transcript')
+    parsed = await parse_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     meeting_id, selected_uuid = args.get('meeting_id'), args.get('uuid')
     if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:

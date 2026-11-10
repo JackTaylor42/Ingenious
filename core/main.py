@@ -33,22 +33,31 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
-    """Own the database pool and Zoom client until application shutdown.
-
-    DATABASE_DSN supplies the PostgreSQL connection string; guards map each active
-    Ingenious user to the request UUID that owns their chat or account deletion.
+    """
+    Own the database pool and Zoom client until application shutdown.
+    DATABASE_DSN supplies the PostgreSQL connection string
     """
     dsn = os.environ.get('DATABASE_DSN')
     if not dsn or not dsn.strip():
         raise ValueError('DATABASE_DSN must be configured.')
+    
+    # Model providers
     runners = load_runners()
+
+    # row_factory returns db cursor in dict
     async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
+        # Client for sending request to zoom
         app.state.zoom_client = client
         app.state.pool = pool
         app.state.runners = runners
-        app.state.guards = {}
+        # Prevent two simultaneous chat requests from the same user.
+        app.state.chat_guards = {}
+        # Prevent two simultaneous requests to modify the same meeting record.
         app.state.meeting_guards = {}
         yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 async def process_api_http_error(request, error):
@@ -70,9 +79,8 @@ async def process_api_http_error(request, error):
     return JSONResponse({'detail': explanation}, status_code=status, headers=headers)
 
 
-app = FastAPI(lifespan=lifespan)
-
-
+# Return unexpected errors without re-raising them, so Granian does not log the same failure again.
+# This catches errors while obtaining the response, not failures during later streaming or delivery.
 @app.middleware('http')
 async def handle_unexpected_error(request, call_next):
     """Format unexpected failures before response start while allowing cancellation to propagate."""
@@ -80,6 +88,14 @@ async def handle_unexpected_error(request, call_next):
         return await call_next(request)
     except Exception as error:
         return await process_api_http_error(request, error)
+
+
+# Deliberate HTTP errors keep their status and detail without reaching our middleware's except block.
+app.add_exception_handler(HTTPException, process_api_http_error)
+# Fallback for errors escaping our middleware, including failures during response delivery.
+# Starlette calls this handler, then re-raises the error, so Granian may also log it.
+# Once a response SSE has started, this handler can log the failure but cannot replace it with JSON.
+app.add_exception_handler(Exception, process_api_http_error)
 
 
 app.add_api_route('/oauth/zoom/callback', handle_zoom_callback, methods=['GET'], status_code=302)
@@ -121,6 +137,3 @@ app.add_api_route('/meetings/summary', handle_generate_meeting_summary, methods=
 app.add_api_route('/meetings/visibility-preview', handle_preview_meeting_visibility, methods=['POST'], status_code=200)
 app.add_api_route('/meetings/visibility', handle_change_meeting_visibility, methods=['POST'], status_code=204)
 app.add_api_route('/meetings/delete', handle_delete_meeting, methods=['POST'], status_code=204)
-app.add_exception_handler(HTTPException, process_api_http_error)
-
-app.add_exception_handler(Exception, process_api_http_error)

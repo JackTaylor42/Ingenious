@@ -31,9 +31,8 @@ class Endpoint:
         self.access=secrets.token_urlsafe(24)
         self.client=object();self.path=tmp_path/'transcripts';self.path.mkdir()
         monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(self.path))
-        self.app=SimpleNamespace(state=SimpleNamespace(pool=self.db,zoom_client=self.client,guards={7:'chat-owner'},meeting_guards={}))
-        async def parse(incoming,name):
-            assert name==self.operation
+        self.app=SimpleNamespace(state=SimpleNamespace(pool=self.db,zoom_client=self.client,chat_guards={7:'chat-owner'},meeting_guards={}))
+        async def parse(incoming):
             incoming.state.request_id='meeting-request'
             return await incoming.json()
         async def associate(*args,**kwargs):
@@ -49,7 +48,7 @@ class Endpoint:
         self.dependencies={
             'parse_api_request':AsyncMock(side_effect=parse),
             'check_zoom_access':AsyncMock(return_value={'access_token':self.access,'issuer_user_id':'connected-host'}),
-            'list_member_positions':AsyncMock(return_value=[{'user_id':7,'position':'Leader'}]),
+            'list_organization_members':AsyncMock(return_value=[{'user_id':7,'position':'Leader'}]),
             'lock_organization':AsyncMock(return_value=None),
             'load_zoom_meeting':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
             'load_zoom_meeting_candidates':AsyncMock(return_value=[{'title':'Zoom title','start_time':NOW,

@@ -15,13 +15,13 @@ def request_for(app,body):
     raw=body if isinstance(body,bytes) else json.dumps(body).encode()
     async def receive():return {'type':'http.request','body':raw,'more_body':False}
     return Request({'type':'http','method':'POST','path':'/chat','headers':[(b'authorization',('Bearer '+secrets.token_urlsafe(32)).encode())],
-                    'app':app,'state':{}},receive)
+                    'app':app,'state':{},'route':SimpleNamespace(path='/chat')},receive)
 
 
 @pytest.fixture
 def preparation(chat,modules,messages,candidate,monkeypatch):
     db=Database();guards={};order=[];saved=[]
-    app=SimpleNamespace(state=SimpleNamespace(pool=db,runners=(candidate,),guards=guards))
+    app=SimpleNamespace(state=SimpleNamespace(pool=db,runners=(candidate,),chat_guards=guards))
     controls=SimpleNamespace(fail=None,cancel=False,exists=True)
     def step(name):
         order.append(name)
@@ -107,15 +107,15 @@ async def test_arrival_timestamp_precedes_body_loading(chat,preparation,caplog):
         reading.set();await resume.wait()
         return {'type':'http.request','body':b'{"user_id":7,"args":{"prompt":"x"}}','more_body':False}
     request=Request({'type':'http','method':'POST','path':'/chat','headers':[(b'authorization',('Bearer '+secrets.token_urlsafe(32)).encode())],
-                     'app':p.app,'state':{}},receive)
+                     'app':p.app,'state':{},'route':SimpleNamespace(path='/chat')},receive)
     task=asyncio.create_task(chat.handle_chat(request))
     try:
         await asyncio.wait_for(reading.wait(),1)
         released=datetime.now(UTC)
         resume.set()
         response=await asyncio.wait_for(task,1)
-        record=next(record for record in caplog.records if getattr(record,'operation',None)=='chat')
-        assert record.request_ts<=released
+        record=next(record for record in caplog.records if 'operation=chat' in record.getMessage())
+        assert datetime.fromisoformat(record.getMessage().split('request_ts=')[1])<=released
         await response.body_iterator.aclose()
     finally:
         if not task.done():task.cancel()
@@ -123,7 +123,7 @@ async def test_arrival_timestamp_precedes_body_loading(chat,preparation,caplog):
 
 
 # Shared parsing rejects invalid envelopes before user checks or request recording.
-@pytest.mark.parametrize('body,status',[(None,422),([],422),(7,422),({},422),
+@pytest.mark.parametrize('body,status',[(None,400),([],400),(7,400),({},422),
     ({'user_id':True,'args':{}},422),({'user_id':'7','args':{}},422),
     ({'user_id':7.0,'args':{}},422),({'user_id':None,'args':{}},422),
     ({'user_id':-(2**31)-1,'args':{}},422),({'user_id':2**31,'args':{}},422),
@@ -133,7 +133,7 @@ async def test_api_parser_rejects_before_database_work(modules,preparation,body,
     from starlette.exceptions import HTTPException
     p=preparation;request=request_for(p.app,body)
     with pytest.raises(HTTPException) as raised:
-        await modules('verify').parse_api_request(request,'example')
+        await modules('verify').parse_api_request(request)
     # An invalid envelope cannot acquire an API identity or guard.
     assert raised.value.status_code==status and not p.order and not any('insert' in query.lower() for query, _ in p.db.calls)
     assert UUID(request.state.request_id) and not p.guards
@@ -145,12 +145,12 @@ async def test_api_parser_preserves_arguments_and_records_identity(modules,prepa
     p=preparation
     body={'user_id':7,'args':args,'request_id':999,'request_api_name':'frontend'}
     request=request_for(p.app,body)
-    parsed=await modules('verify').parse_api_request(request,'example')
+    parsed=await modules('verify').parse_api_request(request)
     # The caller owns API naming, while the helper returns only the common envelope.
     assert parsed=={'user_id':7,'args':args} and UUID(request.state.request_id)
-    record=next(record for record in caplog.records if getattr(record,'operation',None)=='example')
-    assert record.user_id==7 and record.request_id==request.state.request_id
-    assert record.request_ts.tzinfo is not None and not any('insert' in query.lower() for query, _ in p.db.calls)
+    record=next(record for record in caplog.records if 'operation=chat' in record.getMessage())
+    assert 'user_id=7' in record.getMessage() and request.state.request_id in record.getMessage()
+    assert 'request_ts=' in record.getMessage() and not any('insert' in query.lower() for query, _ in p.db.calls)
     assert p.order==['user'] and not p.saved and not p.guards
     assert p.db.committed and p.db.released
 
@@ -158,7 +158,7 @@ async def test_api_parser_preserves_arguments_and_records_identity(modules,prepa
 @pytest.mark.parametrize('user_id',[-(2**31),2**31-1])
 async def test_api_parser_accepts_integer_boundaries(modules,preparation,user_id):
     p=preparation;request=request_for(p.app,{'user_id':user_id,'args':{}})
-    parsed=await modules('verify').parse_api_request(request,'example')
+    parsed=await modules('verify').parse_api_request(request)
     assert parsed['user_id']==user_id and not any('insert' in query.lower() for query, _ in p.db.calls)
 
 
@@ -171,7 +171,7 @@ async def test_api_parser_waits_for_connection_exit(modules,preparation,phase,ca
     p.db.error=error
     request=request_for(p.app,{'user_id':7,'args':{}})
     with pytest.raises(type(error)) as raised:
-        await modules('verify').parse_api_request(request,'example')
+        await modules('verify').parse_api_request(request)
     # Failed or cancelled context exit must not publish an unconfirmed request ID.
     assert raised.value is error and UUID(request.state.request_id)
     assert not p.saved and not p.guards

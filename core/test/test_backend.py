@@ -77,7 +77,7 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
             events=events_from_wire(frames)
             assert ''.join(x for name,x in events if name=='message')=='hello\n世界'
             assert events[-1][0]=='done' and json.loads(events[-1][1])=={'error':False}
-            assert b.app.state.guards=={}
+            assert b.app.state.chat_guards=={}
         assert [r['message_type'] for r in b.rows]==['human','ai','human','ai']
         assert [m.text for m in b.controls.models[1].inputs[0]]==['prompt','hello\n世界','prompt']
         # Middleware may forward headers after the response-owned producer starts.
@@ -88,8 +88,8 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
 
 @pytest.mark.parametrize('body,status',[({},422),({'user_id':True,'args':{'prompt':'x'}},422),
     ({'user_id':99,'args':{'prompt':'x'}},401),
-    # Valid JSON with the wrong shape is distinct from undecodable body content.
-    (None,422),([],422),(7,422),('prompt',422),
+    # The common parser treats non-object JSON as a malformed body.
+    (None,400),([],400),(7,400),('prompt',400),
     (b'{',400),(b'',400),(b'{"user_id":',400),(b'\xff',400)])
 async def test_preparation_errors_are_http_without_persistence(backend,body,status):
     async with backend.app.router.lifespan_context(backend.app):
@@ -100,7 +100,7 @@ async def test_preparation_errors_are_http_without_persistence(backend,body,stat
         if status==400:assert reply=={'detail':'Malformed JSON body.'}
         else:assert reply['detail'] in ('Request body must be a JSON object.',
                                        'user_id must be an integer.','args must be a JSON object.','Invalid session ticket.')
-        assert backend.controls.builds==0 and backend.app.state.guards=={}
+        assert backend.controls.builds==0 and backend.app.state.chat_guards=={}
 
 
 @pytest.mark.parametrize('recorded',[False,True])
@@ -120,7 +120,7 @@ async def test_unexpected_http_failure_logs_once_without_reraising(backend,modul
     assert record.status_code==500 and record.exc_info[0] is RuntimeError
     assert record.exc_info[2] is not None and canary in caplog.text
     UUID(record.request_id)
-    assert backend.app.state.guards=={}
+    assert backend.app.state.chat_guards=={}
 
 
 # Routing errors must reach the shared formatter before any API/database work.
@@ -148,7 +148,7 @@ async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog
         assert reply=={'detail':'args.prompt must be a nonblank string.'}
         assert any(getattr(record,'request_id',None) for record in caplog.records)
         assert not backend.rows
-        assert not backend.app.state.guards and backend.controls.builds==0
+        assert not backend.app.state.chat_guards and backend.controls.builds==0
 
 
 @pytest.mark.parametrize('phase',['build','save'])
@@ -161,7 +161,7 @@ async def test_failure_after_sse_is_error_done_and_keeps_input(backend,phase,can
         assert [name for name,_ in events][-2:]==['error','done']
         assert json.loads(events[-1][1])=={'error':True} and canary not in str(events)
         assert [r['message_type'] for r in backend.rows]==['human']
-        assert backend.app.state.guards=={}
+        assert backend.app.state.chat_guards=={}
 
 
 async def test_done_waits_for_database_completion(backend):
@@ -172,7 +172,7 @@ async def test_done_waits_for_database_completion(backend):
         try:
             await asyncio.wait_for(b.controls.saving.wait(),1)
             assert all(name!='done' for name,_ in events_from_wire(seen))
-            assert b.app.state.guards
+            assert b.app.state.chat_guards
         finally:b.controls.save_gate.set()
         await task
         assert events_from_wire(seen)[-1][0]=='done'
@@ -187,7 +187,7 @@ async def test_disconnect_cancels_work_and_releases_guard(backend,phase):
         await asyncio.wait_for((b.controls.entered if phase=='build' else b.controls.saving).wait(),1)
         disconnect.set()
         await asyncio.wait_for(task,1)
-        assert b.app.state.guards=={} and len(b.rows)==1
+        assert b.app.state.chat_guards=={} and len(b.rows)==1
         assert not gate.is_set()
 
 
@@ -202,7 +202,7 @@ async def test_transport_send_failure_stops_producer(backend):
             raise
         except Exception:
             pass
-        assert b.app.state.guards=={}
+        assert b.app.state.chat_guards=={}
         assert all(row['message_type']=='human' for row in b.rows)
 
 
@@ -215,8 +215,8 @@ async def test_user_guard_concurrency(backend,second_user,second_status):
             await asyncio.wait_for(b.controls.entered.wait(),1)
             second=await authenticated_call(b.app,{'user_id':second_user,'args':{'prompt':'second'}})
             assert second[0]['status']==second_status
-            UUID(b.app.state.guards[7])
+            UUID(b.app.state.chat_guards[7])
         finally:b.controls.build_gate.set()
         await first
-        assert b.app.state.guards=={}
+        assert b.app.state.chat_guards=={}
         assert len(b.rows)==(2 if second_user==7 else 4)

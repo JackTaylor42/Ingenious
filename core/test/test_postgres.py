@@ -146,10 +146,10 @@ async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,
     async with main.app.router.lifespan_context(main.app):
         frames=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':'stored question'}},headers=headers)
         assert frames[0]['status']==200 and events_from_wire(frames)[-1][0]=='done'
-        assert main.app.state.guards=={}
+        assert main.app.state.chat_guards=={}
         # Generic parsing commits input even when chat-specific prompt validation fails.
         invalid=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':' '}},headers=headers)
-        assert invalid[0]['status']==422 and main.app.state.guards=={}
+        assert invalid[0]['status']==422 and main.app.state.chat_guards=={}
     async with p.pool.connection() as connection:
         rows=await db.load_user_messages(connection,p.user)
     restored=modules('agent').restore_history(rows)

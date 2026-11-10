@@ -17,7 +17,7 @@ async def test_parse_rejects_invalid_prompt(chat, args, monkeypatch):
     monkeypatch.setattr(chat,'parse_api_request',parser)
     with pytest.raises(Exception):
         await chat.parse_chat_input(None)
-    parser.assert_awaited_once_with(None,'chat')
+    parser.assert_awaited_once_with(None)
 
 
 async def test_parse_preserves_prompt_ignores_frontend_overrides(chat, monkeypatch):

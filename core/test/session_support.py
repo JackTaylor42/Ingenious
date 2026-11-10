@@ -36,7 +36,7 @@ def request(body, pool=None, ticket=None, authorization=None):
         headers = [(b'authorization', authorization.encode())]
     async def receive():
         return dict(type='http.request', body=raw, more_body=False)
-    return Request(dict(type='http', method='POST', path='/session-contract', headers=headers,
+    return Request(dict(type='http', method='POST', path='/session-contract', route=SimpleNamespace(path='/session-contract'), headers=headers,
                         state={}, app=SimpleNamespace(state=SimpleNamespace(pool=pool))), receive)
 
 

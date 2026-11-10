@@ -38,8 +38,7 @@ async def test_invalid_callback_is_controlled(query):
 def connect(monkeypatch):
     module=load('handlers.zoom'); protocol=load('utils.zoom.zoom'); function(module,'handle_connect_zoom')
     db=database(); issued=tokens(); client=object(); calls=[]
-    async def parse(incoming,name):
-        assert name=='zoom/connect'
+    async def parse(incoming):
         return dict(user_id=7,args={'code':' '+issued['access_token']+' '})
     async def exchange(actual,code):
         assert actual is client and code==' '+issued['access_token']+' '
@@ -145,7 +144,7 @@ async def test_registered_connect_composes_real_parser_network_and_sql(monkeypat
             frames = await asgi_call(main.app, dict(user_id=7, args={'code': canary}), path='/zoom/connect',
                                      headers={'Authorization':'Bearer '+canary})
     assert frames[0]['status'] == 204 and b''.join(frame.get('body', b'') for frame in frames) == b''
-    validation.assert_awaited_once_with(db,7,canary,logout=False)
+    validation.assert_awaited_once_with(db,7,canary)
     assert sum(event == 'commit' for event in db.events) == 2
     statements = [query.lower() for query, _ in db.calls]
     assert any('insert into credentials' in query for query in statements)

@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def parse_chat_input(request: Request) -> dict:
     """Verify the caller and return the original nonblank prompt without frontend overrides."""
-    body = await parse_api_request(request, 'chat')
+    body = await parse_api_request(request)
 
     prompt = body['args'].get('prompt')
     if not isinstance(prompt, str) or not prompt.strip():
@@ -29,23 +29,23 @@ async def parse_chat_input(request: Request) -> dict:
     return dict(user_id=body['user_id'], args=dict(prompt=prompt))
 
 
-def lock_user(guards, user_id, request_id):
+def lock_user(chat_guards, user_id, request_id):
     """Claim an idle user guard synchronously using the generated request UUID."""
-    if user_id in guards:
+    if user_id in chat_guards:
         return False
-    guards[user_id] = request_id
+    chat_guards[user_id] = request_id
     return True
 
 
-def release_user(guards, user_id, request_id):
+def release_user(chat_guards, user_id, request_id):
     """Release a user guard only when the supplied request UUID still owns it."""
-    if request_id is None or guards.get(user_id) != request_id:
+    if request_id is None or chat_guards.get(user_id) != request_id:
         return False
-    del guards[user_id]
+    del chat_guards[user_id]
     return True
 
 
-async def cleanup_request(state, guards):
+async def cleanup_request(state, chat_guards):
     """Cancel and await the producer before releasing only this request's user guard."""
     try:
         producer = state.get('producer_task')
@@ -58,7 +58,7 @@ async def cleanup_request(state, guards):
                 if asyncio.current_task().cancelling():
                     raise
     finally:
-        release_user(guards, state.get('user_id'), state.get('request_id'))
+        release_user(chat_guards, state.get('user_id'), state.get('request_id'))
 
 
 async def save_model_response(messages, state, pool):
@@ -73,7 +73,7 @@ async def save_model_response(messages, state, pool):
         await save_messages(connection, state['user_id'], rows)
 
 
-async def sse_frontend(queue, state, guards):
+async def sse_frontend(queue, state, chat_guards):
     """Yield queued assistant text and terminal SSE notices, then clean up request ownership."""
     try:
         try:
@@ -110,7 +110,7 @@ async def sse_frontend(queue, state, guards):
             yield {'event': 'error', 'data': 'Stream delivery failed.'}
             yield {'event': 'done', 'data': json.dumps({'error': True})}
     finally:
-        await cleanup_request(state, guards)
+        await cleanup_request(state, chat_guards)
 
 
 async def run_agent(runners, messages, queue, state, pool):
@@ -200,7 +200,7 @@ async def run_agent(runners, messages, queue, state, pool):
 
 async def handle_chat(request: Request):
     """Commit the admitted input under its user guard and return response-owned SSE execution."""
-    pool, guards = request.app.state.pool, request.app.state.guards
+    pool, chat_guards = request.app.state.pool, request.app.state.chat_guards
 
     state = dict(user_id=None, request_id=None, producer_task=None)
     try:
@@ -209,7 +209,7 @@ async def handle_chat(request: Request):
 
         state['request_id'] = request.state.request_id
 
-        if not lock_user(guards, state['user_id'], state['request_id']):
+        if not lock_user(chat_guards, state['user_id'], state['request_id']):
             raise HTTPException(409, detail='A chat request is already active.')
         state['human_message_id'] = str(state['request_id'])
         human = HumanMessage(content=parsed['args']['prompt'], id=state['human_message_id'])
@@ -226,13 +226,13 @@ async def handle_chat(request: Request):
         runners = order_runners(request.app.state.runners)
         queue = asyncio.Queue()
         return EventSourceResponse(
-            sse_frontend(queue, state, guards),
+            sse_frontend(queue, state, chat_guards),
 
             data_sender_callable=partial(run_agent, runners, history, queue, state, pool),
         )
     except BaseException:
         try:
-            await cleanup_request(state, guards)
+            await cleanup_request(state, chat_guards)
         except Exception:
             pass  # Cleanup cannot replace the original preparation failure.
         raise

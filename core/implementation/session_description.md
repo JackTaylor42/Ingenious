@@ -78,8 +78,8 @@
 - Every API called by the frontend requires a session ticket except account creation and login. This includes chat, account deletion, organization, meeting, task, and frontend Zoom APIs.
 - The frontend sends the ticket through the Authorization header using the Bearer scheme.
 - Protected requests retain the existing user_id and args request body. The user_id must match the account owning the supplied ticket.
-- Put ticket validation and refresh in one shared function, called near the beginning of the existing input parser before endpoint-specific processing.
-- Hash the submitted ticket and look for the matching user_id and ticket hash in sessions.
+- For protected APIs other than logout, use shared ticket validation and refresh near the beginning of the input parser before endpoint-specific processing. Logout validates and deletes in its handler.
+- Hash the submitted ticket, lock the session by user_id, and compare its stored ticket hash.
 - Authentication means checking that the submitted ticket matches the account's stored session and has not expired.
 - After obtaining the matching session row lock, capture the current UTC time for authentication. Compare end_time against that time, not parser-entry time or body-upload start time.
 - A session is expired when end_time is at or before authentication time. Entering the parser before expiry does not reserve access while uploading the body or waiting for the database.
@@ -94,13 +94,17 @@
 
 - Use POST /users/logout.
 - Logout requires the user's bearer ticket and the existing request body with user_id and an empty args object.
-- Reject nonempty args with HTTP 422 before calling session validation or deleting a session. This is the explicit exception to performing endpoint-specific validation after authentication changes.
+- Reject nonempty args with HTTP 422 before reading or deleting a session. This is the explicit exception to performing endpoint-specific validation after authentication changes.
 - Check the ticket before logging the user out.
 - A valid logout deletes the matching session row and returns an empty HTTP 204 response after the deletion commits.
 - An expired matching session is deleted, and logout returns HTTP 401 saying the user is already logged out.
 - A missing session also returns HTTP 401 saying the user is already logged out.
 - An incorrect or replaced ticket returns HTTP 401 with a different explanation. It must not say already logged out when another current session exists.
 - An incorrect or replaced ticket must leave the current session unchanged.
+
+- Missing or malformed Bearer headers also return HTTP 401 saying the user is already logged out.
+- Creation, login, and logout parse their requests directly in their handlers. The common parser takes only Request and validates/refreshes sessions for all other protected frontend APIs.
+- Session lookup locks by user_id and returns the stored ticket hash and expiration. Compare the hash before refreshing or deleting by user_id in the same transaction.
 
 ## Requests already in progress
 

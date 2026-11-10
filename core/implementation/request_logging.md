@@ -4,7 +4,7 @@
 
 Implementation status: logging-only parsing and direct user-owned Messages are already implemented. Historical conversion instructions below describe the original transition; current prototype setup reconstructs the database directly from create.sql. The implemented manual Zoom endpoints reuse this completed foundation.
 
-Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, authenticates protected callers through their bearer sessions, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
+Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, authenticates protected callers other than logout through their bearer sessions, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
 
 This user-approved design supersedes the Request table, Request-before-guard ordering, database-generated request IDs, and original-args audit requirements in [database.md](database.md), [server_chat.md](server_chat.md), [information.md](information.md), [information_description.md](information_description.md), and the project instructions. It also supersedes the earlier Zoom-only empty-args audit exception. Other chat, organization, meeting, task, and Zoom connection decisions remain in effect.
 
@@ -14,7 +14,7 @@ The parser/message changes below are implemented. This document update does not 
 
 | File | Responsibility |
 | --- | --- |
-| core/utils/verify/verify.py | Rename parse_api_input to parse_api_request; generate correlation metadata, parse public/protected envelopes, authenticate protected callers, and log accepted request metadata without a Request insertion |
+| core/utils/verify/verify.py | Rename parse_api_input to parse_api_request; generate correlation metadata, parse protected envelopes other than logout, authenticate protected callers, and log accepted request metadata without a Request insertion |
 | core/utils/db/users.py | Retain check_user and direct user deletion; message deletion follows the new direct foreign key |
 | core/utils/db/harness_db.py | Read messages directly by user_id; save_messages accepts user_id instead of request_id |
 | core/utils/db/common.py | Removed along with save_request; no current runtime module or audit writer remains |
@@ -70,11 +70,11 @@ Logging uses the standard application logging configuration and deployment log d
 
 Parse the common frontend request and log safe metadata before the action.
 
-- **Inputs:** request: FastAPI Request; request_api_name: fixed backend-supplied operation string without a leading slash.
-- **Modifies:** Generate request.state.request_id and UTC arrival metadata. Read a JSON object and args object. Only fixed backend names users/create and users/login select the public path, validating shared username/password rules without caller identity. Protected calls require a PostgreSQL-range integer user_id excluding Boolean and a Bearer header. For users/logout reject nonempty args first. Call validate_session, which locks the matching account/ticket row before capturing authentication time and commits refresh, matching expiry cleanup, or logout deletion before returning or raising a controlled 401. Log accepted metadata once after success. No Requests row, JSONB auditing, guard acquisition, or domain mutation occurs. Later endpoint failure does not undo the session change.
-- **Output:** Protected calls return user_id and original args; public calls return original args only. Malformed JSON is 400, invalid envelope/credentials shape is 422, and rejected bearer/session authentication is 401. Database errors retain existing handling. No raw credential appears in authored errors. Endpoint validation and actual message/domain serialization still apply where used.
+- **Inputs:** request: FastAPI Request only. The matched route supplies the operation name for logging.
+- **Modifies:** Generate request ID and UTC timestamp, validate the object body and user_id/args fields, require a Bearer header, and commit validate_session before endpoint processing. Log the matched backend route and safe metadata as message text. Creation, login, and logout parse in their handlers; no public or logout branch remains in the shared parser.
+- **Output:** user_id and original args. Malformed JSON/non-object body is 400, invalid fields are 422, and rejected authentication is 401. No permanent Request row or argument audit is written.
 
-All current frontend handlers adopt the new name and retain the same two input arguments. No compatibility alias, second frontend parser, or extra audit flag is needed. The Zoom code remains available in memory for token exchange but is never included in logging metadata. There is no Zoom-specific empty request_args record anymore.
+All common-parser callers pass only Request. The standard logging configuration does not render extra record fields; the common parser includes its metadata in the message itself.
 
 ### Deprecated reference: parse_zoom_webhook — future webhook support
 
@@ -84,7 +84,7 @@ This function belongs to the later webhook implementation and is not implemented
 - **Modifies:** Verify the Zoom signature and timestamp against raw bytes before decoding, trusting event metadata, logging accepted-event information, or executing an action. After verification, parse the event envelope and attach a locally generated correlation ID for safe diagnostics. Log a fixed webhook operation and allowlisted event name with correlation ID; do not log the payload, download URLs, signed content, secrets, or arbitrary event text. Recognize signature rejection through controlled fixed diagnostics, not raw header/body output.
 - **Output:** Validated event data for the future handler, or controlled verification/parsing failure. Do not call parse_api_request, require a frontend user_id, create a Requests row, or save chat messages.
 
-This signature-first parser is deprecated reference, not an active manual-MVP implementation requirement. Manual sessions/transcript use parse_api_request with fixed operation names and the existing formatter. The retained webhook contract does not establish a separate logger subsystem.
+This signature-first parser is deprecated reference, not an active manual-MVP implementation requirement. Manual sessions/transcript use parse_api_request using the matched backend route for logging and the existing formatter. The retained webhook contract does not establish a separate logger subsystem.
 
 The user-approved manual Zoom design supersedes notice/outbox and event acknowledgement requirements for the current MVP: there is no webhook ingestion, queue, or durable event table to implement. Those broader pipeline requirements and endpoint-validation behavior remain relevant only to separately revived webhook/worker work. They do not apply to frontend-triggered manual retrieval.
 
@@ -96,7 +96,7 @@ GET /oauth/zoom/callback is a browser redirect, not a webhook or frontend JSON A
 
 ### parse_chat_input and handle_chat
 
-1. parse_chat_input awaits parse_api_request(request, chat), then validates args.prompt as before. Invalid prompts cause no message write. There is no retained API row for any outcome.
+1. parse_chat_input awaits parse_api_request(request), then validates args.prompt as before. Invalid prompts cause no message write. There is no retained API row for any outcome.
 2. Copy the generated string request.state.request_id into the request-local chat state. Reserve the existing per-user guard with that ID. Busy requests return 409 without saving a message.
 3. Use the same string as HumanMessage.id. Prepare the row, acquire a write connection under the user's guard, recheck user existence, and call save_messages(connection, user_id, [row]). Commit before loading history or running the agent.
 4. Load the user's messages by message_id alone. The current HumanMessage must still be the final restored input. Existing suffix selection continues comparing the exact native human-message ID; prior stored messages may retain their earlier numeric-string native IDs without conversion.

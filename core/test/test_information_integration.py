@@ -13,7 +13,7 @@ from information_support import APIS, SQL, changing, load, patch_dependency, sna
 async def test_change_field_composes_real_require_task(monkeypatch):
     access=load('utils.information.access');tasks=load('utils.information.tasks');connection=object()
     row=snapshot(status='complete')
-    read=AsyncMock(return_value=[row]);patch_dependency(monkeypatch,access,'load_organization_tasks',read)
+    read=AsyncMock(return_value=row);patch_dependency(monkeypatch,access,'load_task',read)
     result=await tasks.change_task_field(connection,11,21,'overview','replacement')
     assert result==changing(row)|{'overview':'replacement'}
     assert read.await_count==1 and read.call_args.args[0] is connection
@@ -29,6 +29,8 @@ async def test_membership_removal_composes_real_assignment_cleanup(monkeypatch):
         return rows
     async def delete(*args):calls.append('delete');return 1
     patch_dependency(monkeypatch,tasks,'load_organization_tasks',read)
+    patch_dependency(monkeypatch,load('utils.information.access'),'load_task',
+                     AsyncMock(side_effect=lambda connection,org_id,task_id:next(row for row in rows if row['task_id']==task_id)))
     patch_dependency(monkeypatch,members,'delete_membership',delete)
     result=await members.remove_membership(connection,11,8)
     assert calls==['read','delete']

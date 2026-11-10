@@ -30,7 +30,7 @@ async def test_preparation_cleanup_failure_preserves_original_http_error(chat,mo
     original=HTTPException(422,'Invalid input.')
     bind(monkeypatch,chat,'parse_chat_input',AsyncMock(side_effect=original))
     bind(monkeypatch,chat,'cleanup_request',AsyncMock(side_effect=RuntimeError('cleanup failed')))
-    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=object(),guards={})))
+    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=object(),chat_guards={})))
     with pytest.raises(HTTPException) as caught:await chat.handle_chat(request)
     assert caught.value is original
 

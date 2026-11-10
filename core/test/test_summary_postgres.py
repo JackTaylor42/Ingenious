@@ -66,6 +66,7 @@ async def test_native_status_updates_only_selected_row_and_rolls_back_with_task_
 async def test_native_current_assignee_projection_keeps_ids_order_names_and_deleted_people(postgres):
     p = postgres
     org = await create_organization(p)
+    meeting = await add_meeting(p, org)
     other = await second_user(p)
     deleted = await second_user(p)
     tasks = load('utils.db.tasks')
@@ -73,13 +74,12 @@ async def test_native_current_assignee_projection_keeps_ids_order_names_and_dele
         await connection.execute("UPDATE users SET first_name='z' WHERE user_id=%s", (p.user,))
         await connection.execute("UPDATE users SET first_name='a' WHERE user_id=%s", (other,))
         task = await tasks.insert_task(connection, org)
-        await tasks.insert_snapshot(connection, task, p.user,
-                                    changing(snapshot(assignees=[p.user, deleted, other, other])))
+        await tasks.insert_meeting_snapshot(connection, task, meeting,
+                                            changing(snapshot(assignees=[p.user, deleted, other, other])))
         await connection.execute('DELETE FROM users WHERE user_id=%s', (deleted,))
-        current = (await tasks.load_organization_tasks(connection, org, task_ids=[task]))[0]
-        assert current['assignees'] == [p.user, deleted, other, other]
-        assert [person['user_id'] for person in current['assignee_people']] == [other, p.user, deleted]
-        assert current['assignee_people'][-1] == dict(user_id=deleted, user_name=None, first_name=None, last_name=None)
+        current = (await tasks.load_meeting_related_tasks(connection, meeting))[0]
+        assert [person['user_id'] for person in current['assignees']] == [other, p.user, deleted]
+        assert current['assignees'][-1] == dict(user_id=deleted, user_name=None, first_name=None, last_name=None)
         await connection.execute("UPDATE users SET first_name='renamed' WHERE user_id=%s", (other,))
-        await tasks.insert_snapshot(connection, task, p.user, changing(snapshot(assignees=[])))
-        assert (await tasks.load_organization_tasks(connection, org, task_ids=[task]))[0]['assignee_people'] == []
+        await tasks.insert_manual_snapshot(connection, task, p.user, changing(snapshot(assignees=[])))
+        assert (await tasks.load_meeting_related_tasks(connection, meeting))[0]['assignees'] == []

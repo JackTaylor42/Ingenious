@@ -20,10 +20,10 @@ async def test_every_protected_frontend_route_rejects_missing_bearer_before_acti
     main = load('main')
     pool = Database()
     monkeypatch.setattr(main.app.state, 'pool', pool, raising=False)
-    monkeypatch.setattr(main.app.state, 'guards', {}, raising=False)
+    monkeypatch.setattr(main.app.state, 'chat_guards', {}, raising=False)
     frames = await asgi_call(main.app, {'user_id':7, 'args':{}}, path=path)
     assert frames[0]['status'] == 401
-    assert not pool.events and main.app.state.guards == {}
+    assert not pool.events and main.app.state.chat_guards == {}
 
 
 @pytest.mark.parametrize('route', ['create', 'login', 'logout'])
@@ -39,7 +39,7 @@ def test_session_catalog_requires_all_planned_functions():
     expected = {
         'utils/verify/passwords.py': {'hash_password', 'verify_password'},
         'utils/db/users.py': {'insert_user', 'load_user_login', 'check_user'},
-        'utils/db/sessions.py': {'load_session', 'check_session', 'upsert_session', 'refresh_session', 'delete_session'},
+        'utils/db/sessions.py': {'load_session', 'upsert_session', 'refresh_session', 'delete_session'},
         'utils/verify/verify.py': {'parse_api_request', 'validate_session'},
         'handlers/users.py': {'handle_create_user', 'handle_login_user', 'handle_logout_user', 'handle_delete_user'},
     }

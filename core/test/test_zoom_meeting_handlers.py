@@ -30,7 +30,7 @@ async def test_check_returns_candidates_or_422_without_org_or_writes(monkeypatch
         result=await e.invoke()
         assert len(result['meetings'])==1 and result['meetings'][0]['zoom_number']==NUMBER
     e.dependencies['load_zoom_meeting_candidates'].assert_awaited_once_with(e.client,e.access,NUMBER)
-    assert not e.called('list_member_positions') and not e.called('insert_zoom_meeting')
+    assert not e.called('list_organization_members') and not e.called('insert_zoom_meeting')
 
 
 @pytest.mark.zoom(9)
@@ -50,7 +50,7 @@ async def test_add_rejects_invalid_input_before_provider_or_insert(monkeypatch,t
 @pytest.mark.parametrize('position',['Leader','Executive','Member',None])
 async def test_add_authority_and_user_title_with_fresh_zoom_values(monkeypatch,tmp_path,position):
     e=Endpoint(monkeypatch,'add',tmp_path)
-    e.dependencies['list_member_positions'].return_value=[] if position is None else [{'user_id':7,'position':position}]
+    e.dependencies['list_organization_members'].return_value=[] if position is None else [{'user_id':7,'position':position}]
     if position not in ('Leader','Executive'):
         with pytest.raises(HTTPException) as error:await e.invoke()
         assert error.value.status_code==422 and not e.called('insert_zoom_meeting')
@@ -60,14 +60,14 @@ async def test_add_authority_and_user_title_with_fresh_zoom_values(monkeypatch,t
     args=e.called('insert_zoom_meeting')[0].args
     assert 'User Defined Title' in args and 'Zoom title' not in args
     assert 'https://example.invalid/fresh' in args
-    assert e.called('lock_organization') and len(e.called('list_member_positions'))>=2
+    assert e.called('lock_organization') and len(e.called('list_organization_members'))>=2
     assert 'commit' in e.events
 
 
 @pytest.mark.zoom(9)
 async def test_add_rechecks_demoted_member_before_insertion(monkeypatch,tmp_path):
     e=Endpoint(monkeypatch,'add',tmp_path)
-    e.dependencies['list_member_positions'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
+    e.dependencies['list_organization_members'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert error.value.status_code==422 and not e.called('insert_zoom_meeting')
 
@@ -92,7 +92,7 @@ async def test_add_only_translates_named_pending_duplicate(monkeypatch,tmp_path,
 @pytest.mark.parametrize('empty',[False,True])
 async def test_sessions_derive_org_from_meeting_and_never_mutate(monkeypatch,tmp_path,position,empty):
     e=Endpoint(monkeypatch,'sessions',tmp_path)
-    e.dependencies['list_member_positions'].return_value=[] if position is None else [{'user_id':7,'position':position}]
+    e.dependencies['list_organization_members'].return_value=[] if position is None else [{'user_id':7,'position':position}]
     if empty:e.dependencies['load_zoom_past_sessions'].return_value=[]
     if position not in ('Leader','Executive'):
         with pytest.raises(HTTPException) as error:await e.invoke()
@@ -101,7 +101,7 @@ async def test_sessions_derive_org_from_meeting_and_never_mutate(monkeypatch,tmp
         result=await e.invoke()
         assert len(result['sessions'])==(0 if empty else 1)
         assert 'selected_uuid' not in result and 'uuid' not in result
-        assert e.called('list_member_positions')[0].args[1]==11
+        assert e.called('list_organization_members')[0].args[1]==11
         e.dependencies['load_zoom_past_sessions'].assert_awaited_once_with(e.client,e.access,'connected-host',NUMBER)
     assert not e.called('associate_zoom_meeting_session') and not e.called('set_zoom_transcript_status')
     assert e.app.state.meeting_guards=={}
@@ -145,8 +145,8 @@ async def test_transcript_rejects_invalid_uuid_before_zoom(monkeypatch,tmp_path,
 async def test_transcript_admission_rejects_before_association(monkeypatch,tmp_path,state):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
     if state=='processed':e.row['summary_status']='ready'
-    if state=='ordinary':e.dependencies['list_member_positions'].return_value=[{'user_id':7,'position':'Member'}]
-    if state=='nonmember':e.dependencies['list_member_positions'].return_value=[]
+    if state=='ordinary':e.dependencies['list_organization_members'].return_value=[{'user_id':7,'position':'Member'}]
+    if state=='nonmember':e.dependencies['list_organization_members'].return_value=[]
     if state=='busy':e.app.state.meeting_guards[31]='other-owner'
     with pytest.raises(HTTPException) as error:await e.invoke()
     expected=409 if state in ('processed','busy') else 422
@@ -155,7 +155,7 @@ async def test_transcript_admission_rejects_before_association(monkeypatch,tmp_p
     if state=='busy':assert error.value.detail=='Transcript retrieval is already in progress.'
     assert not e.called('associate_zoom_meeting_session') and not list(e.path.iterdir())
     assert e.app.state.meeting_guards==({31:'other-owner'} if state=='busy' else {})
-    assert e.app.state.guards=={7:'chat-owner'}
+    assert e.app.state.chat_guards=={7:'chat-owner'}
 
 
 @pytest.mark.zoom(11)
@@ -204,7 +204,7 @@ async def test_transcript_all_eligible_states_replace_one_file_then_commit_ready
     assert e.events.index('associate')<e.events.index('summary')<e.events.index('status:ready')
     assert e.events[-2:]==['commit','lease_exit']
     assert len(e.called('check_zoom_access'))==2 and e.called('lock_organization')
-    assert e.app.state.meeting_guards=={} and e.app.state.guards=={7:'chat-owner'}
+    assert e.app.state.meeting_guards=={} and e.app.state.chat_guards=={7:'chat-owner'}
     assert sorted(p.name for p in e.path.iterdir())==['31.md','32.md']
 
 
@@ -250,7 +250,7 @@ async def test_failure_boundary_preserves_association_and_releases_guard(monkeyp
         assert e.called('set_zoom_transcript_status')[-1].args[-1]=='error'
     if failure=='error-record':
         assert isinstance(error.value,HTTPException) and error.value.status_code==422
-    assert e.app.state.meeting_guards=={} and e.app.state.guards=={7:'chat-owner'}
+    assert e.app.state.meeting_guards=={} and e.app.state.chat_guards=={7:'chat-owner'}
 
 
 @pytest.mark.zoom(12)
@@ -284,7 +284,7 @@ async def test_permission_loss_after_association_does_not_add_final_recheck(monk
     e=Endpoint(monkeypatch,'transcript',tmp_path)
     original=e.dependencies['load_zoom_meeting_summary'].side_effect
     async def summary(*args):
-        e.dependencies['list_member_positions'].side_effect=AssertionError('No permission recheck after association')
+        e.dependencies['list_organization_members'].side_effect=AssertionError('No permission recheck after association')
         return await original(*args)
     e.dependencies['load_zoom_meeting_summary'].side_effect=summary
     assert (await e.invoke()).status_code==204
@@ -393,7 +393,7 @@ async def test_changed_connection_host_before_summary_fetch_is_rejected(monkeypa
 async def test_association_rechecks_local_state_after_provider_verification(monkeypatch,tmp_path,change):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
     if change=='demoted':
-        e.dependencies['list_member_positions'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
+        e.dependencies['list_organization_members'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
     else:
         e.dependencies['load_zoom_meeting'].side_effect=[e.row,None if change=='deleted' else e.row|{'summary_status':'ready'}]
     with pytest.raises(HTTPException) as error:await e.invoke()

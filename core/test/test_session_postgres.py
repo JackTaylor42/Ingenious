@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from session_support import digest, freeze, function, load
+from session_support import digest, freeze, function, load, request
 from support import asgi_call, built, events_from_wire, native_graph
 from test_postgres import postgres, second_user
 
@@ -17,7 +17,7 @@ pytestmark = [pytest.mark.database, pytest.mark.integration]
 async def sessions(postgres):
     p = postgres
     module = load('utils.db.sessions')
-    for name in ('load_session', 'check_session', 'upsert_session', 'refresh_session', 'delete_session'):
+    for name in ('load_session', 'upsert_session', 'refresh_session', 'delete_session'):
         function(module, name)
     async with p.pool.connection() as connection:
         schema = (await (await connection.execute('SELECT current_schema() AS name')).fetchone())['name']
@@ -31,7 +31,7 @@ async def test_native_session_upsert_refresh_matching_and_cascade(sessions):
     first, replacement, unrelated = (digest(secrets.token_urlsafe(32)) for _ in range(3))
     start = datetime.now(UTC)
     async with p.pool.connection() as c:
-        assert await sql.check_session(c, p.user) is False
+        assert await sql.load_session(c, p.user) is None
         await sql.upsert_session(c, p.user, first, start, start + timedelta(hours=1))
         await sql.upsert_session(c, other, unrelated, start, start + timedelta(hours=1))
         original = await (await c.execute('SELECT * FROM sessions WHERE user_id=%s', (p.user,))).fetchone()
@@ -40,21 +40,19 @@ async def test_native_session_upsert_refresh_matching_and_cascade(sessions):
         await sql.upsert_session(c, p.user, replacement, later, later + timedelta(hours=1))
         current = await (await c.execute('SELECT * FROM sessions WHERE user_id=%s', (p.user,))).fetchone()
         assert current == original | dict(ticket=replacement, start_time=later, end_time=later+timedelta(hours=1))
-        assert await sql.load_session(c, p.user, first) is None
-        assert await sql.load_session(c, other, replacement) is None
-        assert (await sql.load_session(c, p.user, replacement))['end_time'] == current['end_time']
-        await sql.refresh_session(c, p.user, replacement, start + timedelta(hours=2))
-        await sql.refresh_session(c, p.user, replacement, start + timedelta(hours=1))
-        await sql.refresh_session(c, p.user, first, start + timedelta(hours=3))
-        assert await sql.delete_session(c, p.user, first) == 0
+        assert (await sql.load_session(c, p.user))['ticket'] == replacement
+        assert (await sql.load_session(c, other))['ticket'] == unrelated
+        assert (await sql.load_session(c, p.user))['end_time'] == current['end_time']
+        await sql.refresh_session(c, p.user, start + timedelta(hours=2))
+        await sql.refresh_session(c, p.user, start + timedelta(hours=1))
         unchanged = await (await c.execute('SELECT * FROM sessions WHERE user_id=%s', (p.user,))).fetchone()
         assert unchanged == current | dict(end_time=start+timedelta(hours=2))
-        assert await sql.check_session(c, p.user) is True
+        assert await sql.load_session(c, p.user) is not None
         await c.execute('DELETE FROM users WHERE user_id=%s', (p.user,))
-        assert await sql.check_session(c, p.user) is False
-        assert (await sql.load_session(c, other, unrelated))['end_time'] == start + timedelta(hours=1)
-        assert await sql.delete_session(c, other, unrelated) == 1
-        assert await sql.check_session(c, other) is False
+        assert await sql.load_session(c, p.user) is None
+        assert (await sql.load_session(c, other))['end_time'] == start + timedelta(hours=1)
+        assert await sql.delete_session(c, other) == 1
+        assert await sql.load_session(c, other) is None
 
 
 async def test_native_schema_required_password_session_unique_owner_and_foreign_key(sessions):
@@ -90,11 +88,16 @@ async def test_native_expired_deletion_commits_despite_401(sessions, monkeypatch
     async with p.pool.connection() as c:
         await sql.upsert_session(c, p.user, digest(ticket), now-timedelta(hours=1), now)
     with pytest.raises(HTTPException) as raised:
-        await operation(p.pool, p.user, ticket, logout=logout)
+        if logout:
+            await load('handlers.users').handle_logout_user(
+                request({'user_id': p.user, 'args': {}}, pool=p.pool, ticket=ticket)
+            )
+        else:
+            await operation(p.pool, p.user, ticket)
     assert raised.value.status_code == 401
     assert ('already logged out' in raised.value.detail.lower()) is logout
     async with p.pool.connection() as c:
-        assert await sql.check_session(c, p.user) is False
+        assert await sql.load_session(c, p.user) is None
 
 
 async def test_native_replacement_login_waits_for_authenticated_row_then_invalidates_old_ticket(sessions, monkeypatch):
@@ -107,8 +110,8 @@ async def test_native_replacement_login_waits_for_authenticated_row_then_invalid
         await sql.upsert_session(c, p.user, digest(old), now, now+timedelta(hours=1))
     locked, release = asyncio.Event(), asyncio.Event()
     original = sql.load_session
-    async def held(connection, user_id, ticket):
-        row = await original(connection, user_id, ticket)
+    async def held(connection, user_id):
+        row = await original(connection, user_id)
         locked.set()
         await release.wait()
         return row
@@ -136,7 +139,7 @@ async def test_native_replacement_login_waits_for_authenticated_row_then_invalid
         await validate(p.pool, p.user, old)
     assert raised.value.status_code == 401
     async with p.pool.connection() as c:
-        assert await sql.load_session(c, p.user, digest(new)) is not None
+        assert await sql.load_session(c, p.user) is not None
 
 
 @pytest.fixture
@@ -146,7 +149,7 @@ async def account_app(postgres, monkeypatch):
     for name in ('handle_create_user', 'handle_login_user', 'handle_logout_user'):
         function(users, name)
     monkeypatch.setattr(main.app.state, 'pool', p.pool, raising=False)
-    monkeypatch.setattr(main.app.state, 'guards', {}, raising=False)
+    monkeypatch.setattr(main.app.state, 'chat_guards', {}, raising=False)
     name, password = secrets.token_hex(10), secrets.token_hex(8)
     async def call(path, body, ticket=None):
         # Real scrypt work can exceed the stream harness's short deadline on the test host.
@@ -167,7 +170,7 @@ async def test_native_account_http_lifecycle_and_failed_endpoint_still_refreshes
     sql = load('utils.db.sessions')
     body = {'user_id':a.user_id, 'args':{}}
     async with a.p.pool.connection() as c:
-        assert await sql.check_session(c, a.user_id) is False
+        assert await sql.load_session(c, a.user_id) is None
     status, first = await a.call('/users/login', {'args':dict(user_name=a.name.upper(), password=a.password)})
     assert status == 200 and set(first) == {'user_id', 'ticket', 'end_time'}
     async with a.p.pool.connection() as c:
@@ -192,7 +195,7 @@ async def test_native_account_http_lifecycle_and_failed_endpoint_still_refreshes
     assert (await a.call('/users/logout', body, first['ticket']))[0] == 401
     assert (await a.call('/users/logout', body | {'args':{'unexpected':True}}, second['ticket']))[0] == 422
     async with a.p.pool.connection() as c:
-        assert await sql.load_session(c, a.user_id, digest(second['ticket'])) is not None
+        assert await sql.load_session(c, a.user_id) is not None
     assert await a.call('/users/logout', body, second['ticket']) == (204, None)
     status, missing = await a.call('/users/logout', body, second['ticket'])
     assert status == 401 and 'already logged out' in missing['detail'].lower()
@@ -238,5 +241,5 @@ async def test_native_admitted_chat_finishes_after_logout(account_app, monkeypat
     if isinstance(frames, BaseException):
         raise frames
     assert frames[0]['status'] == 200 and events_from_wire(frames)[-1] == ('done', '{"error": false}')
-    assert a.main.app.state.guards == {}
+    assert a.main.app.state.chat_guards == {}
 

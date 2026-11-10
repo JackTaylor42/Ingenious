@@ -7,10 +7,10 @@ from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 from utils.verify.verify import parse_api_request
 from utils.db.organizations import lock_organization
-from utils.db.members import list_member_positions
+from utils.db.members import list_organization_members
 from utils.db.users import load_people
 from utils.db.tasks import (load_organization_tasks, load_task_history, count_task_history,
-                            insert_task, insert_snapshot, delete_task)
+                            insert_task, insert_manual_snapshot, delete_task)
 from utils.information.access import require_task
 from utils.information.tasks import validate_assignees, visibility_effects, change_task_field
 
@@ -18,7 +18,7 @@ from utils.information.tasks import validate_assignees, visibility_effects, chan
 async def handle_list_tasks(request: Request):
     """Return accessible current tasks grouped by completion and ordered by due date."""
     try:
-        parsed = await parse_api_request(request, 'tasks/list')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -28,7 +28,7 @@ async def handle_list_tasks(request: Request):
             raise HTTPException(422, detail='scope must be all or mine.')
         async with request.app.state.pool.connection() as connection:
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -53,7 +53,7 @@ async def handle_list_tasks(request: Request):
 async def handle_create_task(request: Request):
     """Create task ownership and its initial manual snapshot in one authorized transaction."""
     try:
-        parsed = await parse_api_request(request, 'tasks/create')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -87,7 +87,7 @@ async def handle_create_task(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -97,7 +97,7 @@ async def handle_create_task(request: Request):
             task_id = await insert_task(connection, org_id)
             snapshot = dict(task_name=task_name, status='incomplete', task_visibility=task_visibility,
                             overview=overview, due_date=due_date, to_dos=to_dos, assignees=assignees)
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return JSONResponse(dict(task_id=task_id), status_code=201)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -108,7 +108,7 @@ async def handle_create_task(request: Request):
 async def handle_read_task(request: Request):
     """Return current task details and history count under the latest visibility rule."""
     try:
-        parsed = await parse_api_request(request, 'tasks/read')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -118,7 +118,7 @@ async def handle_read_task(request: Request):
             raise HTTPException(422, detail='task_id must be a supported integer.')
         async with request.app.state.pool.connection() as connection:
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -139,7 +139,7 @@ async def handle_read_task(request: Request):
 async def handle_read_task_history(request: Request):
     """Return all snapshots after checking current task visibility and source-meeting access."""
     try:
-        parsed = await parse_api_request(request, 'tasks/history')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -149,7 +149,7 @@ async def handle_read_task_history(request: Request):
             raise HTTPException(422, detail='task_id must be a supported integer.')
         async with request.app.state.pool.connection() as connection:
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -162,7 +162,7 @@ async def handle_read_task_history(request: Request):
                 entry = dict(task_history_id=snapshot['task_history_id'], recorded_ts=snapshot['task_history_ts'])
                 entry |= {key: snapshot[key] for key in
                           ('task_name', 'task_visibility', 'status', 'overview', 'due_date', 'to_dos')}
-                if snapshot['source_meeting_org_id'] == org_id and (
+                if snapshot['source_meeting_visibility'] is not None and (
                     snapshot['source_meeting_visibility'] == 'all'
                     or actor_position in ('Executive', 'Leader')
                 ):
@@ -183,7 +183,7 @@ async def handle_read_task_history(request: Request):
 async def handle_change_task_overview(request: Request):
     """Append a complete snapshot replacing only the authorized task's overview."""
     try:
-        parsed = await parse_api_request(request, 'tasks/overview')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -197,14 +197,14 @@ async def handle_change_task_overview(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             if actor_position not in ('Executive', 'Leader'):
                 raise HTTPException(422, detail='Executive or Leader authority is required.')
             snapshot = await change_task_field(connection, org_id, task_id, 'overview', overview)
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -215,7 +215,7 @@ async def handle_change_task_overview(request: Request):
 async def handle_change_task_to_dos(request: Request):
     """Append a complete snapshot replacing the ordered to-do descriptions."""
     try:
-        parsed = await parse_api_request(request, 'tasks/to-dos')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -229,14 +229,14 @@ async def handle_change_task_to_dos(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             if actor_position not in ('Executive', 'Leader'):
                 raise HTTPException(422, detail='Executive or Leader authority is required.')
             snapshot = await change_task_field(connection, org_id, task_id, 'to_dos', to_dos)
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -247,7 +247,7 @@ async def handle_change_task_to_dos(request: Request):
 async def handle_change_task_due_date(request: Request):
     """Append a complete snapshot setting or clearing the validated due date."""
     try:
-        parsed = await parse_api_request(request, 'tasks/due-date')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -270,14 +270,14 @@ async def handle_change_task_due_date(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             if actor_position not in ('Executive', 'Leader'):
                 raise HTTPException(422, detail='Executive or Leader authority is required.')
             snapshot = await change_task_field(connection, org_id, task_id, 'due_date', due_date)
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -288,7 +288,7 @@ async def handle_change_task_due_date(request: Request):
 async def handle_change_task_status(request: Request):
     """Append a complete snapshot changing completion status after an authority check."""
     try:
-        parsed = await parse_api_request(request, 'tasks/status')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -302,14 +302,14 @@ async def handle_change_task_status(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             if actor_position not in ('Executive', 'Leader'):
                 raise HTTPException(422, detail='Executive or Leader authority is required.')
             snapshot = await change_task_field(connection, org_id, task_id, 'status', status)
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -320,7 +320,7 @@ async def handle_change_task_status(request: Request):
 async def handle_change_task_visibility(request: Request):
     """Append one snapshot combining visibility changes and ineligible-assignee removal."""
     try:
-        parsed = await parse_api_request(request, 'tasks/visibility')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -334,7 +334,7 @@ async def handle_change_task_visibility(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -346,7 +346,7 @@ async def handle_change_task_visibility(request: Request):
                             ('task_name', 'status', 'task_visibility', 'overview', 'due_date', 'to_dos', 'assignees')}
             snapshot['task_visibility'] = task_visibility
             snapshot['assignees'] = [user_id for user_id in current['assignees'] if user_id not in removed]
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -357,7 +357,7 @@ async def handle_change_task_visibility(request: Request):
 async def handle_change_task_assignees(request: Request):
     """Validate additions and removals against current assignments, then save one snapshot."""
     try:
-        parsed = await parse_api_request(request, 'tasks/assignees')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -378,7 +378,7 @@ async def handle_change_task_assignees(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -396,7 +396,7 @@ async def handle_change_task_assignees(request: Request):
             snapshot = {key: current[key] for key in
                             ('task_name', 'status', 'task_visibility', 'overview', 'due_date', 'to_dos', 'assignees')}
             snapshot['assignees'] = [user_id for user_id in current['assignees'] if user_id not in remove] + assignees
-            await insert_snapshot(connection, task_id, user_id, snapshot)
+            await insert_manual_snapshot(connection, task_id, user_id, snapshot)
         return Response(status_code=204)
     except (PoolTimeout, OperationalError) as error:
         if error.sqlstate is not None and not error.sqlstate.startswith('08'):
@@ -407,7 +407,7 @@ async def handle_change_task_assignees(request: Request):
 async def handle_delete_task(request: Request):
     """Delete an authorized task and its history while preserving source meetings."""
     try:
-        parsed = await parse_api_request(request, 'tasks/delete')
+        parsed = await parse_api_request(request)
         user_id, args = parsed['user_id'], parsed['args']
         org_id = args.get('org_id')
         if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
@@ -418,7 +418,7 @@ async def handle_delete_task(request: Request):
         async with request.app.state.pool.connection() as connection:
             await lock_organization(connection, org_id)
             positions_by_user_id = {row['user_id']: row['position'] for row in
-                                    await list_member_positions(connection, org_id, [user_id])}
+                                    await list_organization_members(connection, org_id, [user_id])}
             actor_position = positions_by_user_id.get(user_id)
             if actor_position is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')

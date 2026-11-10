@@ -27,9 +27,9 @@ async def test_role_target_matrix(route,target,requested,status,monkeypatch):
     actual,body=await endpoint.invoke({'org_id':11,'member_user_id':8,'position':requested})
     assert actual==(status or endpoint.api[4])
     if status:
-        assert set(body)=={'detail'} and not endpoint.named('update_member_role') and not endpoint.named('insert_snapshot')
+        assert set(body)=={'detail'} and not endpoint.named('update_member_role') and not endpoint.named('insert_manual_snapshot')
     else:
-        lookup=endpoint.named('list_member_positions')[0]
+        lookup=endpoint.named('list_organization_members')[0]
         assert set(lookup[2])=={7,8}
         if requested=='Executive':
             if route.endswith('preview'):assert body=={'removed_assignment':[]}
@@ -53,8 +53,8 @@ async def test_demotion_prepares_restricted_changes_before_role_update(monkeypat
     endpoint.overrides['remove_user_assignments']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_user_assignments')==[(endpoint.db,11,8,'executives')]
-    assert endpoint.named('insert_snapshot')==[(endpoint.db,c['task_id'],7,c['snapshot']) for c in changes]
-    assert endpoint.names().index('insert_snapshot')<endpoint.names().index('update_member_role')
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,c['task_id'],7,c['snapshot']) for c in changes]
+    assert endpoint.names().index('insert_manual_snapshot')<endpoint.names().index('update_member_role')
     assert endpoint.named('update_member_role')==[(endpoint.db,11,8,'Member')]
 
 
@@ -65,7 +65,7 @@ async def test_demotion_preview_includes_completed_latest_tasks_and_status(monke
     assert status==200 and body=={'removed_assignment':[{'task_id':21,'task_name':'Task','task_status':'complete','task_visibility':'executives'}]}
     call=next(call for call in endpoint.calls if call[0]=='load_organization_tasks')
     assert call[2].get('assignee_id')==8 and call[2].get('task_visibility')=='executives'
-    assert not {'insert_snapshot','update_member_role','lock_organization'} & set(endpoint.names())
+    assert not {'insert_manual_snapshot','update_member_role','lock_organization'} & set(endpoint.names())
 
 
 @pytest.mark.parametrize('target,status',[(None,422),('Member',204),('Executive',204)])
@@ -78,7 +78,7 @@ async def test_transfer_promotes_only_member_before_changing_leader(target,statu
         assert endpoint.named('update_member_role')==[(endpoint.db,11,8,'Executive')]
         assert endpoint.names().index('update_member_role')<endpoint.names().index('update_organization_leader')
     else:assert not endpoint.named('update_member_role')
-    assert not endpoint.named('remove_user_assignments') and not endpoint.named('insert_snapshot')
+    assert not endpoint.named('remove_user_assignments') and not endpoint.named('insert_manual_snapshot')
 
 
 async def test_self_transfer_is_conflict(monkeypatch):
@@ -105,13 +105,13 @@ async def test_departure_records_all_cleanup_with_actor_as_editor(route,departin
     endpoint.overrides['remove_membership']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_membership')==[(endpoint.db,11,departing)]
-    assert endpoint.named('insert_snapshot')==[(endpoint.db,21,7,changes[0]['snapshot'])]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,changes[0]['snapshot'])]
     assert not endpoint.named('delete_user')
 
 
 @pytest.mark.parametrize('route,failure',[
- ('organizations/member-role','insert_snapshot'),('organizations/member-role','update_member_role'),
- ('organizations/transfer-leadership','update_organization_leader'),('organizations/remove-member','insert_snapshot'),
+ ('organizations/member-role','insert_manual_snapshot'),('organizations/member-role','update_member_role'),
+ ('organizations/transfer-leadership','update_organization_leader'),('organizations/remove-member','insert_manual_snapshot'),
  ('organizations/leave','remove_membership')])
 async def test_membership_action_failure_rolls_back(route,failure,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.positions[8]='Member' if 'remove-member' in route else 'Executive'

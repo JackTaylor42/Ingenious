@@ -91,17 +91,17 @@ class Endpoint:
         self.app = FastAPI()
         self.app.state.pool = self.db
         self.app.state.runners = [{'model': 'configured-test-model'}]
-        self.app.state.guards = {7: 'unrelated-chat'}
+        self.app.state.chat_guards = {7: 'unrelated-chat'}
         self.app.state.meeting_guards = {}
         self.app.add_api_route('/meetings/summary', handler, methods=['POST'], status_code=204)
 
-        async def parse(request, operation):
-            assert operation == 'meetings/summary'
+        async def parse(request):
+            operation = 'meetings/summary'
             request.state.request_id = 'summary-request'
             self.calls.append(('parse_api_request', (operation,), {}))
             return await request.json()
         patch_dependency(monkeypatch, self.module, 'parse_api_request', parse)
-        for name in ('load_zoom_meeting', 'list_member_positions', 'list_organization_members',
+        for name in ('load_zoom_meeting', 'list_organization_members',
                      'insert_task', 'insert_meeting_snapshot', 'set_meeting_summary_status',
                      'set_zoom_transcript_status'):
             patch_dependency(monkeypatch, self.module, name, AsyncMock(side_effect=self.operation(name)), required=False)
@@ -115,9 +115,9 @@ class Endpoint:
                 raise self.errors[name]
             if name == 'load_zoom_meeting':
                 return deepcopy(self.meeting)
-            if name == 'list_member_positions':
-                return [] if self.role is None else [dict(user_id=7, position=self.role)]
             if name == 'list_organization_members':
+                if len(args) > 2:
+                    return [] if self.role is None else [dict(user_id=7, position=self.role)]
                 return deepcopy(self.current_roster if self.current_roster is not None
                                 and len(self.named(name)) > 1 else self.roster)
             if name == 'insert_task':

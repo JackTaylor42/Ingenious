@@ -31,7 +31,7 @@ async def test_each_handler_success_shape_and_connection_boundary(item,monkeypat
     existing_mutation=item[3] in MUTATIONS-{'organizations/register','tasks/create','users/delete'}
     if existing_mutation or item[3]=='tasks/create':
         assert names.index('lock_organization')<min(names.index(name) for name in
-          ('list_member_positions','get_organization') if name in names)
+          ('list_organization_members','get_organization') if name in names)
     else:assert 'lock_organization' not in names
     for name,args,_ in endpoint.calls:
         if name not in {'parse_api_request','load_meeting_summary','filter_not_applied'}:
@@ -87,7 +87,7 @@ async def test_actor_permission_matrix(item,role,monkeypatch):
     assert status==expected
     if status>=400:
         assert set(body)=={'detail'} and isinstance(body['detail'],str)
-        assert not set(endpoint.names()) & {'insert_snapshot','insert_task','update_member_role','update_organization_leader',
+        assert not set(endpoint.names()) & {'insert_manual_snapshot','insert_task','update_member_role','update_organization_leader',
           'delete_membership','remove_membership','delete_organization','delete_task','delete_meeting','set_meeting_visibility'}
         if route.startswith(('tasks/','meetings/')) and (role is None):assert body['detail']=='Requested item is unavailable.'
 
@@ -133,12 +133,12 @@ async def test_database_unavailability_is_controlled_503(item,boundary,failure,m
     else:
         first={'organizations/list':'list_user_organizations','organizations/search':'find_organization',
                'organizations/register':'insert_organization','organizations/add-member':'get_organization',
-               'users/delete':'list_user_led_organizations'}.get(item[3],'list_member_positions')
+               'users/delete':'list_user_led_organizations'}.get(item[3],'list_organization_members')
         endpoint.errors[first]=error
     status,body=await endpoint.invoke()
     assert status==503 and set(body)=={'detail'} and isinstance(body['detail'],str) and body['detail']
     assert 'synthetic private database detail' not in body['detail']
-    if item[3]=='users/delete':assert endpoint.app.state.guards=={}
+    if item[3]=='users/delete':assert endpoint.app.state.chat_guards=={}
 
 
 @pytest.mark.parametrize('item',ALL)
@@ -163,8 +163,8 @@ async def test_cancellation_inside_action_is_not_http_error(item,boundary,monkey
     else:
         first={'organizations/list':'list_user_organizations','organizations/search':'find_organization',
                'organizations/register':'insert_organization','organizations/add-member':'get_organization',
-               'users/delete':'list_user_led_organizations'}.get(item[3],'list_member_positions')
+               'users/delete':'list_user_led_organizations'}.get(item[3],'list_organization_members')
         endpoint.errors[first]=error
     with pytest.raises(asyncio.CancelledError):await endpoint.invoke()
     assert endpoint.db.released
-    if item[3]=='users/delete':assert endpoint.app.state.guards=={}
+    if item[3]=='users/delete':assert endpoint.app.state.chat_guards=={}

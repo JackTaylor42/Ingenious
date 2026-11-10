@@ -1,4 +1,6 @@
 import asyncio
+import logging
+from uuid import UUID
 import secrets
 from datetime import timedelta
 from types import SimpleNamespace
@@ -37,14 +39,15 @@ def account(monkeypatch):
         offloads.append(operation)
         return operation(*values)
     monkeypatch.setattr(module.asyncio, 'to_thread', offload)
-    return SimpleNamespace(module=module, db=db, args=args, calls=calls,
-                           incoming=request({'args': args}, pool=db), offloads=offloads)
+    incoming = request({'args': args}, pool=db)
+    incoming.json = AsyncMock(return_value={'args': args})
+    return SimpleNamespace(module=module, db=db, args=args, calls=calls, incoming=incoming, offloads=offloads)
 
 
 async def test_create_normalizes_names_hashes_off_loop_and_commits_without_login(account):
     a = account
     assert await a.module.handle_create_user(a.incoming) == {'user_id': 7}
-    a.calls['parse_api_request'].assert_awaited_once_with(a.incoming, 'users/create')
+    a.calls['parse_api_request'].assert_not_awaited()
     a.calls['hash_password'].assert_called_once_with(a.args['password'])
     a.calls['insert_user'].assert_awaited_once_with(a.db, 'mixed', 'first', 'last', password_hash(), NOW)
     assert a.offloads == [a.calls['hash_password']] and a.db.committed and a.db.released
@@ -96,7 +99,7 @@ async def test_login_returns_ticket_only_after_upsert_commits(account, monkeypat
     generation = Mock(return_value=ticket)
     monkeypatch.setattr(a.module.secrets, 'token_urlsafe', generation)
     result = await a.module.handle_login_user(a.incoming)
-    a.calls['parse_api_request'].assert_awaited_once_with(a.incoming, 'users/login')
+    a.calls['parse_api_request'].assert_not_awaited()
     a.calls['load_user_login'].assert_awaited_once_with(a.db, 'mixed')
     a.calls['verify_password'].assert_called_once_with(a.args['password'], password_hash())
     a.calls['upsert_session'].assert_awaited_once_with(a.db, 7, digest(ticket), NOW, NOW + timedelta(hours=1))
@@ -123,13 +126,51 @@ async def test_invalid_login_is_401_without_creating_or_replacing_session(accoun
         a.calls['verify_password'].assert_not_called()
 
 
-async def test_logout_delegates_once_and_returns_empty_204(account):
+@pytest.mark.parametrize('state', ['valid', 'expired', 'missing', 'mismatch'])
+async def test_logout_checks_and_deletes_only_matching_ticket(account, monkeypatch, state):
     a = account
-    a.calls['parse_api_request'].return_value = {'user_id': 7, 'args': {}}
-    response = await a.module.handle_logout_user(a.incoming)
-    assert response.status_code == 204 and response.body == b''
-    a.calls['parse_api_request'].assert_awaited_once_with(a.incoming, 'users/logout')
-    assert not a.db.events
+    ticket = secrets.token_urlsafe(32)
+    row = None if state == 'missing' else dict(
+        ticket=digest('other') if state == 'mismatch' else digest(ticket),
+        end_time=NOW + timedelta(seconds=-1 if state == 'expired' else 1),
+    )
+    lookup, delete = AsyncMock(return_value=row), AsyncMock(return_value=1)
+    monkeypatch.setattr(a.module, 'load_session', lookup)
+    monkeypatch.setattr(a.module, 'delete_session', delete)
+    incoming = request({'user_id': 7, 'args': {}}, pool=a.db, ticket=ticket)
+    if state == 'valid':
+        response = await a.module.handle_logout_user(incoming)
+        assert response.status_code == 204 and response.body == b''
+    else:
+        with pytest.raises(HTTPException) as raised:
+            await a.module.handle_logout_user(incoming)
+        assert raised.value.status_code == 401
+        assert raised.value.detail == ('Session ticket is incorrect or replaced.' if state == 'mismatch'
+                                       else 'User is already logged out.')
+    lookup.assert_awaited_once_with(a.db, 7)
+    a.calls['parse_api_request'].assert_not_awaited()
+    if state in {'valid', 'expired'}:
+        delete.assert_awaited_once_with(a.db, 7)
+        assert a.db.committed and 'rollback' not in a.db.events
+    else:
+        delete.assert_not_awaited()
+
+
+@pytest.mark.parametrize('body,authorization,status', [
+    (b'{', '', 400), ([], '', 422),
+    ({'user_id': True, 'args': {}}, '', 422),
+    ({'user_id': 2**31, 'args': {}}, '', 422),
+    ({'user_id': 7, 'args': []}, '', 422),
+    ({'user_id': 7, 'args': {'unexpected': True}}, 'Bearer sample', 422),
+    ({'user_id': 7, 'args': {}}, '', 401),
+    ({'user_id': 7, 'args': {}}, 'Basic sample', 401),
+])
+async def test_logout_input_rejected_before_database(account, body, authorization, status):
+    with pytest.raises(HTTPException) as raised:
+        await account.module.handle_logout_user(request(body, pool=account.db, authorization=authorization))
+    assert raised.value.status_code == status and not account.db.events
+    if status == 401:
+        assert raised.value.detail == 'User is already logged out.'
 
 
 @pytest.mark.parametrize('handler', ['handle_create_user', 'handle_login_user', 'handle_logout_user'])
@@ -139,7 +180,7 @@ async def test_handlers_preserve_parser_errors_and_control_database_unavailabili
     error = {'http': HTTPException(401, detail='Controlled rejection.'),
              'database': OperationalError('synthetic connection failure'), 'pool': PoolTimeout('synthetic pool failure'),
              'unexpected': RuntimeError('synthetic parser failure'), 'cancel': asyncio.CancelledError()}[failure]
-    a.calls['parse_api_request'].side_effect = error
+    a.incoming.json.side_effect = error
     if failure in {'database', 'pool'}:
         with pytest.raises(HTTPException) as raised:
             await getattr(a.module, handler)(a.incoming)
@@ -200,7 +241,7 @@ async def test_handler_parser_non_connection_operational_error_propagates(accoun
     class Failure(OperationalError):
         sqlstate = '40001'
     error = Failure('synthetic non-connection failure')
-    a.calls['parse_api_request'].side_effect = error
+    a.incoming.json.side_effect = error
     with pytest.raises(Failure) as raised:
         await getattr(a.module, handler)(a.incoming)
     assert raised.value is error and not a.db.events
@@ -250,3 +291,76 @@ def test_account_routes_registered_explicitly_once(route, handler, status):
     matches = [item for item in main.app.routes if getattr(item, 'path', None) == '/users/' + route]
     assert len(matches) == 1 and matches[0].endpoint is endpoint
     assert matches[0].methods == {'POST'} and matches[0].status_code == status
+
+
+@pytest.fixture
+def public_account(account):
+    async def invoke(incoming, api):
+        incoming.scope['app'] = account.incoming.app
+        return await getattr(account.module, 'handle_create_user' if api == 'users/create' else 'handle_login_user')(incoming)
+    return invoke, account.calls['parse_api_request']
+
+@pytest.mark.parametrize('api', ['users/create', 'users/login'])
+@pytest.mark.parametrize('length', [8, 20])
+async def test_public_handler_accepts_boundaries_without_identity_or_ticket(public_account, api, length, caplog):
+    parse, validation = public_account
+    password = secrets.token_hex(10)[:length]
+    args = dict(user_name='', password=password, first_name='', last_name='')
+    incoming = request({'args': args, 'user_id': {'untrusted': True}})
+    with caplog.at_level(logging.INFO):
+        await parse(incoming, api)
+    validation.assert_not_awaited()
+    assert UUID(incoming.state.request_id)
+    assert password not in caplog.text
+    records = [record for record in caplog.records if getattr(record, 'operation', None) == api]
+    assert len(records) == 1 and not hasattr(records[0], 'user_id')
+
+
+@pytest.mark.parametrize('api', ['users/create', 'users/login'])
+@pytest.mark.parametrize('field,value', [
+    ('password', None), ('password', 12345678), ('password', True), ('password', []), ('password', {}),
+    ('password', 'short'), ('password', 'x' * 21),
+    *[('password', 'x' * 8 + character) for character in [' ', '\t', '\n', '\r', '\u00a0', '\u2003']],
+    ('password', 'x' * 8 + '\ud800'),
+    ('user_name', None), ('user_name', 7), ('user_name', True), ('user_name', []), ('user_name', {}),
+    ('user_name', 'x' * 31), ('user_name', '\u0130' * 16),
+])
+async def test_public_handler_rejects_bad_credentials_without_authentication(public_account, api, field, value):
+    parse, validation = public_account
+    args = dict(user_name='account', password=secrets.token_hex(8)) | {field: value}
+    with pytest.raises(HTTPException) as raised:
+        await parse(request({'args': args}), api)
+    assert raised.value.status_code == 422 and isinstance(raised.value.detail, str)
+    validation.assert_not_awaited()
+
+
+@pytest.mark.parametrize('api', ['users/create', 'users/login'])
+@pytest.mark.parametrize('field', ['user_name', 'password'])
+async def test_public_handler_rejects_missing_credentials(public_account, api, field):
+    parse, validation = public_account
+    args = dict(user_name='account', password=secrets.token_hex(8))
+    args.pop(field)
+    with pytest.raises(HTTPException) as raised:
+        await parse(request({'args': args}), api)
+    assert raised.value.status_code == 422
+    validation.assert_not_awaited()
+
+
+@pytest.mark.parametrize('api', ['users/create', 'users/login'])
+@pytest.mark.parametrize('body,status', [(b'{', 400), (b'\xff', 400), (None, 422), ([], 422),
+                                        ({}, 422), ({'args':None}, 422), ({'args':[]}, 422)])
+async def test_public_handler_rejects_malformed_body_and_args_without_database(public_account, api, body, status):
+    parse, validation = public_account
+    incoming = request(body)
+    with pytest.raises(HTTPException) as raised:
+        await parse(incoming, api)
+    assert raised.value.status_code == status and UUID(incoming.state.request_id)
+    validation.assert_not_awaited()
+
+
+@pytest.mark.parametrize('name', ['', 'x' * 30, '\u0130' * 15])
+async def test_public_username_limit_applies_after_lowercasing(public_account, name):
+    parse, validation = public_account
+    args = dict(user_name=name, password=secrets.token_hex(8))
+    await parse(request({'args': args}), 'users/login')
+    validation.assert_not_awaited()
