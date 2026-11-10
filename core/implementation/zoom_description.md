@@ -22,7 +22,7 @@ The decisions to leave features out appear together at the end of this file.
 | Refresh token | Allows the backend to obtain a replacement token pair. |
 | State | A random value the iOS app remembers and checks when authorization returns, so it can recognize the attempt it started. |
 | Callback URL | The HTTPS return address Zoom sends the browser to after authorization. Also called the redirect URL. |
-| Zoom number | The number users recognize from the invitation. It is the PMI when that field is present; otherwise it is the API meeting ID. |
+| Zoom number | The non-PMI meeting number from the invitation and Zoom meeting response. |
 | Personal Meeting ID, or PMI | The number of a reusable personal Zoom room. Different scheduled appointments can use the same PMI. |
 | API meeting ID | The id returned by Zoom for a scheduled meeting. It can differ from PMI. |
 | Occurrence ID | Identifies a scheduled occurrence within a fixed-time recurring series. It is an opaque string; the backend preserves it as supplied by Zoom. |
@@ -173,11 +173,9 @@ The profile endpoint /users/me uses a separate rule: HTTP 401 with integer code 
 
 The frontend sends its application Bearer ticket, Ingenious user_id, and an args object containing zoom_number. Session authentication and refresh commit before endpoint work. The caller must also have a usable Zoom connection.
 
-The backend checks Zoom access, then reads every page of the connected user's scheduled-meeting list through /users/me/meetings with type=scheduled. We rely on that endpoint's stated behavior of listing the user's hosted scheduled meetings; the check API does not add a separate host-ID comparison.
+The backend checks Zoom access and retrieves /meetings/{zoom_number} directly. It verifies the connected host and meeting number, allows scheduled types 2 and 8, and rejects settings.use_pmi. No top-level PMI checks or scheduled-list pagination are used.
 
-For each listed entry, the number used for matching is its PMI when that field is present. Otherwise it is the entry's API id. This accepts the number the user recognizes from the invitation. A PMI-based entry is matched by PMI rather than additionally by its API ID.
-
-For fixed-time recurring series that match the number, expand each distinct series once to read its scheduled occurrences. Failure of a required expansion fails the whole check; do not return an incomplete list as success. It returns only available future occurrences with concrete scheduled start times. Ordinary scheduled entries use their scheduled start time and have a null occurrence ID. Both paths require a future scheduled time; a list filter called upcoming is insufficient by itself because Zoom can include live meetings in that list.
+A one-time meeting uses its future start_time with a null occurrence ID. A fixed-time recurring meeting uses its returned occurrences and offers only available future entries with nonempty occurrence IDs. No second series-expansion request is needed.
 
 The successful response is HTTP 200 with a meetings collection. Each candidate includes:
 
@@ -185,8 +183,7 @@ The successful response is HTTP 200 with a meetings collection. Each candidate i
 | --- | --- |
 | Zoom title | Helps the user identify the meeting; it is not the title we later save for display. |
 | Scheduled start time | Lets the user choose the intended appointment or occurrence. |
-| zoom_number | The recognizable invitation number, using PMI when present. |
-| api_meeting_id | The API id needed to retrieve and verify the selected scheduled entry. |
+| zoom_number | The non-PMI Zoom meeting number used for direct lookup. |
 | Nullable occurrence_id | Selects a scheduled occurrence within a fixed-time recurring series. |
 
 Candidates are ordered by scheduled start time. More than one matching candidate is a normal successful check result. An absent or unavailable match returns a controlled HTTP 422.
@@ -203,12 +200,11 @@ The frontend sends the usual Ingenious user_id and these arguments:
 | meeting_visibility | Required choice of all or executives. |
 | title | User-defined title to store and display in Ingenious. |
 | zoom_number | Invitation number selected through check. |
-| api_meeting_id | Zoom API id of the selected scheduled entry. |
 | Optional occurrence_id | Selected recurring occurrence; ordinary non-recurring entries use no occurrence ID. |
 
 The caller must currently be an Executive or Leader in the chosen organization. The connected Zoom user must be the meeting host. This endpoint compares the returned host_id with the connected Zoom user ID because a direct meeting lookup does not inherit the check endpoint's host-specific list selection.
 
-The backend checks Zoom access and retrieves the selected meeting directly by api_meeting_id. When occurrence_id is provided, it includes that identifier in Zoom's supported occurrence query parameter. It uses the returned meeting to verify that the supplied zoom_number belongs to the same selected meeting, using PMI when present and API id otherwise.
+The backend checks Zoom access and retrieves the selected meeting directly by zoom_number. PMI meetings are rejected through settings.use_pmi. When occurrence_id is provided, it includes that identifier in Zoom's supported occurrence query parameter. It verifies that the returned meeting number and connected host match the selection.
 
 When occurrence_id is supplied, a successful occurrence-specific lookup accepts the selection. Verify the returned meeting ID, host, and invitation number; do not require Zoom to echo the occurrence ID or array. Use the selected response's top-level scheduled start_time. An occurrence-specific HTTP 400 or 404 becomes 422 with Zoom meeting is unavailable.; do not inspect numeric Zoom codes or message text.
 
@@ -226,21 +222,20 @@ The organization row is locked before final database permission and duplicate ch
 | --- | --- |
 | meeting_id | Our database identity for one registered meeting record. |
 | zoom_number | Number returned for normal meeting display and recognized from invitations. |
-| api_meeting_id | Zoom's scheduled meeting identity used in later Zoom API verification calls. |
 | occurrence_id | Optional identity of the selected scheduled recurring occurrence. |
 | meeting_zoom_uuid | Identity of the actual session; initially null when registered in advance. |
 
-For an ordinary scheduled meeting using an automatically generated number, zoom_number and api_meeting_id have the same value. For a scheduled PMI appointment, zoom_number is the reusable PMI while api_meeting_id identifies that scheduled entry. Fixed-time recurring entries share an API meeting ID and are distinguished by occurrence ID.
+Only non-PMI scheduled meetings are supported. zoom_number is the Zoom meeting identity; fixed-time recurring entries share it and are distinguished by occurrence_id. No api_meeting_id field is accepted, returned, or stored.
 
 Both meeting numbers and API meeting IDs are whole numbers large enough for Zoom's 64-bit identifiers. Occurrence IDs remain strings rather than being interpreted as dates or numbers.
 
 The registration stores the owning organization, historical registrant, user-defined title, selected Zoom identifiers, current join URL, and scheduled time. The actual start time and meeting UUID begin empty, and has_happened begins false. Transcript and summary states begin pending.
 
-Within one organization, at most one row for a given zoom_number may have has_happened false. Enforce that rule in the database for pending rows, with an API duplicate check returning HTTP 409. It applies to ordinary meetings, recurring series, and PMI appointments alike. Registration sets has_happened false; completing or deleting the row allows a later registration of the same number in that organization.
+Within one organization, at most one row for a given zoom_number may have has_happened false. Enforce that rule in the database for pending rows, with an API duplicate check returning HTTP 409. It applies to supported one-time and recurring meetings; PMI appointments are excluded. Registration sets has_happened false; completing or deleting the row allows a later registration of the same number in that organization.
 
 Different organizations may each register the same Zoom number while their meetings are pending. They have distinct internal meeting IDs and may select the same or different scheduled entries or occurrences. Do not enforce pending uniqueness globally across organizations or separately by Ingenious user or Zoom host.
 
-This pending org_id and zoom_number rule replaces the earlier org_id, api_meeting_id, and nullable occurrence_id duplicate rule. API meeting and occurrence IDs remain stored for registration verification. The manual APIs use a frontend-selected actual session UUID and verify its Zoom number and connected host before associating the selected meeting.
+This pending org_id and zoom_number rule replaces the earlier org_id, api_meeting_id, and nullable occurrence_id duplicate rule. The Zoom number and optional occurrence ID are stored for registration verification. The manual APIs use a frontend-selected actual session UUID and verify its Zoom number and connected host before associating the selected meeting.
 
 One actual UUID may belong to at most one internal meeting in each organization. Reject selecting it for another meeting in that organization, even if the first meeting's transcript retrieval failed. The selected meeting may retry its own UUID. Replacing or deleting an association releases its previous UUID for that organization.
 
@@ -379,7 +374,7 @@ The backend fills names from the validated roster. Store user_id, user_name, fir
 
 ### Final summary, database transaction, and completion
 
-Save the final JSON to SUMMARY_DIRECTORY/{meeting_id}.json, resolving relative configuration under core/. It contains only topics, decisions, people_mentioned, and not_applied. Topics and decisions are string lists; people_mentioned is a list of stored person objects. Each not_applied entry uses the /meetings/read task shape: task_id null, task_history_id null, nonblank task_name, status incomplete, nullable due_date, and assignees as stored person objects. Do not save created tasks, overview/to_dos for skipped display entries, generic diagnostics, or error_reason in this final file. The proposed full tasks exist in the temporary submission; applicable tasks and their histories are persisted in the database.
+Save the final JSON to SUMMARY_DIRECTORY/{meeting_id}.json, resolving relative configuration under core/. It contains only topics, decisions, people_mentioned, and not_applied. Topics and decisions are string lists; people_mentioned is a list of stored person objects. Each not_applied entry contains only nonblank task_name, nullable due_date, and assignees as stored person objects. Do not save created tasks, overview/to_dos for skipped display entries, generic diagnostics, or error_reason in this final file. The proposed full tasks exist in the temporary submission; applicable tasks and their histories are persisted in the database.
 
 After validation, start one database transaction. Insert all applicable task ownership rows and initial histories. Each ownership row uses the meeting's org_id. Each history supplies the source meeting_id, editor null, initial incomplete status, inherited meeting visibility, and the complete task fields. Let the existing database defaults allocate IDs and the history insertion timestamp. Save the final summary JSON, then set summary_status ready and commit. A successful zero-task result, including all tasks skipped for visibility, is still ready.
 
@@ -387,7 +382,7 @@ On extraction, validation, or saving failure after the transcript is available, 
 
 ### Meeting reads and visibility-skipped tasks
 
-The /meetings/read change removes error_reason, returns people_mentioned as stored person objects, and returns not_applied with the task-entry shape and null task/history IDs. not_applied means only tasks skipped for visibility; it is not a list of general processing errors or omitted material. Meeting access still uses current membership and meeting visibility. The stored people and skipped-task names are returned without additional person lookups.
+The /meetings/read change removes error_reason, returns people_mentioned as stored person objects, and returns not_applied with only task_name, due_date, and assignees. not_applied means only tasks skipped for visibility; it is not a list of general processing errors or omitted material. Meeting access still uses current membership and meeting visibility. The stored people and skipped-task names are returned without additional person lookups.
 
 Created tasks are not stored in the final JSON. Continue reading their latest database snapshots, filtering current task visibility, and calculating existing accessible creation/update counts. Include current assignee person objects in the existing task query instead of fetching names once per task. Changes made after extraction remain visible in /meetings/read. Topics, decisions, and people_mentioned retain generated order. Sort not_applied by task_name ascending, retaining submission order for ties; person arrays use the existing shared person ordering when stored. Empty available lists stay empty; missing/malformed individual summary fields are null, and missing/unreadable/invalid-root final files yield four null summary fields without a meeting-read status mutation.
 
@@ -449,7 +444,9 @@ Expected Zoom failures are translated to the approved fixed messages before shar
 | Unknown Ingenious user | 422 | User not found. |
 | Invalid registration arguments, insufficient authority, unavailable meeting, ambiguous selection, or required occurrence missing | 422 | Controlled explanation for the failed validation. |
 | Existing pending registration of the same Zoom number in the organization | 409 | Controlled duplicate-registration explanation. |
-| Missing configuration, recognized client/request configuration errors, or unexpected backend failure | 500 | Internal server error. |
+| Missing OAuth configuration | 500 | Name the missing environment variable without its value. |
+| Recognized OAuth client/request errors | 500 | Invalid Zoom client request. |
+| Unexpected backend failure | 500 | Internal server error. |
 | Unrecognized/unusable token or profile response, or token/profile service/transport failure | 502 | Unable to communicate with Zoom. |
 | Meeting-resource service/transport failure or unusable response | 502 | Fixed failed-step explanation from the resource table above. |
 | Zoom timeout | 504 | Zoom request timed out. |
@@ -575,9 +572,9 @@ These state changes also apply when a prior delivery had already marked the tran
 - Decided to not register past meetings, instant meetings, or no-fixed-time rooms through these upcoming-registration APIs.
 - Decided to not return deleted recurring occurrences as selectable candidates.
 - Decided to not add a second explicit host comparison inside check after selecting from the connected host's meeting list.
-- Decided to not match a PMI-based list entry additionally by its API ID when the input is the invitation number.
+- DO NOT add a second API meeting ID; non-PMI meeting numbers identify the scheduled meeting directly.
 - Decided to not assume the user-facing meeting number always equals the API meeting ID.
-- Decided to not exclude every PMI-based meeting; scheduled PMI entries with concrete future times remain supported.
+- DO NOT accept PMI meetings; reject settings.use_pmi even for a scheduled meeting.
 - Decided to not expect every meeting to have an occurrence ID, or use an occurrence ID alone without its parent API meeting ID.
 - Decided to not repeat the user's complete meeting-list lookup in add when a direct selected-meeting lookup can verify the selection.
 - Decided to not allow an omitted occurrence ID when the returned meeting contains the occurrences field, even when only one occurrence remains.
@@ -697,7 +694,7 @@ These state changes also apply when a prior delivery had already marked the tran
 - Decided to not silently remove invalid organization user IDs, keep only the valid tasks after a malformed result, or recover a failed extraction by ignoring tool errors.
 - Decided to not fail the whole meeting or discard other eligible tasks solely because one task has a Member assignee under executives-only visibility; skip that task into not_applied.
 - Decided to not use not_applied for generic errors, omitted material, assignment failures, or task-matching diagnostics; it records only visibility-skipped tasks.
-- Decided to not return diagnostic messages or error_reason; skipped task_id and task_history_id are null.
+- Decided to not return diagnostic messages or error_reason; skipped entries have only task_name, due_date, and assignees.
 - Decided to not trust model-provided display names; fill stored person names from the validated organization roster.
 - Decided to not store created tasks in the final summary JSON or freeze their later assignments; read their latest database snapshots and include current assignee names in that task query.
 - Decided to not look up current names again for stored people_mentioned or skipped-task assignees; retain their generation-time user IDs and names.
@@ -705,7 +702,7 @@ These state changes also apply when a prior delivery had already marked the tran
 - Decided to not require exactly one submission or count/reject repeated successful calls; each call overwrites its meeting-ID file.
 - Decided to not accept a temporary file as success after any tool error or later model failure.
 - Decided to not bind the tool's submitted meeting ID to the requested ID before writing; look for the requested meeting-ID file after model completion.
-- Decided to not add request-specific temporary folders, leftover-file removal at startup, a summary meeting guard, shared transcript/extraction guarding, or additional concurrency safeguards now. Wrong-ID files, stale files, and overlapping-file interference are accepted MVP limitations.
+- DO NOT add request-specific temporary folders or startup file cleanup. Summary generation and transcript retrieval share meeting_guards, preventing overlap for the same meeting.
 - Decided to not clean every file or temporary folder, including files written under a wrong meeting ID; clean only the requested temporary file at the end.
 - Decided to not commit task creations separately, identify generated snapshots as manual edits, or mark summary ready before the final file and all applicable task histories are saved.
 - Decided to not treat zero tasks or all tasks skipped for visibility as a processing error.

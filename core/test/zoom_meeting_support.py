@@ -12,7 +12,7 @@ CONFLICT='Zoom session is already assigned to another meeting in this organizati
 APIS={
     'check':('handle_check_zoom_meeting',{'zoom_number':NUMBER}),
     'add':('handle_add_zoom_meeting',{'org_id':11,'meeting_visibility':'all','title':' User Defined Title ',
-                                   'zoom_number':NUMBER,'api_meeting_id':NUMBER}),
+                                   'zoom_number':NUMBER}),
     'sessions':('handle_zoom_meeting_sessions',{'meeting_id':31}),
     'transcript':('handle_zoom_meeting_transcript',{'meeting_id':31,'uuid':'actual'}),
 }
@@ -52,8 +52,8 @@ class Endpoint:
             'lock_organization':AsyncMock(return_value=None),
             'load_zoom_meeting':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
             'load_zoom_meeting_candidates':AsyncMock(return_value=[{'title':'Zoom title','start_time':NOW,
-                'zoom_number':NUMBER,'api_meeting_id':NUMBER,'occurrence_id':None}]),
-            'load_zoom_registration_meeting':AsyncMock(return_value={'zoom_number':NUMBER,'api_meeting_id':NUMBER,
+                'zoom_number':NUMBER,'occurrence_id':None}]),
+            'load_zoom_registration':AsyncMock(return_value={'zoom_number':NUMBER,
                 'occurrence_id':None,'scheduled_time':NOW,'join_url':'https://example.invalid/fresh'}),
             'insert_zoom_meeting':AsyncMock(return_value=31),
             'load_zoom_past_session':AsyncMock(side_effect=lambda *args:deepcopy(self.verified)),

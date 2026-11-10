@@ -124,7 +124,6 @@ Successful messages have NULL err_msg. Error messages may lack an explanation. J
 | meeting_title | text | No default or declared length limit; empty text allowed |
 | meeting_zoom_uuid | text, nullable | Actual selected Zoom session UUID; not globally unique |
 | meeting_zoom_number | bigint | Recognizable Zoom number, including PMI when used |
-| api_meeting_id | bigint | Required Zoom scheduled-entry identifier |
 | zoom_occurrence_id | text, nullable | Selected scheduled recurring occurrence; preserve as a string |
 | meeting_zoom_link | text | Not unique |
 | scheduled_time | timestamptz | Supplied explicitly |

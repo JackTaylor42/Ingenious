@@ -11,8 +11,7 @@ from utils.db.members import list_organization_members
 from utils.db.users import load_people
 from utils.db.tasks import (load_organization_tasks, load_task_history, count_task_history,
                             insert_task, insert_manual_snapshot, delete_task)
-from utils.information.access import require_task
-from utils.information.tasks import validate_assignees, visibility_effects, change_task_field
+from utils.information.tasks import require_task, validate_assignees, visibility_effects, change_task_field
 
 
 async def handle_list_tasks(request: Request):

@@ -13,27 +13,24 @@ NUMBER=98765432101
 
 
 @pytest.mark.zoom(8)
-async def test_pending_schema_nullable_uuid_occurrence_and_required_api_id(postgres):
+async def test_pending_schema_nullable_uuid_and_occurrence(postgres):
     p=postgres;org=await create_organization(p)
-    meeting=await add_meeting(p,org,meeting_zoom_number=NUMBER,api_meeting_id=NUMBER,zoom_occurrence_id='opaque')
+    meeting=await add_meeting(p,org,meeting_zoom_number=NUMBER,zoom_occurrence_id='opaque')
     async with p.pool.connection() as c:
         row=await (await c.execute('SELECT * FROM meetings WHERE meeting_id=%s',(meeting,))).fetchone()
         assert row['meeting_zoom_uuid'] is None and row['actual_time'] is None
-        assert row['zoom_occurrence_id']=='opaque' and row['api_meeting_id']==NUMBER
+        assert row['zoom_occurrence_id']=='opaque' and 'api_meeting_id' not in row
         assert row['transcript_status']==row['summary_status']=='pending'
-        with pytest.raises(psycopg.errors.NotNullViolation):
-            async with c.transaction():
-                await c.execute('UPDATE meetings SET api_meeting_id=NULL WHERE meeting_id=%s',(meeting,))
 
 
 @pytest.mark.zoom(8)
 async def test_pending_uniqueness_is_org_number_not_occurrence_api_or_global(postgres):
     p=postgres;org=await create_organization(p);other=await create_organization(p)
-    first=await add_meeting(p,org,meeting_zoom_number=NUMBER,api_meeting_id=1,zoom_occurrence_id='one')
+    first=await add_meeting(p,org,meeting_zoom_number=NUMBER,zoom_occurrence_id='one')
     with pytest.raises(psycopg.errors.UniqueViolation) as error:
-        await add_meeting(p,org,meeting_zoom_number=NUMBER,api_meeting_id=2,zoom_occurrence_id='two')
+        await add_meeting(p,org,meeting_zoom_number=NUMBER,zoom_occurrence_id='two')
     assert error.value.diag.constraint_name=='meetings_pending_org_zoom_number_unique'
-    cross=await add_meeting(p,other,meeting_zoom_number=NUMBER,api_meeting_id=3)
+    cross=await add_meeting(p,other,meeting_zoom_number=NUMBER)
     async with p.pool.connection() as c:
         await c.execute('UPDATE meetings SET actual_time=%s,meeting_zoom_uuid=%s WHERE meeting_id=%s',(NOW,'actual',first))
         await c.execute('UPDATE meetings SET actual_time=%s,meeting_zoom_uuid=%s WHERE meeting_id=%s',(NOW,'actual',cross))
@@ -51,11 +48,11 @@ async def test_native_registration_insert_and_load_round_trip_preserve_user_titl
     insert=function(module,'insert_zoom_meeting');read=function(module,'load_zoom_meeting')
     p=postgres;org=await create_organization(p)
     async with p.pool.connection() as c:
-        result=await insert(c,org,p.user,'User Defined Title','executives',NUMBER,12345678901,'opaque',NOW,'https://example.invalid/fresh')
+        result=await insert(c,org,p.user,'User Defined Title','executives',NUMBER,'opaque',NOW,'https://example.invalid/fresh')
         row=await read(c,result)
         assert row['org_id']==org and row['user_id']==p.user
         assert row['meeting_title']=='User Defined Title' and row['meeting_visibility']=='executives'
-        assert row['meeting_zoom_number']==NUMBER and row['api_meeting_id']==12345678901
+        assert row['meeting_zoom_number']==NUMBER
         assert row['zoom_occurrence_id']=='opaque' and row['meeting_zoom_uuid'] is None
         assert row['scheduled_time']==NOW and row['actual_time'] is None
         assert row['meeting_zoom_link']=='https://example.invalid/fresh'

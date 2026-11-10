@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from utils.verify.verify import parse_api_request
 from utils.zoom.zoom import (connect_zoom, check_zoom_access, load_zoom_meeting_candidates,
-                             load_zoom_registration_meeting, load_zoom_past_session,
+                             load_zoom_registration, load_zoom_past_session,
                              load_zoom_past_sessions, load_zoom_meeting_summary)
 from utils.db.users import check_user
 from utils.db.members import list_organization_members
@@ -86,7 +86,7 @@ async def handle_check_zoom_meeting(request: Request):
         raise HTTPException(422, detail='zoom_number must be a positive 64-bit integer.')
     client = request.app.state.zoom_client
     access = await check_zoom_access(request.app.state.pool, client, parsed['user_id'])
-    meetings = await load_zoom_meeting_candidates(client, access['access_token'], zoom_number)
+    meetings = await load_zoom_meeting_candidates(client, access['access_token'], access['issuer_user_id'], zoom_number)
     if not meetings:
         raise HTTPException(422, detail='Zoom meeting is unavailable.')
     return dict(meetings=meetings)
@@ -103,10 +103,9 @@ async def handle_add_zoom_meeting(request: Request):
         raise HTTPException(422, detail='meeting_visibility must be all or executives.')
     if not isinstance(title, str) or not title.strip():
         raise HTTPException(422, detail='title must be a nonempty string.')
-    zoom_number, api_meeting_id = args.get('zoom_number'), args.get('api_meeting_id')
-    for name, value in (('zoom_number', zoom_number), ('api_meeting_id', api_meeting_id)):
-        if type(value) is not int or not 0 < value < 2 ** 63:
-            raise HTTPException(422, detail=f'{name} must be a positive 64-bit integer.')
+    zoom_number = args.get('zoom_number')
+    if type(zoom_number) is not int or not 0 < zoom_number < 2 ** 63:
+        raise HTTPException(422, detail='zoom_number must be a positive 64-bit integer.')
     occurrence_id = args.get('occurrence_id')
     if occurrence_id is not None and (not isinstance(occurrence_id, str) or not occurrence_id.strip()):
         raise HTTPException(422, detail='occurrence_id must be a nonempty string.')
@@ -114,14 +113,14 @@ async def handle_add_zoom_meeting(request: Request):
     async with pool.connection() as connection:
         await _require_zoom_authority(connection, org_id, user_id)
     access = await check_zoom_access(pool, client, user_id)
-    meeting = await load_zoom_registration_meeting(client, access['access_token'], access['issuer_user_id'],
-                                                  zoom_number, api_meeting_id, occurrence_id)
+    meeting = await load_zoom_registration(client, access['access_token'], access['issuer_user_id'],
+                                                  zoom_number, occurrence_id)
     try:
         async with pool.connection() as connection:
             await lock_organization(connection, org_id)
             await _require_zoom_authority(connection, org_id, user_id)
             meeting_id = await insert_zoom_meeting(connection, org_id, user_id, title.strip(), meeting_visibility,
-                                                   zoom_number, api_meeting_id, occurrence_id,
+                                                   zoom_number, occurrence_id,
                                                    meeting['scheduled_time'], meeting['join_url'])
     except UniqueViolation as error:
         if error.diag.constraint_name != 'meetings_pending_org_zoom_number_unique':

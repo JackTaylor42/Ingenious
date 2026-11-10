@@ -293,5 +293,6 @@ async def test_native_grouped_actions_remain_one_task_or_one_visibility_skip(
         assert set(tasks[0]['assignees']) == {w.executive, w.member} and tasks[0]['due_date'] is None
     else:
         skipped = final['not_applied'][0]
-        assert skipped['task_name'] == 'Develop Zoom features' and skipped['task_id'] is None
+        assert skipped['task_name'] == 'Develop Zoom features'
+        assert set(skipped) == {'task_name', 'due_date', 'assignees'}
         assert {person['user_id'] for person in skipped['assignees']} == {w.executive, w.member}

@@ -14,7 +14,7 @@ if [[ "${SYSTEMD_EXEC_PID:-}" != "$$" ]]; then
     fi
     exec sudo -n systemctl start ingenious.service
 fi
-# DEPRECATED: exec preserves this PID; an unclean exit can leave a stale PID file.
+
 cd -- "$backend_dir"
 exec python -m granian main:app --interface asgi --host 0.0.0.0 --port 443 \
     --workers 1 --http auto \

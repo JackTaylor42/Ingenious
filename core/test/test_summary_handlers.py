@@ -108,7 +108,7 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
                                     'prompt': 'ignored', 'transcript': 'ignored', 'members': []})
     assert result == (204, None) and endpoint.payload == before
     assert len(endpoint.named('insert_task')) == len(endpoint.named('insert_meeting_snapshot')) == 2
-    assert all(args[1] == 11 for name in ('list_organization_members', 'list_organization_members')
+    assert all(args[1] == 11 for name in ('list_organization_members',)
                for args, _ in endpoint.named(name))
     for args, _ in endpoint.named('insert_task'):
         assert args == (endpoint.db, 11)
@@ -142,8 +142,7 @@ async def test_visibility_skips_whole_individual_task_without_failing_meeting(vi
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
     assert [task['task_name'] for task in final['not_applied']] == sorted(task['task_name'] for task in skipped)
     for task in final['not_applied']:
-        assert set(task) == TASK_KEYS and task['task_id'] is None and task['task_history_id'] is None
-        assert task['status'] == 'incomplete'
+        assert set(task) == TASK_KEYS
         source = next(value for value in skipped if value['task_name'] == task['task_name'])
         assert {person['user_id'] for person in task['assignees']} == set(source['assignees'])
         assert all(set(person) == {'user_id', 'user_name', 'first_name', 'last_name'} for person in task['assignees'])

@@ -206,9 +206,9 @@ async def test_meeting_title_accepts_long_text_but_requires_a_value(postgres,tit
             row=await (await c.execute(
                 'INSERT INTO meetings (meeting_title,meeting_zoom_uuid,meeting_zoom_number,meeting_zoom_link,'
                 # Explicit ownership and visibility retain the normal meeting contract.
-                'scheduled_time,meeting_visibility,org_id,user_id,api_meeting_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) '
+                'scheduled_time,meeting_visibility,org_id,user_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) '
                 'RETURNING meeting_title,transcript_status,summary_status',
-                (title,uuid.uuid4().hex,1,'https://example.invalid/meeting',datetime.now(UTC),'all',org,p.user,1))).fetchone()
+                (title,uuid.uuid4().hex,1,'https://example.invalid/meeting',datetime.now(UTC),'all',org,p.user))).fetchone()
             assert row['meeting_title']==title
             # Omitting artifact statuses must still preserve the agreed pending defaults.
             assert row['transcript_status']==row['summary_status']=='pending'

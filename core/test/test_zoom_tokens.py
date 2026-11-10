@@ -105,7 +105,7 @@ async def test_oauth_error_mapping_is_exact_and_controlled(name,status,payload,e
     call=function(load('utils.zoom.zoom'),name);calls=[]
     expected=exchange_status if name=='exchange_zoom_code' else refresh_status
     explanations={422:'Zoom authorization code is invalid or expired.',
-                  500:'Internal server error.',502:'Unable to communicate with Zoom.'}
+                  500:'Invalid Zoom client request.',502:'Unable to communicate with Zoom.'}
     def respond(request):
         calls.append(request)
         body=payload | {'error_description':canary} if isinstance(payload,dict) else payload
@@ -160,28 +160,22 @@ async def test_invalid_profile_is_controlled(payload, canary):
     assert error.value.status_code==502
 
 
-@pytest.mark.parametrize('name', ['exchange_zoom_code', '_exchange_zoom_refresh_token'])
-@pytest.mark.parametrize('setting', ['ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET'])
-async def test_missing_configuration_fails_before_http(name, setting, settings, monkeypatch, canary):
-    monkeypatch.setenv(setting, ' ')
-    def forbidden(request):
-        pytest.fail('Invalid configuration must stop before HTTP')
+@pytest.mark.parametrize('name,setting', [
+    ('exchange_zoom_code','ZOOM_CLIENT_ID'), ('exchange_zoom_code','ZOOM_CLIENT_SECRET'),
+    ('exchange_zoom_code','ZOOM_REDIRECT_URL'),
+    ('_exchange_zoom_refresh_token','ZOOM_CLIENT_ID'), ('_exchange_zoom_refresh_token','ZOOM_CLIENT_SECRET'),
+])
+@pytest.mark.parametrize('value',[None,'','  '])
+async def test_missing_configuration_fails_before_http(name,setting,value,settings,monkeypatch,canary):
+    if value is None:monkeypatch.delenv(setting)
+    else:monkeypatch.setenv(setting,value)
+    def forbidden(request):pytest.fail('Missing configuration must stop before HTTP')
     async with httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as client:
         with pytest.raises(HTTPException) as error:
-            await getattr(load('utils.zoom.zoom'), name)(client, canary)
-    assert error.value.status_code == 500 and error.value.detail == 'Internal server error.'
-
-
-@pytest.mark.parametrize('redirect', ['', 'http://callback.example.test/oauth/zoom/callback',
-                                     'https://callback.example.test/other', 'https://[invalid'])
-async def test_invalid_redirect_configuration_is_controlled(settings, monkeypatch, canary, redirect):
-    monkeypatch.setenv('ZOOM_REDIRECT_URL', redirect)
-    def forbidden(request):
-        pytest.fail('Invalid redirect must stop before HTTP')
-    async with httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as client:
-        with pytest.raises(HTTPException) as error:
-            await load('utils.zoom.zoom').exchange_zoom_code(client, canary)
-    assert error.value.status_code == 500
+            await getattr(load('utils.zoom.zoom'),name)(client,canary)
+    assert error.value.status_code==500
+    assert error.value.detail==f'Missing or empty environment variable: {setting}.'
+    assert canary not in error.value.detail
 
 
 @pytest.mark.parametrize('failure,expected', [('timeout', 504), ('transport', 502), ('json', 502), (401, 502)])
@@ -206,7 +200,7 @@ async def test_client_configuration_exceptions_never_escape(name, failure, setti
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(HTTPException) as error:
             await getattr(load('utils.zoom.zoom'), name)(client, canary)
-    assert error.value.status_code == 500 and error.value.detail == 'Internal server error.'
+    assert error.value.status_code == 500 and error.value.detail == 'Invalid Zoom client request.'
     assert error.value.__suppress_context__ and error.value.__cause__ is None
 
 
@@ -222,7 +216,7 @@ async def test_unrepresentable_expiration_is_unusable_response(name, settings, c
 
 @pytest.mark.parametrize('name,operation', [('exchange_zoom_code', 'exchange_zoom_code'), ('load_zoom_user_id', 'load_zoom_user_id')])
 @pytest.mark.parametrize('transport_failure', [False, True])
-async def test_connection_diagnostics_only_report_operation_status_and_class(name, operation, transport_failure, settings, canary, caplog):
+async def test_connection_failures_keep_credentials_out_of_logs(name, operation, transport_failure, settings, canary, caplog):
     import logging
     def respond(request):
         if transport_failure:
@@ -233,11 +227,7 @@ async def test_connection_diagnostics_only_report_operation_status_and_class(nam
             await getattr(load('utils.zoom.zoom'), name)(client, canary)
     assert error.value.status_code == 502
     records = [record for record in caplog.records if record.name == 'utils.zoom.zoom']
-    assert len(records) == 1 and records[0].operation == operation
-    if transport_failure:
-        assert records[0].error_type == 'ConnectError'
-    else:
-        assert records[0].status_code == 503
+    assert not records
     assert all(canary not in str(record.__dict__) and record.exc_info is None for record in records)
 
 

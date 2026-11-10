@@ -84,7 +84,6 @@ CREATE TABLE meetings (
     meeting_title text NOT NULL,
     meeting_zoom_uuid text,
     meeting_zoom_number bigint NOT NULL,
-    api_meeting_id bigint NOT NULL,
     zoom_occurrence_id text,
     meeting_zoom_link text NOT NULL,
     scheduled_time timestamptz NOT NULL,

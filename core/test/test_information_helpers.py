@@ -16,7 +16,7 @@ from summary_support import skipped
 @pytest.mark.parametrize('kind',['task','meeting'])
 @pytest.mark.parametrize('found',[False,True])
 async def test_require_element(kind,found,monkeypatch):
-    module=load('utils.information.access');connection=object()
+    module=load('utils.information.tasks' if kind=='task' else 'utils.information.meetings');connection=object()
     row=snapshot(task_visibility='executives') if kind=='task' else meeting(meeting_visibility='executives')
     query=AsyncMock(return_value=row if found else None)
     patch_dependency(monkeypatch,module,'load_task' if kind=='task' else 'load_meeting',query)
@@ -34,7 +34,7 @@ async def test_require_element(kind,found,monkeypatch):
 @pytest.mark.parametrize('kind',['task','meeting'])
 @pytest.mark.parametrize('cancel',[False,True])
 async def test_require_query_failure(kind,cancel,monkeypatch):
-    module=load('utils.information.access');error=asyncio.CancelledError() if cancel else RuntimeError('read')
+    module=load('utils.information.tasks' if kind=='task' else 'utils.information.meetings');error=asyncio.CancelledError() if cancel else RuntimeError('read')
     patch_dependency(monkeypatch,module,'load_task' if kind=='task' else 'load_meeting',AsyncMock(side_effect=error))
     with pytest.raises(type(error)) as raised:await getattr(module,'require_'+kind)(object(),11,21)
     assert raised.value is error
@@ -70,7 +70,7 @@ async def test_validate_assignees(visibility,positions,ids,expected,error,monkey
 @pytest.mark.information(5)
 @pytest.mark.parametrize('old,new,ids,expected,queries',[
  ('all','all',[2],None,0),('executives','executives',[],None,0),
- ('executives','all',[2,9],[],0),('all','executives',[9,4,2,3,2],[2,9],1),
+ ('executives','all',[2,9],[],0),('all','executives',[9,4,2,3,2],[2],1),
  ('all','executives',[4,3],[],1),('all','executives',[],[],None),
 ])
 async def test_visibility_effects(old,new,ids,expected,queries,monkeypatch):
@@ -103,8 +103,8 @@ async def test_change_task_field(field,value,unchanged,monkeypatch):
         assert caught.value.status_code==409
     else:
         result=await module.change_task_field(object(),11,21,field,value)
-        assert result==changing(row)|{field:value} and set(result)==set(FIELDS)
-    assert row==before and query.await_count==1
+        assert result is row and result==before|{field:value}
+    assert row==(before if unchanged else before|{field:value}) and query.await_count==1
 
 
 @pytest.mark.information(5)
@@ -115,9 +115,9 @@ async def test_remove_user_assignments(visibility,empty,monkeypatch):
     rows=[] if empty else [snapshot(task_id=21,status='complete'),snapshot(task_id=22,task_visibility='executives',assignees=[8])]
     before=deepcopy(rows);query=AsyncMock(return_value=rows)
     patch_dependency(monkeypatch,module,'load_organization_tasks',query)
-    patch_dependency(monkeypatch,module,'require_task',AsyncMock(side_effect=lambda connection,org_id,task_id:next(row for row in rows if row['task_id']==task_id)))
+    patch_dependency(monkeypatch,module,'require_task',AsyncMock(side_effect=lambda connection,org_id,task_id:deepcopy(next(row for row in rows if row['task_id']==task_id))))
     result=await module.remove_user_assignments(connection,11,8,visibility)
-    assert result==[{'task_id':r['task_id'],'snapshot':changing(r)|{'assignees':[i for i in r['assignees'] if i!=8]}} for r in rows]
+    assert result==[{'task_id':r['task_id'],'snapshot':r|{'assignees':[i for i in r['assignees'] if i!=8]}} for r in rows]
     assert rows==before and query.await_count==1
     assert query.call_args.args[:2]==(connection,11)
     assert query.call_args.kwargs.get('assignee_id')==8
@@ -171,8 +171,6 @@ async def test_summary_valid_fields_and_missing_fields(payload, tmp_path, monkey
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
     (tmp_path/'31.json').write_text(json.dumps(payload))
     expected={key:payload.get(key) for key in SUMMARY_KEYS}
-    if expected['not_applied'] is not None:
-        expected['not_applied']=sorted(expected['not_applied'],key=lambda item:item['task_name'])
     assert await module.load_meeting_summary(31)==expected
 
 

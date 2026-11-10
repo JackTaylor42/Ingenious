@@ -47,7 +47,7 @@ Use the existing namespace-package layout without __init__.py or re-exports. Dat
 
 The submission tool uses fixed core/data/tmp/summary/{submitted_meeting_id}.json; it adds no temporary-directory environment variable.
 
-The existing launcher exports these settings; application code never reads .env. Validate required settings before making an exchange or refresh request. Missing or invalid backend configuration produces a fixed generic 500 without exposing settings. Chat startup does not require Zoom credentials to be configured.
+The existing launcher exports these settings; application code never reads .env. Validate required settings before making an exchange or refresh request. Missing or blank OAuth configuration returns 500 naming only the missing environment variable, never its value. The configured redirect URL is assumed valid; no additional URL validation is performed. Recognized client/request configuration errors return 500 with Invalid Zoom client request. Chat startup does not require Zoom credentials to be configured.
 
 Use Zoom's user-managed General App and confidential-client authorization-code flow, without PKCE. The client ID identifies the app; only the client secret stays on the backend. The same ZOOM_REDIRECT_URL must be registered in Zoom's OAuth Redirect URL and allow list, used by the iOS authorization request, and supplied by the backend during code exchange. Use development credentials for Local Test. Trusted HTTPS is already deployed on the development server; callback implementation remains separate from that certificate setup.
 
@@ -71,11 +71,11 @@ All columns are NOT NULL. SQL identifiers are unquoted lowercase names.
 | access_token | text | Latest saved access token |
 | refresh_token | text | Latest saved refresh token |
 | access_token_expires_at | timestamptz | Calculated from token-request start time and returned expires_in |
-| created_at | timestamptz | DEFAULT clock_timestamp(); first insertion time for this user/issuer row |
+| created_at | timestamptz | DEFAULT clock_timestamp(); most recent connection/reconnection time for this user/issuer row |
 
 PRIMARY KEY (user_id, issuer) permits one external account per issuer for each Ingenious user. Do not add uniqueness on (issuer, issuer_user_id): different Ingenious users may connect the same Zoom identity. Add credentials_issuer_user_idx on (issuer, issuer_user_id) for shared token updates and deletion. No surrogate credential ID, org_id, scope, updated_at, refresh_token_expires_at, connection-status column, or raw provider-response column is added.
 
-Each user separately authorizes their connection. A matching external ID does not create a connection for another Ingenious user automatically. A successful connect upserts only the actor's association and updates credentials of all already-associated users of that Zoom identity in the same transaction. Reconnection may replace the actor's previous Zoom identity; it does not change other users' identity associations. Preserve created_at on conflict and on shared token updates. After deletion, later authorization inserts a new row with a new created_at.
+Each user separately authorizes their connection. A matching external ID does not create a connection for another Ingenious user automatically. A successful connect upserts only the actor's association and updates credentials of all already-associated users of that Zoom identity in the same transaction. Reconnection may replace the actor's previous Zoom identity; it does not change other users' identity associations. Reset the reconnecting row’s created_at on conflict. Shared token updates preserve the timestamps of other matching rows. After deletion, later authorization inserts a new row with a new created_at.
 
 Each matching identity group must hold the same access token, refresh token, and access-token expiration after a committed mutation. Account deletion cascades only that user's credential rows; it neither revokes Zoom tokens nor deletes other users' connections.
 
@@ -89,7 +89,6 @@ Keep the existing organization ownership, historical user_id, title, visibility,
 | --- | --- |
 | meeting_zoom_uuid | Nullable text; remove global UNIQUE so pending registrations need no UUID and organizations may share a session UUID |
 | meeting_zoom_number | Existing bigint; public zoom_number uses this value |
-| api_meeting_id | Required bigint for new registrations; Zoom's selected scheduled-entry id |
 | zoom_occurrence_id | Nullable text; public occurrence_id uses this value without numeric/date conversion |
 | actual_time | Existing nullable timestamptz; null until manual transcript selection verifies the session's actual start_time |
 | has_happened | Preserve the existing derived value actual_time IS NOT NULL; do not add a second stored Boolean |
@@ -100,7 +99,7 @@ The partial unique index is the final registration duplicate rule. Manual associ
 
 An insertion saves the verified scheduled entry, selected occurrence, fresh scheduled time and join URL, frontend title, org_id, actor user_id, and meeting_visibility. Start actual_time and meeting_zoom_uuid null, with transcript_status and summary_status pending. Preserve the existing user-defined title throughout manual session association and transcript retrieval.
 
-The user-approved prototype setup reconstructs the database using the existing explicit delete/create SQL workflow. core/db/create.sql declares the complete current schema directly, including required api_meeting_id, nullable zoom_occurrence_id, and nullable/nonunique meeting_zoom_uuid. No legacy data conversion, historic identifier backfill, conflict-resolution code, or additional schema-update program is required. Reconstruction discards existing database records, including stored Zoom connections; users connect again afterward. Database reconstruction is explicit maintenance, never automatic application startup behavior.
+The user-approved prototype setup reconstructs the database using the existing explicit delete/create SQL workflow. core/db/create.sql declares the complete current schema directly, including nullable zoom_occurrence_id, and nullable/nonunique meeting_zoom_uuid. No legacy data conversion, historic identifier backfill, conflict-resolution code, or additional schema-update program is required. Reconstruction discards existing database records, including stored Zoom connections; users connect again afterward. Database reconstruction is explicit maintenance, never automatic application startup behavior.
 
 ## Shared credentials, ordering, and transaction boundaries
 
@@ -196,7 +195,7 @@ Every function receives connection first, returns native data, and never acquire
 
 ### insert_zoom_meeting — core/utils/db/meetings.py
 
-- **Inputs:** connection; org_id; user_id; title; meeting_visibility; verified zoom_number, api_meeting_id, nullable occurrence_id, scheduled_time, and join URL.
+- **Inputs:** connection; org_id; user_id; title; meeting_visibility; verified zoom_number, nullable occurrence_id, scheduled_time, and join URL.
 - **Modifies:** INSERT one pending meeting using the existing columns and the new Zoom identifiers; rely on the pending partial unique index for the final duplicate check.
 - **Output:** New integer meeting_id through RETURNING. The handler translates the specific duplicate-index violation after rollback.
 
@@ -283,21 +282,23 @@ This caller workflow also governs the registration lookups below. Their endpoint
 Database locks are transaction-scoped: commit, rollback, or cancellation cleanup releases them. There is no persistent lock flag to disable, and no lock is held while the user signs in. Existing credentials can remain after resource-token rejection until reauthorization replaces them; later resource attempts may return the same authorization-required 403. The initial connection /users/me verification uses the observed 401/code 124 authorization-required rule and otherwise retains controlled 502/504 failures; it precedes credential persistence.
 
 
+### _load_zoom_scheduled_meeting — core/utils/zoom/zoom.py
+
+- **Inputs:** client, access_token, issuer_user_id, zoom_number, optional occurrence_id.
+- **Modifies:** GET /v2/meetings/{zoom_number}, using occurrence_id only when supplied. Reject settings.use_pmi, mismatched host/number, unsupported meeting types, and deleted selections. No top-level PMI-field checks are added.
+- **Output:** The validated meeting object. Missing meeting/occurrence and unavailable selections return 422; Zoom token rejection returns 403; timeout returns 504; malformed/provider failures return 502.
+
 ### load_zoom_meeting_candidates — core/utils/zoom/zoom.py
 
-- **Inputs:** client; usable access_token; entered zoom_number.
-- **Modifies:** GET every page of /v2/users/me/meetings with type=scheduled for the connected host's unexpired scheduled entries. Match by a nonempty pmi when present, otherwise id. Expand each distinct matching fixed-time recurring series once through GET /v2/meetings/{api_meeting_id}. If a required expansion fails, fail the entire check rather than returning incomplete candidates. No database writes and no separate host-ID comparison.
-- **Output:** Candidate dictionaries ordered by scheduled start, containing title from Zoom's topic, start_time, zoom_number, api_meeting_id, and nullable occurrence_id. Only concrete future scheduled times and available occurrences qualify. Exclude instant, no-fixed-time, past, and deleted entries. Empty candidates produce controlled 422 at the handler.
+- **Inputs:** client, access_token, issuer_user_id, zoom_number.
+- **Modifies:** Call _load_zoom_scheduled_meeting to retrieve the requested meeting directly. Reject settings.use_pmi. Check the connected host, meeting number, scheduled type, and deletion state. For fixed-time recurring meetings, use the returned occurrences; no schedule-list pagination or second expansion request.
+- **Output:** Future candidates ordered by start_time, each with title, start_time, zoom_number, and nullable occurrence_id. Only available recurring occurrences with a nonempty ID qualify. A one-time meeting yields at most one candidate. The handler returns 422 if none qualify.
 
-The list may include live entries even under an upcoming filter; explicitly compare each scheduled time with datetime.now(UTC). Treat Zoom's timezone-aware dates as instants rather than local naive times. Preserve occurrence IDs as strings. A PMI entry is not additionally matched by its API id. Return selection identifiers to the check frontend, but keep normal meeting display limited to the existing visible Zoom number.
+### load_zoom_registration — core/utils/zoom/zoom.py
 
-### load_zoom_registration_meeting — core/utils/zoom/zoom.py
-
-- **Inputs:** client; access_token; issuer_user_id; selected zoom_number, api_meeting_id, and optional occurrence_id.
-- **Modifies:** GET /v2/meetings/{api_meeting_id}, supplying occurrence_id as a query parameter when present. Do not list all user meetings again. Compare host_id with issuer_user_id from check_zoom_access and verify the submitted number using pmi when present, otherwise id.
-- **Output:** Exactly one verified future scheduled entry with current scheduled_time and join URL. A missing, unavailable, deleted, past, unscheduled, or ambiguous result returns controlled 422.
-
-When occurrence_id is absent, the presence of an occurrences field is sufficient to reject with 422 requiring selection, even if the array is empty or has one item. When present, a successful occurrence-specific lookup accepts the selection; verify the returned meeting ID, host, and invitation number. Do not require occurrence_id or occurrences to be echoed. Use the top-level start_time returned for the selected occurrence and the fresh join URL. HTTP 400 or 404 from this occurrence-specific request maps to 422 with Zoom meeting is unavailable. Use HTTP status only, not Zoom code or message; other failures follow the resource mapping. Do not save Zoom's topic over the frontend title.
+- **Inputs:** client, access_token, issuer_user_id, zoom_number, optional occurrence_id.
+- **Modifies:** Call _load_zoom_scheduled_meeting with the selected occurrence query parameter. Fixed-time recurring meetings require an occurrence ID; one-time meetings reject one. Require a future scheduled time and usable join URL.
+- **Output:** zoom_number, occurrence_id, scheduled_time, and join_url. The handler supplies the frontend title, organization, actor, and visibility to the insert query. No separate API meeting identifier is required.
 
 ### load_zoom_past_session — core/utils/zoom/zoom.py
 
@@ -340,20 +341,20 @@ Shared connection orchestration used by the callback and POST handler. Inputs: p
 ### handle_check_zoom_meeting — POST /zoom/meeting/check
 
 - **Inputs:** Request only; shared envelope user_id and args.zoom_number. Require a positive 64-bit meeting number, excluding Boolean. The frontend submits a number without display spaces.
-- **Modifies:** parse_api_request with fixed operation zoom/meeting/check; call check_zoom_access and load_zoom_meeting_candidates using the returned access token. No organization permission lookup, meeting insertion, or explicit host comparison after the host-specific list.
-- **Output:** HTTP 200 with a meetings collection of title, start_time, zoom_number, api_meeting_id, and nullable occurrence_id candidates; multiple candidates are valid. No eligible candidate returns controlled 422. Never expose credentials or raw provider fields.
+- **Modifies:** parse_api_request with fixed operation zoom/meeting/check; call check_zoom_access and load_zoom_meeting_candidates using the returned access token. No organization permission lookup or meeting insertion. The direct lookup verifies host_id against the connected Zoom identity.
+- **Output:** HTTP 200 with a meetings collection of title, start_time, zoom_number, and nullable occurrence_id candidates; multiple candidates are valid. No eligible candidate returns controlled 422. Never expose credentials or raw provider fields.
 
 ### handle_add_zoom_meeting — POST /zoom/meeting/add
 
-- **Inputs:** Request only; shared envelope user_id and args containing org_id, meeting_visibility as all or executives, nonblank title, positive 64-bit zoom_number and api_meeting_id, and optional nonempty string occurrence_id. Trim the title's outer whitespace, preserve case, and impose no new length limit.
-- **Modifies:** parse_api_request with fixed operation zoom/meeting/add. Verify current Executive/Leader membership, call check_zoom_access, and verify the selection with load_zoom_registration_meeting. Before insertion, lock the organization using existing lock_organization and recheck current membership and pending duplication inside the final write transaction. Insert through insert_zoom_meeting. The Zoom call occurs outside the organization write transaction.
+- **Inputs:** Request only; shared envelope user_id and args containing org_id, meeting_visibility as all or executives, nonblank title, positive 64-bit zoom_number, and optional nonempty string occurrence_id. Trim the title's outer whitespace, preserve case, and impose no new length limit.
+- **Modifies:** parse_api_request with fixed operation zoom/meeting/add. Verify current Executive/Leader membership, call check_zoom_access, and verify the selection with load_zoom_registration. Before insertion, lock the organization using existing lock_organization and recheck current membership and pending duplication inside the final write transaction. Insert through insert_zoom_meeting. The Zoom call occurs outside the organization write transaction.
 - **Output:** HTTP 201 with the internal meeting_id after commit. Invalid arguments, unavailable selection, or insufficient organization authority return controlled 422. Another pending row for the same org_id and zoom_number returns controlled 409, including a concurrent insertion rejected by the named partial unique index.
 
-Do not create a meeting in Zoom. The title is always frontend-defined. The current Zoom user ID is the id from /users/me, not its account_id. check relies on the host's list; add explicitly verifies host_id against check_zoom_access's issuer_user_id. Neither registration stores an additional host-ID column.
+Do not create a meeting in Zoom. The title is always frontend-defined. The current Zoom user ID is the id from /users/me, not its account_id. Both check and add verify host_id against check_zoom_access's issuer_user_id through the shared scheduled-meeting lookup. Neither registration stores an additional host-ID column.
 
 ## Meeting retrieval guard and authorization boundary
 
-Add app.state.meeting_guards as a separate process-local mapping from internal meeting_id to the request's correlation ID, following the existing chat guard ownership pattern. It does not share keys or ownership with app.state.guards and does not reserve a user/chat guard.
+Add app.state.meeting_guards as a separate process-local mapping from internal meeting_id to the request's correlation ID, following the existing chat guard ownership pattern. It does not share keys or ownership with app.state.chat_guards and does not reserve a user/chat guard.
 
 POST /zoom/meeting/transcript validates the common envelope and meeting ID, then reserves that meeting before its permission/summary checks, Zoom verification, association, file write, and final success/error handling. A conflicting request returns HTTP 409 with Transcript retrieval is already in progress. Different internal meeting IDs remain independent, including registrations in different organizations referring to the same Zoom session.
 
@@ -371,7 +372,7 @@ The process-local guard supports the single-process MVP. Do not claim cross-work
 - **Modifies:** parse_api_request with fixed operation zoom/meeting/sessions. Load the meeting by internal ID to obtain org_id and its stored Zoom number; verify the caller is currently Executive or Leader in that organization. Call check_zoom_access and load_zoom_past_sessions with the stored number and returned issuer_user_id. Do not insert or update meeting/transcript state.
 - **Output:** HTTP 200 with sessions containing uuid, start_time, and end_time in actual-start order. Empty sessions is valid. Invalid authority/unavailable local meeting is controlled 422. Do not add a current-selected UUID or selected flag to the response or normal meeting reads.
 
-The time window is the one calendar month ending at request time, in UTC. Subtract one month and clamp the day to the target month's last day where needed. Supply Zoom's supported from/to dates and filter exact actual start timestamps against that window before expanding details, so date rounding cannot include an out-of-window instance. Do not fetch details for older sessions. Do not default to the newest or closest session or infer occurrence IDs.
+The time window begins on the first day of the previous month at the current UTC time of day and ends at request time. January rolls back to December of the previous year. Supply Zoom's supported from/to dates and filter exact actual start timestamps against that window before expanding details, so date rounding cannot include an out-of-window instance. Do not fetch details for older sessions. Do not default to the newest or closest session or infer occurrence IDs.
 
 ### handle_zoom_meeting_transcript — POST /zoom/meeting/transcript
 
@@ -448,7 +449,7 @@ Add exactly five functions: handle_generate_meeting_summary, run_summary_agent, 
 | Proposed task | task_name nonblank string; overview string grounded in the source; to_dos string list; assignees organization user-ID list; due_date YYYY-MM-DD string or null |
 | Stored person | user_id, user_name, first_name, last_name from the validated roster |
 | Final summary JSON | topics string list, decisions string list, people_mentioned stored-person list, not_applied skipped-task list; no other top-level fields |
-| Skipped task in final JSON and meeting read | task_id null, task_history_id null, task_name string, status incomplete, due_date date string or null, assignees stored-person list |
+| Skipped task in final JSON and meeting read | task_name string, due_date date string or null, assignees stored-person list; no IDs or status |
 
 Lists may be empty. Required scalar fields remain typed even when the associated list is empty. Use only actual integer user IDs, not Boolean or numeric-string substitutions. Decode and validate submitted dates to Python datetime.date before SQL; serialize final-file dates as YYYY-MM-DD. Require args.timezone as a nonblank valid IANA name. Resolve it with standard-library zoneinfo.ZoneInfo; missing/invalid values return controlled 422 before model execution or file/status mutations, without a fallback timezone. Convert the stored timezone-aware actual_time to this zone, extract its date, and pass that meeting_date to the model as YYYY-MM-DD. Do not pass a UTC timestamp for the model to convert. Keep actual_time and PostgreSQL date storage unchanged, and add no timezone column or dependency.
 
@@ -649,6 +650,15 @@ After selecting the meeting IDs, validation, filesystem, and persistence failure
 
 Files already replaced may remain after later failure. The database remains authoritative: a saved file alone is not received/ready. Do not roll back successful filesystem replacements or delete earlier copies. Later deliveries can overwrite the same paths and attempt the complete database update again. This also applies when a failed delivery overwrites a previously ready transcript or changes its status to error.
 
+## Reviewed helper and summary changes
+
+- Token exchange checks client ID, client secret, and redirect URL for missing/blank values; refresh requires only client ID and client secret. Errors name the missing variable without disclosing its value.
+- Direct scheduled lookup rejects PMI only through settings.use_pmi; no top-level pmi or use_pmi checks are added.
+- require_task now lives in utils/information/tasks.py; require_meeting lives in utils/information/meetings.py. access.py is removed.
+- Manual snapshot preparation returns full fresh rows; explicit insert columns exclude old IDs, timestamps, and sources.
+- Stored skipped tasks contain only task_name, due_date, and assignees. The reader preserves file order and requires exact person/skipped-task keys.
+- Transcript retrieval and summary generation use the same meeting_id guard, independent of chat_guards.
+
 ## Excluded design choices
 
 
@@ -696,9 +706,9 @@ Files already replaced may remain after later failure. The database remains auth
 - Decided to not register past meetings, instant meetings, or no-fixed-time rooms through these upcoming-registration APIs.
 - Decided to not return deleted recurring occurrences as selectable candidates.
 - Decided to not add a second explicit host comparison inside check after selecting from the connected host's meeting list.
-- Decided to not match a PMI-based list entry additionally by its API ID when the input is the invitation number.
+- DO NOT add a separate API meeting ID or list-based PMI matching.
 - Decided to not assume the user-facing meeting number always equals the API meeting ID.
-- Decided to not exclude every PMI-based meeting; scheduled PMI entries with concrete future times remain supported.
+- DO NOT accept PMI meetings; reject settings.use_pmi even for a scheduled meeting.
 - Decided to not expect every meeting to have an occurrence ID, or use an occurrence ID alone without its parent API meeting ID.
 - Decided to not repeat the user's complete meeting-list lookup in add when a direct selected-meeting lookup can verify the selection.
 - Decided to not allow an omitted occurrence ID when the returned meeting contains the occurrences field, even when only one occurrence remains.
@@ -827,7 +837,7 @@ Files already replaced may remain after later failure. The database remains auth
 - Decided to not require exactly one submission or count/reject repeated successful calls; each call overwrites its meeting-ID file.
 - Decided to not accept a temporary file as success after any tool error or later model failure.
 - Decided to not bind the tool's submitted meeting ID to the requested ID before writing; look for the requested meeting-ID file after model completion.
-- Decided to not add request-specific temporary folders, leftover-file removal at startup, a summary meeting guard, shared transcript/extraction guarding, or additional concurrency safeguards now. Wrong-ID files, stale files, and overlapping-file interference are accepted MVP limitations.
+- DO NOT add request-specific temporary folders or startup file cleanup. Transcript retrieval and summary generation share the meeting_id guard and release only their own request ownership on every exit.
 - Decided to not clean every file or temporary folder, including files written under a wrong meeting ID; clean only the requested temporary file at the end.
 - Decided to not commit task creations separately, identify generated snapshots as manual edits, or mark summary ready before the final file and all applicable task histories are saved.
 - Decided to not treat zero tasks or all tasks skipped for visibility as a processing error.

@@ -29,20 +29,20 @@ async def test_check_returns_candidates_or_422_without_org_or_writes(monkeypatch
     else:
         result=await e.invoke()
         assert len(result['meetings'])==1 and result['meetings'][0]['zoom_number']==NUMBER
-    e.dependencies['load_zoom_meeting_candidates'].assert_awaited_once_with(e.client,e.access,NUMBER)
+    e.dependencies['load_zoom_meeting_candidates'].assert_awaited_once_with(e.client,e.access,'connected-host',NUMBER)
     assert not e.called('list_organization_members') and not e.called('insert_zoom_meeting')
 
 
 @pytest.mark.zoom(9)
 @pytest.mark.parametrize('field,value',[
     ('org_id',True),('org_id',2**31),('meeting_visibility','private'),
-    ('title',None),('title','  '),('api_meeting_id',0),('api_meeting_id',True),
+    ('title',None),('title','  '),
     ('zoom_number',0),('occurrence_id',''),('occurrence_id',7),
 ])
 async def test_add_rejects_invalid_input_before_provider_or_insert(monkeypatch,tmp_path,field,value):
     e=Endpoint(monkeypatch,'add',tmp_path)
     with pytest.raises(HTTPException) as error:await e.invoke(e.args|{field:value})
-    assert error.value.status_code==422 and not e.called('load_zoom_registration_meeting')
+    assert error.value.status_code==422 and not e.called('load_zoom_registration')
     assert not e.called('insert_zoom_meeting')
 
 

@@ -17,12 +17,12 @@ async def add_meeting(p,org,**changes):
     p.meeting_number=getattr(p,'meeting_number',98765432100)+1
     row=dict(meeting_title='Meeting',meeting_zoom_uuid=None,meeting_zoom_number=p.meeting_number,
              meeting_zoom_link='https://example.invalid/meeting',scheduled_time=NOW,actual_time=None,
-             meeting_visibility='all',org_id=org,user_id=p.user,transcript_status='pending',summary_status='pending',api_meeting_id=p.meeting_number,zoom_occurrence_id=None)|changes
+             meeting_visibility='all',org_id=org,user_id=p.user,transcript_status='pending',summary_status='pending',zoom_occurrence_id=None)|changes
     async with p.pool.connection() as c:
         result=await (await c.execute(
           'INSERT INTO meetings (meeting_title,meeting_zoom_uuid,meeting_zoom_number,meeting_zoom_link,scheduled_time,'
-          'actual_time,meeting_visibility,org_id,user_id,transcript_status,summary_status,api_meeting_id,zoom_occurrence_id) '
-          'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING meeting_id',tuple(row.values()))).fetchone()
+          'actual_time,meeting_visibility,org_id,user_id,transcript_status,summary_status,zoom_occurrence_id) '
+          'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING meeting_id',tuple(row.values()))).fetchone()
     return result['meeting_id']
 
 
@@ -363,15 +363,15 @@ async def test_native_require_helpers_reject_wrong_org_and_snapshotless_task(pos
     p=postgres;org=await create_organization(p);other_org=await create_organization(p)
     task,_=await add_task(p,other_org,[dict(task_visibility='executives')])
     meeting_id=await add_meeting(p,other_org,meeting_visibility='executives')
-    access=load('utils.information.access')
+    tasks=load('utils.information.tasks');meetings=load('utils.information.meetings')
     async with p.pool.connection() as c:
         empty=await load('utils.db.tasks').insert_task(c,org)
         for name,args in [('require_task',(org,task)),('require_task',(org,empty)),('require_task',(org,-1)),
                           ('require_meeting',(org,meeting_id)),('require_meeting',(org,-1))]:
-            with pytest.raises(HTTPException) as caught:await getattr(access,name)(c,*args)
+            with pytest.raises(HTTPException) as caught:await getattr(tasks if name=='require_task' else meetings,name)(c,*args)
             assert caught.value.status_code==422 and caught.value.detail=='Requested item is unavailable.'
-        assert (await access.require_task(c,other_org,task))['task_visibility']=='executives'
-        assert (await access.require_meeting(c,other_org,meeting_id))['meeting_visibility']=='executives'
+        assert (await tasks.require_task(c,other_org,task))['task_visibility']=='executives'
+        assert (await meetings.require_meeting(c,other_org,meeting_id))['meeting_visibility']=='executives'
 
 
 @pytest.mark.information(9)
@@ -424,7 +424,7 @@ async def test_native_linked_visibility_failure_rolls_back_prior_snapshots(postg
         await call(app,p.user,'meetings/visibility',dict(org_id=org,meeting_id=meeting,meeting_visibility='executives',apply_to_linked_tasks=True))
     assert count==2
     async with p.pool.connection() as c:
-        assert (await load('utils.db.meetings').load_meeting(c,org,meeting))[0]['meeting_visibility']=='all'
+        assert (await load('utils.db.meetings').load_meeting(c,org,meeting))['meeting_visibility']=='all'
         rows=await load('utils.db.tasks').load_organization_tasks(c,org)
         assert [row['task_id'] for row in rows]==task_ids and all(row['task_visibility']=='all' for row in rows)
         assert [await load('utils.db.tasks').count_task_history(c,task) for task in task_ids]==[1,1]

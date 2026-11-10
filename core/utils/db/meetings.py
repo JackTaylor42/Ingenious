@@ -89,13 +89,13 @@ async def load_zoom_meeting(connection, meeting_id):
 
 
 async def insert_zoom_meeting(connection, org_id, user_id, title, meeting_visibility, zoom_number,
-                              api_meeting_id, occurrence_id, scheduled_time, join_url):
-    """Register a new scheduled Zoom meeting.s"""
+                              occurrence_id, scheduled_time, join_url):
+    """Register a new scheduled Zoom meeting."""
     cursor = await connection.execute(
         """
         INSERT INTO meetings (org_id, user_id, meeting_title, meeting_visibility, meeting_zoom_number,
-            api_meeting_id, zoom_occurrence_id, scheduled_time, meeting_zoom_link)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            zoom_occurrence_id, scheduled_time, meeting_zoom_link)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING meeting_id
         """,
         (
@@ -104,7 +104,6 @@ async def insert_zoom_meeting(connection, org_id, user_id, title, meeting_visibi
             title,
             meeting_visibility,
             zoom_number,
-            api_meeting_id,
             occurrence_id,
             scheduled_time,
             join_url,

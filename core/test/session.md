@@ -111,7 +111,7 @@ python core/test/run_database.py --information-step=12 --zoom-step=17
 - Full offline suite with Information step 12 and Zoom step 17: 2,428 passed and 112 native-database cases skipped.
 - Follow-up catalog, SQL, organization/account, and route run: 202 passed and one strict expected failure for the existing account-deletion guard mismatch.
 - TEST_DATABASE_DSN is configured, but its PostgreSQL connection failed with OperationalError. Native SQL cases were updated and syntax-checked, but not executed. No schema, server, or deployment was changed.
-- Account deletion still references state.guards, while startup creates state.chat_guards. The regression expects the handler to work with startup state and is explicitly marked as a known failure; permission to change that runtime reference is pending.
+- Account deletion now uses state.chat_guards following explicit approval. The regression passes without a legacy state.guards alias or expected-failure marker; the related handler run passed 856 tests.
 
 ## Historical preimplementation test-authoring results
 

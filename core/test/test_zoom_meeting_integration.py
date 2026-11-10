@@ -67,7 +67,7 @@ async def test_native_complete_registration_listing_retrieval_and_retry(workflow
     status,body=await call('check',{'zoom_number':NUMBER})
     assert status==200 and body['meetings'][0]['title']=='Zoom title'
     status,body=await call('add',dict(org_id=w['org'],meeting_visibility='all',title=' My Title ',
-                                      zoom_number=NUMBER,api_meeting_id=NUMBER))
+                                      zoom_number=NUMBER))
     assert status==201;meeting=body['meeting_id']
     async with p.pool.connection() as c:
         row=await (await c.execute('SELECT * FROM meetings WHERE meeting_id=%s',(meeting,))).fetchone()

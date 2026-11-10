@@ -252,4 +252,4 @@ async def test_native_code_only_callback_commits_shared_tokens(monkeypatch, zoom
     assert len(rows) == 3 and all(row['issuer_user_id'] == 'shared' for row in rows)
     assert all(row['access_token'] == new['access_token'] and row['refresh_token'] == new['refresh_token'] for row in rows)
     assert len({row['access_token_expires_at'] for row in rows}) == 1
-    assert next(row for row in rows if row['user_id'] == users[2])['created_at'] == created_at
+    assert next(row for row in rows if row['user_id'] == users[2])['created_at'] > created_at

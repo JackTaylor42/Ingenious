@@ -279,13 +279,13 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
 | summary_status | pending, ready, or error |
 | tasks_created_count | Integer count of accessible task creations from this meeting |
 | tasks_updated_count | Integer count of accessible task updates from this meeting |
-| not_applied | Visibility-skipped task entries with null task/history IDs, or null when unavailable |
+| not_applied | Visibility-skipped entries containing task_name, due_date, and assignees, or null when unavailable |
 
 Each tasks entry contains integer task_id, integer task_history_id, string task_name, status as incomplete or complete, due_date as a date or null, and an ordered assignees array of person objects. These values come from each linked task's latest snapshot, not the snapshot recorded by this meeting. task_history_id was retained in this response even though it was removed from /tasks/list and /tasks/read.
 
 The created and updated counts describe this meeting's processing outcomes, filtered to accessible tasks. They do not claim that the displayed latest task values were all produced by this meeting. Creation/update classification remains relevant to these counts but is not returned as an outcome tag on each task.
 
-The not_applied entry has the same fields as a tasks entry, except task_id and task_history_id are null. task_name is nonblank, status is incomplete, due_date is nullable, and assignees contain stored person objects. It records only tasks skipped because an executives-only meeting has an ordinary Member assignee. Do not use it for generic errors, omitted material, or task-matching diagnostics. Remove error_reason entirely.
+Each not_applied entry contains exactly nonblank task_name, nullable due_date, and assignees as stored person objects. It has no task ID, history ID, or status. It records only tasks skipped because an executives-only meeting has an ordinary Member assignee. Do not use it for generic errors, omitted material, or task-matching diagnostics. Remove error_reason entirely.
 
 Store user_id, user_name, first_name, and last_name for people_mentioned and for not_applied assignees, populated from the validated roster by the backend. Return those generation-time names without additional person queries. Created tasks remain in the database, not the summary file; their latest assignments and names come from the existing task query, without a separate name query per task. Current meeting and task access rules remain in force.
 

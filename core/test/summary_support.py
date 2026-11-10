@@ -19,7 +19,7 @@ TIMEZONE = 'UTC'
 MEETING_DATE = date(2026, 11, 8)
 SOURCE = '# Meeting summary\nAlice will decide on a vendor tomorrow.\n世界\n'
 SUMMARY_KEYS = ('topics', 'decisions', 'people_mentioned', 'not_applied')
-TASK_KEYS = {'task_id', 'task_history_id', 'task_name', 'status', 'due_date', 'assignees'}
+TASK_KEYS = {'task_name', 'due_date', 'assignees'}
 ROSTER = [person(7) | {'position': 'Executive'}, person(8) | {'position': 'Executive'},
           person(9) | {'position': 'Member'}]
 
@@ -48,7 +48,7 @@ def submission(meeting_id=31, **changes):
 
 
 def skipped(**changes):
-    return dict(task_id=None, task_history_id=None, task_name='Choose a vendor', status='incomplete',
+    return dict(task_name='Choose a vendor',
                 due_date='2026-11-09', assignees=[person(9)]) | changes
 
 

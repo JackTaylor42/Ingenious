@@ -7,7 +7,7 @@ from zoom_support import NOW, database, function, load
 
 CALLS=[
     pytest.param('load_zoom_meeting',(31,),marks=pytest.mark.zoom(9)),
-    pytest.param('insert_zoom_meeting',(11,7,'User title','all',98765432101,98765432101,None,NOW,'https://example.invalid/fresh'),marks=pytest.mark.zoom(9)),
+    pytest.param('insert_zoom_meeting',(11,7,'User title','all',98765432101,None,NOW,'https://example.invalid/fresh'),marks=pytest.mark.zoom(9)),
     pytest.param('associate_zoom_meeting_session',(11,31,'actual',NOW),marks=pytest.mark.zoom(11)),
     pytest.param('set_zoom_transcript_status',([31],'ready'),marks=pytest.mark.zoom(12)),
 ]
@@ -51,10 +51,10 @@ async def test_status_update_returns_affected_count_without_committing(status,co
 async def test_insert_zoom_meeting_returns_identity_without_owning_transaction():
     call=function(load('utils.db.meetings'),'insert_zoom_meeting')
     db=database();db.row={'meeting_id':31}
-    assert await call(db,11,7,'User title','all',98765432101,12345678901,'opaque',NOW,'https://example.invalid/fresh')==31
+    assert await call(db,11,7,'User title','all',98765432101,'opaque',NOW,'https://example.invalid/fresh')==31
     assert not {'commit','rollback','lease_enter','transaction_enter'} & set(db.events)
     params=[value for _,values in db.calls for value in (values or ())]
-    assert 'User title' in params and 'opaque' in params and 12345678901 in params
+    assert 'User title' in params and 'opaque' in params and 98765432101 in params
 
 
 @pytest.mark.zoom(11)

@@ -19,9 +19,8 @@ from utils.db.tasks import (load_organization_tasks, load_meeting_related_tasks,
                             insert_task, insert_meeting_snapshot)
 from utils.db.meetings import (load_organization_meetings, set_meeting_visibility, delete_meeting,
                                load_zoom_meeting, set_zoom_transcript_status, set_meeting_summary_status)
-from utils.information.access import require_meeting, require_task
-from utils.information.tasks import visibility_effects
-from utils.information.meetings import load_meeting_summary
+from utils.information.tasks import require_task, visibility_effects
+from utils.information.meetings import require_meeting, load_meeting_summary
 from utils.harness.summary import run_summary_agent
 
 
@@ -318,7 +317,7 @@ async def handle_generate_meeting_summary(request: Request):
                     if meeting['meeting_visibility'] == 'executives' and ordinary.intersection(task['assignees']):
                         assignees = sorted((people[assignee] for assignee in task['assignees']),
                                            key=lambda person: (person['first_name'], person['last_name'], person['user_name'], person['user_id']))
-                        skipped.append(dict(task_id=None, task_history_id=None, task_name=task['task_name'], status='incomplete',
+                        skipped.append(dict(task_name=task['task_name'],
                                             due_date=task['due_date'].isoformat() if task['due_date'] is not None else None,
                                             assignees=assignees))
                     else:

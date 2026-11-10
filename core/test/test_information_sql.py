@@ -10,7 +10,7 @@ from support import Database
 CASES=[pytest.param(module,name,args,marks=pytest.mark.information(step),id=f'{module}.{name}')
        for module,(step,functions) in SQL.items() for name,args in functions.items()]
 MANY={'load_people','list_user_organizations','list_all_organizations','list_user_led_organizations',
-      'list_organization_members','list_organization_members','list_user_organizations','load_organization_tasks',
+      'list_organization_members','load_organization_tasks',
       'load_task_history','load_meeting_related_tasks','load_organization_meetings'}
 ONE={'get_organization','find_organization','load_task','load_meeting'}
 IDS={'insert_organization':'org_id','insert_task':'task_id','insert_manual_snapshot':'task_history_id'}

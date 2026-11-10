@@ -309,3 +309,12 @@ Restoration checks: 18 focused runner tests and 26 native summary integration te
 - Follow-up changed-contract/catalog run: 202 passed, one strict expected failure, 14 dependency warnings. The expected failure documents account deletion reading state.guards although startup defines state.chat_guards; the runtime fix awaits explicit authorization.
 - The configured native test database was unreachable (OperationalError). Native test cases were repaired and parsed, but actual PostgreSQL semantics and integration remain unverified in this run.
 - Modified only local documentation and tests. No runtime code, server, Git commits, dependencies, or databases were changed.
+
+## Reviewed Zoom and information revisions — 2026-11-10
+
+- Updated callers to load_zoom_registration. Added settings.use_pmi rejection only, with no top-level PMI checks. Missing meetings/occurrences and invalid selections now use controlled 422 responses; provider/malformed failures keep 502.
+- Aligned tests and documentation with direct scheduled-meeting lookup, removal of api_meeting_id, the previous-month-start session window, full fresh snapshot rows, distributed require helpers, and three-field skipped-task entries.
+- Repaired native tests for single-dictionary meeting reads, reconnect timestamps, and the current meeting schema. These cases were not executed against PostgreSQL in this run.
+- Full offline suite with Information step 12 and Zoom step 17: 2,447 passed, 112 skipped, 16 dependency warnings. Follow-up current catalog, OAuth, and Zoom protocol checks: 223 passed.
+- The local TEST_DATABASE_DSN connection remains unavailable (OperationalError); no server, schema, or deployment was changed.
+- The previously pending account-deletion guard reference was already fixed with explicit approval; its expected-failure marker and legacy alias are removed.
