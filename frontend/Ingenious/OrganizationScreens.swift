@@ -39,7 +39,7 @@ struct OrganizationScreen: View {
                     ValueRow(title: "Leave \(orgName)", titleColor: .textDanger)
                 }
             }
-            Button { model.signOut() } label: {
+            Button { Task { await model.signOut() } } label: {
                 ValueRow(title: "Sign out", titleColor: .textAccent)
             }
         }
@@ -259,7 +259,7 @@ struct NoOrganizationsScreen: View {
                 Text("Account").font(.metaRegular)
             }
             .padding(.top, 8)
-            Button("Sign out") { model.signOut() }
+            Button("Sign out") { Task { await model.signOut() } }
                 .font(.metaRegular)
         }
         .padding(16)

@@ -240,6 +240,11 @@ private nonisolated struct TaskGroups: Decodable {
     enum CodingKeys: String, CodingKey { case completed = "completed_tasks", incomplete = "incompleted_tasks" }
 }
 private nonisolated struct ErrorReply: Decodable { let detail: String }
+private nonisolated struct Login: Decodable {
+    let userID: Int
+    let ticket: String
+    enum CodingKeys: String, CodingKey { case userID = "user_id", ticket }
+}
 private nonisolated struct ZoomMeetingList: Decodable { let meetings: [ZoomMeeting] }
 private nonisolated struct ZoomSessionList: Decodable { let sessions: [ZoomSession] }
 private nonisolated struct RegisteredMeeting: Decodable {
@@ -293,7 +298,10 @@ final class AppModel {
 
     var server = defaultServer
     var userID: Int?
+    // The login ticket lives only in memory; it expires after an hour without requests anyway.
+    private var ticket: String?
     var isSignedIn = false
+    var sessionNotice: String?
     var memberships: [Membership] = []
     var currentOrgID: Int?
     var roster: [RosterEntry] = []
@@ -319,16 +327,29 @@ final class AppModel {
 
     // MARK: Requests
 
-    private func post(_ path: String, _ args: [String: Any], timeout: TimeInterval = 60) async -> Result<Data, APIError> {
-        guard let userID, let url = URL(string: server)?.appending(path: path) else { return .failure(APIError("Sign in again.")) }
+    private func request(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) -> URLRequest? {
+        guard let url = URL(string: server)?.appending(path: path) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["user_id": userID, "args": args])
-        let reply = try? await URLSession.shared.data(for: request)
-        guard let reply, let status = (reply.1 as? HTTPURLResponse)?.statusCode else { return .failure(APIError("Couldn't reach the server.")) }
+        if let ticket { request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization") }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func send(_ request: URLRequest?) async -> Result<Data, APIError> {
+        guard let request, let reply = try? await URLSession.shared.data(for: request),
+              let status = (reply.1 as? HTTPURLResponse)?.statusCode else { return .failure(APIError("Couldn't reach the server.")) }
         return (200..<300).contains(status) ? .success(reply.0) : .failure(Self.failure(in: reply.0, status: status))
+    }
+
+    private func post(_ path: String, _ args: [String: Any], timeout: TimeInterval = 60) async -> Result<Data, APIError> {
+        guard let userID, ticket != nil else { return .failure(APIError("Sign in again.")) }
+        let result = await send(request(path, ["user_id": userID, "args": args], timeout: timeout))
+        // A rejected ticket means the session ended (expired, or replaced by a login elsewhere), so return to sign-in.
+        if result.failure?.status == 401 { endSession(notice: "Your session ended. Sign in again.") }
+        return result
     }
 
     private static func failure(in body: Data, status: Int?) -> APIError {
@@ -351,21 +372,42 @@ final class AppModel {
 
     // MARK: Session
 
-    // The prototype backend doesn't authenticate callers, so signing in only chooses the user_id every request carries.
-    func signIn(server: String, userID: Int) async -> APIError? {
+    // Account creation and login are the only calls without a ticket, so they send args alone.
+    func createAccount(server: String, userName: String, firstName: String, lastName: String, password: String) async -> APIError? {
         self.server = server.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.userID = userID
+        let args = ["user_name": userName, "first_name": firstName, "last_name": lastName, "password": password]
+        if let error = await send(request("users/create", ["args": args])).failure { return error }
+        return await signIn(server: server, userName: userName, password: password)
+    }
+
+    func signIn(server: String, userName: String, password: String) async -> APIError? {
+        self.server = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        ticket = nil
+        let result = await send(request("users/login", ["args": ["user_name": userName, "password": password]])).flatMap { body in
+            Result { try Self.decoder.decode(Login.self, from: body) }.mapError { _ in APIError("The server's reply couldn't be read.") }
+        }
+        guard case let .success(login) = result else { return result.failure }
+        userID = login.userID
+        ticket = login.ticket
         if let error = await loadMemberships() {
-            self.userID = nil
+            endSession(notice: nil)
             return error
         }
         currentOrgID = memberships.first?.id
         seenAssignments = []
+        sessionNotice = nil
         isSignedIn = true
         return nil
     }
 
-    func signOut() {
+    func signOut() async {
+        _ = await post("users/logout", [:])
+        endSession(notice: nil)
+    }
+
+    private func endSession(notice: String?) {
+        sessionNotice = notice
+        ticket = nil
         isSignedIn = false
         userID = nil
         currentOrgID = nil
@@ -610,7 +652,8 @@ final class AppModel {
     // Extraction runs the model under the server's 120-second budget before it answers. A failure still
     // records an error status, so the lists reload either way.
     func createSummary(_ meetingID: Int) async -> APIError? {
-        let error = await change("meetings/summary", ["meeting_id": meetingID], timeout: 150)
+        // Relative deadlines like "by Friday" resolve against the meeting's date where the user is.
+        let error = await change("meetings/summary", ["meeting_id": meetingID, "timezone": TimeZone.current.identifier], timeout: 150)
         async let meetings = loadMeetings()
         async let tasks = loadTasks()
         return await [error, meetings, tasks].compactMap(\.self).first
@@ -620,7 +663,7 @@ final class AppModel {
 
     func deleteAccount() async -> APIError? {
         if let error = await change("users/delete", [:]) { return error }
-        signOut()
+        endSession(notice: nil)
         return nil
     }
 
@@ -648,19 +691,16 @@ final class AppModel {
 
     // POST /chat replies with server-sent events: plain text chunks, then an optional error event, then done.
     private func streamAnswer(_ prompt: String, onText: (String) -> Void) async throws {
-        guard let userID, let url = URL(string: server)?.appending(path: "chat") else { throw APIError("Sign in again.") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         // Tool rounds can leave the stream silent for most of the agent's 120-second budget, longer than the default 60-second idle limit.
-        request.timeoutInterval = 150
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["user_id": userID, "args": ["prompt": prompt]])
+        guard let userID, var request = request("chat", ["user_id": userID, "args": ["prompt": prompt]], timeout: 150) else { throw APIError("Sign in again.") }
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             var body = Data()
             for try await byte in bytes { body.append(byte) }
-            throw Self.failure(in: body, status: (response as? HTTPURLResponse)?.statusCode)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if status == 401 { endSession(notice: "Your session ended. Sign in again.") }
+            throw Self.failure(in: body, status: status)
         }
         // AsyncBytes.lines drops blank lines, and a blank line is what ends each event, so lines are split by hand.
         var line: [UInt8] = []

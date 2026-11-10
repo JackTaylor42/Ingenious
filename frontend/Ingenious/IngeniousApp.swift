@@ -53,43 +53,77 @@ struct MainTabs: View {
     }
 }
 
-// The backend doesn't authenticate callers yet, so signing in names the server and the user_id every request carries.
 struct WelcomeScreen: View {
     @Environment(AppModel.self) private var model
     @AppStorage("server") private var server = AppModel.defaultServer
-    @AppStorage("userID") private var userID = 1
+    @AppStorage("userName") private var userName = ""
+    @State private var password = ""
+    @State private var creating = false
+    @State private var firstName = ""
+    @State private var lastName = ""
     @State private var isSigningIn = false
     @State private var failure: String?
 
     var body: some View {
         NavigationStack {
             Form {
-                if let failure { FailureLine(detail: failure) }
+                if let notice = failure ?? model.sessionNotice {
+                    Section { FailureLine(detail: notice) }
+                }
+                Section {
+                    Picker("Account", selection: $creating) {
+                        Text("Sign in").tag(false)
+                        Text("Create account").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                Section {
+                    if creating {
+                        TextField("First name", text: $firstName)
+                            .textContentType(.givenName)
+                        TextField("Last name", text: $lastName)
+                            .textContentType(.familyName)
+                    }
+                    TextField("Username", text: $userName)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Password", text: $password)
+                        .textContentType(creating ? .newPassword : .password)
+                } header: {
+                    Text("Account")
+                } footer: {
+                    if creating { Text("Passwords are 8 to 20 characters with no spaces.") }
+                }
+                Section {
+                    Button(creating ? "Create account" : "Sign in") {
+                        isSigningIn = true
+                        Task {
+                            let error = creating
+                                ? await model.createAccount(server: server, userName: userName, firstName: firstName, lastName: lastName, password: password)
+                                : await model.signIn(server: server, userName: userName, password: password)
+                            failure = error?.detail
+                            if error == nil { password = "" }
+                            isSigningIn = false
+                        }
+                    }
+                    .font(.bodyStrong)
+                    .disabled(isSigningIn || server.isEmpty || userName.isEmpty || password.isEmpty)
+                }
                 Section("Server") {
                     TextField("Server address", text: $server)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                Section {
-                    TextField("User ID", value: $userID, format: .number)
-                        .keyboardType(.numberPad)
-                } header: {
-                    Text("User ID")
-                } footer: {
-                    Text("This version doesn't have passwords yet, so you sign in with your user ID.")
-                }
-                Button("Sign in") {
-                    isSigningIn = true
-                    Task {
-                        failure = await model.signIn(server: server, userID: userID)?.detail
-                        isSigningIn = false
-                    }
-                }
-                .font(.bodyStrong)
-                .disabled(isSigningIn || server.isEmpty)
             }
             .navigationTitle("Ingenious Meetings")
+            .onChange(of: creating) {
+                failure = nil
+                model.sessionNotice = nil
+            }
         }
     }
 }
