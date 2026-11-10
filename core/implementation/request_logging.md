@@ -2,13 +2,13 @@
 
 ## Scope and authority
 
-Implementation status: logging-only parsing and direct user-owned Messages are already implemented. Historical conversion instructions below describe the original transition; current prototype setup reconstructs the database directly from create.sql. The planned manual Zoom endpoints reuse this completed foundation.
+Implementation status: logging-only parsing and direct user-owned Messages are already implemented. Historical conversion instructions below describe the original transition; current prototype setup reconstructs the database directly from create.sql. The implemented manual Zoom endpoints reuse this completed foundation.
 
 Remove permanent API request storage. Replace parse_api_input with parse_api_request, which parses frontend requests, authenticates protected callers through their bearer sessions, and logs safe request metadata. Keep conversation messages as permanent user-owned history. The active manual Zoom APIs use this same frontend parser. The separate signature-first Zoom webhook parser is retained only in the deprecated webhook design.
 
 This user-approved design supersedes the Request table, Request-before-guard ordering, database-generated request IDs, and original-args audit requirements in [database.md](database.md), [server_chat.md](server_chat.md), [information.md](information.md), [information_description.md](information_description.md), and the project instructions. It also supersedes the earlier Zoom-only empty-args audit exception. Other chat, organization, meeting, task, and Zoom connection decisions remain in effect.
 
-The parser/message changes below are implemented. This document update does not alter runtime code or reconstruct a database. Adding the planned manual Zoom APIs reuses this foundation.
+The parser/message changes below are implemented. This document update does not alter runtime code or reconstruct a database. The implemented manual Zoom APIs reuse this foundation; the account/session extension adds authentication without restoring request persistence.
 
 ## Folder and function ownership
 
@@ -17,13 +17,13 @@ The parser/message changes below are implemented. This document update does not 
 | core/utils/verify/verify.py | Rename parse_api_input to parse_api_request; generate correlation metadata, parse public/protected envelopes, authenticate protected callers, and log accepted request metadata without a Request insertion |
 | core/utils/db/users.py | Retain check_user and direct user deletion; message deletion follows the new direct foreign key |
 | core/utils/db/harness_db.py | Read messages directly by user_id; save_messages accepts user_id instead of request_id |
-| core/utils/db/common.py | Remove save_request and its now-unused Jsonb import; remove the empty module once all imports are gone |
+| core/utils/db/common.py | Removed along with save_request; no current runtime module or audit writer remains |
 | core/handlers/chat.py | Reuse the parser's generated request ID for guard ownership and native HumanMessage identity; use user_id for all message writes |
 | core/handlers/organizations.py, members.py, meetings.py, tasks.py, users.py | Rename parser imports/calls; retain existing action transactions, permissions, and account-deletion coordination |
 | core/main.py | Retain shared error formatting and request_id metadata; no request database writer, request logging middleware, or completion logger |
 | core/db/create.sql | Remove requests; replace Messages.request_id with user_id and the matching direct-user index |
 | core/implementation/zoom.md | Apply logging-only parsing to all active frontend Zoom APIs; retain the distinct callback and deprecated webhook reference |
-| core/API usage.md, core/README.md | Update request persistence and account-deletion descriptions when implementation is complete |
+| core/API usage.md, core/README.md | Document implemented authentication, metadata-only requests, and direct ownership/cascade deletion |
 | core/test/ | Update existing parser, message ownership, chat guard, account deletion, SQL, and integration expectations during implementation |
 
 Keep ordinary module functions and native dictionaries. Add no dependency, middleware layer, logging wrapper, request store, event table, or migration runner. Existing historical comments stay under the project's comment policy when matching code is removed; active prose and function contracts must reflect the new design.
@@ -62,7 +62,7 @@ Malformed or rejected common requests still have a generated request_id on reque
 
 Request metadata excludes args, body, prompt, authorization code, OAuth state, headers, query string, client secret, access/refresh tokens, provider response, and exception objects. Do not serialize args into logs as a substitute for removing request_args from the database. Use fixed operation names rather than a raw URL. Retain the existing unexpected-HTTP-error exception/traceback rule, with Zoom errors translated to controlled exceptions before reaching it.
 
-Logging uses the standard application logging configuration and deployment log destination. Ensure the accepted-request logger's INFO events are enabled when implementing; no log file format, retention schedule, analytics reader, or durable replay capability is added here. Logs can themselves be retained on disk or by deployment tooling; this decision removes database request history, not all possible persistence of diagnostics.
+Logging uses the standard application logging configuration and deployment log destination. The accepted-request logger enables INFO events; no log file format, retention schedule, analytics reader, or durable replay capability is added here. Logs can themselves be retained on disk or by deployment tooling; this decision removes database request history, not all possible persistence of diagnostics.
 
 ## Parser catalog
 

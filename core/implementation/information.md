@@ -1,4 +1,4 @@
-# Information API implementation plan
+# Information API implementation
 
 
 ## Scope and boundaries
@@ -11,7 +11,7 @@ Reusable reasoning belongs under core/utils/information. These helpers may call 
 
 Reuse parse_api_request in core/utils/verify/verify.py for JSON/envelope checks and bearer authentication. validate_session owns its short authentication transaction and commits session refresh or deletion before endpoint validation and the separate action transaction. Later domain errors cannot undo that commit. No Request row is stored. Reuse main.process_api_http_error for HTTP response formatting and the approved unexpected-error traceback logging; handle_unexpected_error middleware returns that response before Starlette rethrows. Add no other formatter or dispatcher. Main registers each API with its own explicit app.add_api_route call.
 
-Use the existing Python/FastAPI/psycopg stack and ordinary functions/dicts. Add no dependencies, DTOs, ORM, query builder, service classes, migrations, caching, jobs, or retry machinery. This document changes the implementation plan, not runtime code.
+Use the existing Python/FastAPI/psycopg stack and ordinary functions/dicts. Add no dependencies, DTOs, ORM, query builder, service classes, migrations, caching, jobs, or retry machinery. The described Information handlers and helpers are implemented; session-specific account endpoints are documented separately in session.md.
 
 ## Folder and function ownership
 
@@ -26,7 +26,6 @@ All functions listed below are the complete information API inventory. Handler n
   - **users.py:** handle_delete_user.
 - **core/utils/verify/verify.py** — reuse parse_api_request and validate_session; keep ticket logic in the shared verifier.
 - **core/utils/db/** — SQL and database results only. Every function receives connection first.
-  - **common.py:** existing save_request only.
   - **organizations.py:** get_organization, lock_organization, list_user_organizations, find_organization, list_all_organizations, list_user_led_organizations, insert_organization, update_organization_leader, delete_organization.
   - **members.py:** list_organization_members, list_member_positions, list_user_memberships, insert_membership, update_member_role, delete_membership.
   - **tasks.py:** load_organization_tasks, load_task_history, count_task_history, load_meeting_outcomes, insert_task, insert_snapshot, delete_task.
@@ -45,7 +44,7 @@ The summary reader now belongs with the other non-database helpers in utils/info
 
 ### Dependencies and reuse
 
-Database modules do not import one another, handlers, information helpers, verification, or main. They may join other tables in SQL without importing their Python modules. Consequently the old organization/member/task/user cycles disappear: common.py no longer needs non-audit functions as a circular-import workaround.
+Database modules do not import one another, handlers, information helpers, verification, or main. They may join other tables in SQL without importing their Python modules. The SQL modules are independent leaves; the old common.py and save_request audit writer have been removed.
 
 Information access imports only the task and meeting SQL modules for existence/organization reads. Information tasks imports information access and the task/member SQL modules for snapshot preparation and assignee eligibility. Information members imports information tasks and the membership SQL module. Information meetings uses standard-library file/JSON tools; the summary reader does no database or name lookup, and its old diagnostic filter is retired. Nothing imports a handler or main from these helpers. Handlers compose these functions and own the transaction.
 
@@ -78,7 +77,7 @@ Target-role comparison, promotion/demotion branching, Leader-transfer prerequisi
 | args | Original submitted argument object returned by parse_api_request without argument logging or request storage. Each handler validates its own fields and derives normalized values/defaults for the action. |
 | api_name | Fixed route name without its leading slash, such as organizations/read. Never supplied by the frontend. |
 | request_ts | UTC timestamp captured before reading the body. |
-| request_id | Integer committed by existing save_request; attach it to request.state for controlled logging. Never use it to order task history. |
+| request_id | UUID string generated at parser entry and attached to request.state for safe logging and guard ownership. Never use it to order task history. |
 | org_id | Integer organization selected by the frontend. |
 | task_id | Integer stable task identity in that organization. |
 | meeting_id | Integer internal meeting occurrence identity, not its Zoom number. |
@@ -91,7 +90,7 @@ Target-role comparison, promotion/demotion branching, Leader-transfer prerequisi
 | organization | Organization dictionary returned by get_organization: org_id, org_name, leader_id, register_ts. Read independently from locking and permission checks. |
 | snapshot | Complete current/history task row dictionary described below. Internal and never returned wholesale. |
 
-All fields listed as API arguments are required unless a default is explicitly given. Empty args still means an object. Reject Boolean values where an integer is required. Accept integer IDs representable by the database integer type; a well-formed but nonexistent ID receives the agreed 422 error. Normal names are lowercase. Meeting and task titles preserve capitalization.
+All fields listed as API arguments are required unless a default is explicitly given. Empty args still means an object. Reject Boolean values where an integer is required. Accept integer IDs representable by the database integer type; a well-formed but nonexistent domain-record ID receives the agreed 422 error. A nonexistent caller cannot have a matching session and receives 401 during authentication. Normal names are lowercase. Meeting and task titles preserve capitalization.
 
 ### Person
 
@@ -104,7 +103,7 @@ All fields listed as API arguments are required unless a default is explicitly g
 
 Current roster entries have non-null names and add position, one of Member, Executive, or Leader. Derive Leader by comparing user_id with organizations.leader_id; never store it in belongs.position.
 
-Person arrays sort by first_name, last_name, then user_name ascending. Deleted/unresolved users come last, sorted by user_id. Existing task/history endpoints may keep load_people for each snapshot's assignee IDs and individual editors. Planned /meetings/read instead consumes current assignee person objects from the existing linked-task query, eliminating its separate per-task name queries. people_mentioned and visibility-skipped assignees use the validated IDs/names stored at extraction time, without current-name queries. No general person cache or indexing helper is added.
+Person arrays sort by first_name, last_name, then user_name ascending. Deleted/unresolved users come last, sorted by user_id. Existing task/history endpoints may keep load_people for each snapshot's assignee IDs and individual editors. /meetings/read consumes current assignee person objects from the existing linked-task query, eliminating its separate per-task name queries. people_mentioned and visibility-skipped assignees use the validated IDs/names stored at extraction time, without current-name queries. No general person cache or indexing helper is added.
 
 ### Internal complete task snapshot
 
@@ -234,7 +233,7 @@ Remove error_reason from the response and final artifact. Read the four artifact
 ## Connection, validation, and error workflow
 
 1. Handler awaits parse_api_request(request, fixed API name). The verifier generates request.state.request_id, checks JSON/envelope and the bearer ticket, and commits session refresh before returning user_id/args. Invalid JSON is 400, invalid envelope or out-of-range actor ID is 422, and rejected authentication is 401. Expired matching sessions are deleted and committed before 401. No request arguments are stored or logged.
-2. The handler validates its own args and applies defaults, including deduplicating add and remove ID arrays before testing overlap/emptiness. It retains the audit record on 422. It performs simple local checks directly, including Member/Executive input values, date syntax, blank names, and assignment-array overlap/emptiness. No extra input parser is added.
+2. The handler validates its own args and applies defaults, including deduplicating add and remove ID arrays before testing overlap/emptiness. An argument error does not undo the already committed session refresh; there is no audit record. It performs simple local checks directly, including Member/Executive input values, date syntax, blank names, and assignment-array overlap/emptiness. No extra input parser is added.
 3. The handler opens the action connection and transaction. Every SQL function/helper for this action receives that same connection. On normal exit the handler commits; on a raised error it rolls back uncommitted action writes. Ordinary reads and previews retain the original default Read Committed behavior; do not add Repeatable Read transactions or organization locks to solve concurrent-read consistency for this MVP. The prior authentication commit is independent; account deletion cascades that caller's session, Messages, and Credentials.
 4. For an existing-organization mutation, the handler explicitly calls lock_organization before list_member_positions or other membership/latest-snapshot reads used to authorize or apply the action. Account deletion may first discover membership IDs and reject existing leadership without writing; its final membership/leadership checks happen after locking all discovered organizations. Hold that organization row lock until action completion. get_organization retrieves organization information; list_member_positions retrieves user IDs and derived positions. Neither acquires the explicit lock or checks permission. Account deletion locks all affected organizations in ascending ID order before its final checks and changes. Self-joining still locks first, but permits a nonmember and therefore does not require existing membership. Registration creates a new row rather than locking an existing organization. Previews use no lock and do not reserve/compare later effects.
 5. SQL functions return data, except lock_organization which returns None. list_member_positions returns user_id/position rows with Member, Executive, or Leader, omitting IDs without membership and raising no business error. Callers build a user_id-to-position lookup; a missing ID maps to None. Handlers interpret a missing actor/target position as the appropriate controlled 422 and compare non-null positions to enforce authority or filter visibility. Element-specific require helpers check only record existence and organization ownership. Other reasoning interprets missing rows, unchanged values, and conflicts. Do not move permission or validation decisions into db functions.
@@ -504,7 +503,7 @@ Remove a meeting without deleting linked task history.
 
 #### check_user
 
-Check whether the caller exists before recording a request.
+Check account existence for chat's post-guard recheck and the configured Zoom test callback; protected frontend authentication uses sessions instead.
 
 - **Inputs:** connection: caller-owned async database connection; user_id: integer proposed caller.
 - **Modifies:** Read-only; move the existing query from common.py without changing behavior.
@@ -930,7 +929,7 @@ No collection is returned. Failure to satisfy the leadership prerequisite change
 
 | Step | Files/functions in dependency order | Result |
 | --- | --- | --- |
-| 1 | utils/db/common.py save_request; utils/db/users.py check_user/load_people/delete_user; existing utils/verify/verify.py import adjustment. | Every SQL function uses connection; shared verification commits its earlier Request transaction outside those functions. |
+| 1 | utils/db/users.py identity/account SQL; utils/db/sessions.py; utils/verify/verify.py. | SQL functions use caller-owned connections; shared validation commits session changes before separate domain transactions. No Request table or audit writer remains. |
 | 2 | utils/db/organizations.py: all nine SQL functions; utils/db/members.py: all six SQL functions. | Organization/member queries and writes exist as independent leaf modules, without HTTP validation. |
 | 3 | utils/db/tasks.py: load_organization_tasks, load_task_history, count_task_history, load_meeting_outcomes, insert_task, insert_snapshot, delete_task; utils/db/meetings.py all three SQL functions. | All remaining SQL operations exist without policy or response shaping. |
 | 4 | utils/information/access.py: require_task, require_meeting. | Task/meeting existence and organization checks only; handlers own membership, role, and visibility checks and explicitly call lock_organization. |
@@ -941,11 +940,11 @@ No collection is returned. Failure to satisfy the leadership prerequisite change
 | 9 | handlers/members.py six handlers; handlers/users.py one handler. | Role, transfer, removal, departure, and account workflows use SQL-only db functions and shared reasoning helpers. |
 | 10 | handlers/tasks.py eleven handlers. | Four field edits reuse change_task_field; other one-off endpoint decisions remain inline. |
 | 11 | Six meeting handlers, including manual summary extraction in zoom.md. | Preserve visibility/deletion behavior; implement revised read fields alongside manual extraction. |
-| 12 | main.py imports for the 28 information handlers and 28 explicit add_api_route calls with POST and success status. | Existing middleware/formatter and application lifetime are reused; frontend error details remain controlled. |
+| 12 | main.py imports for all 29 Information handlers, including manual extraction, and explicit POST registrations with their success statuses. | Existing middleware/formatter and application lifetime are reused; frontend error details remain controlled. |
 
 ## Scope boundaries
 
-Do not implement runtime code while editing this plan. Keep existing Information behavior except the extraction/read changes. Reuse chat model construction only as described in zoom.md; do not refactor chat execution or persistence. Shared check_user/save_request already take connection in the current code; preserve that ownership pattern. The action connection is opened by the handler and passed into all SQL functions and asynchronous reasoning helpers.
+Do not implement runtime code while editing this plan. Keep existing Information behavior except the extraction/read changes. Reuse chat model construction only as described in zoom.md; do not refactor chat execution or persistence. check_user and the session SQL helpers take caller-owned connections; save_request no longer exists. Preserve that ownership pattern. The action connection is opened by the handler and passed into all SQL functions and asynchronous reasoning helpers.
 
 Zoom account connection, registration, and manual transcript retrieval are implemented under zoom.md. The manual summary writer/retry is implemented. Evidence storage, embeddings, RAG, task matching, and automatic processing remain outside this extension. No assignment acknowledgement storage or server badges. No universal task/profile/name editor. No soft deletion, preview tokens, optimistic revision checks, write retries, or new error-handling functions. Future file-artifact cleanup remains separately designed. Native database constraints and the single action transaction remain required.
 

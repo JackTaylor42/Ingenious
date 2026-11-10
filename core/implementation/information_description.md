@@ -5,7 +5,7 @@
 
 This document records the agreed organization, meeting, task, history, and account-management API design. It describes behavior and returned information, not implementation code. The decisions come from the API review following docs/EGMUIUX.md and the database descriptions. Explicit decisions made during that review replace conflicting frontend-document assumptions for this MVP.
 
-There are 28 existing Information APIs and one approved planned extraction API in this design. All use POST and accept the acting user's integer user_id plus an args object. The fields listed under each API are the contents of args. The frontend supplies the active org_id for existing Information APIs; organization discovery and membership listing let it obtain organization IDs. POST /meetings/summary instead derives org_id from its internal meeting_id.
+There are 29 implemented Information APIs, including manual summary extraction. Account creation, login, and logout are implemented separately under session.md. The 29 Information APIs use POST and accept the acting user's integer user_id plus an args object and bearer ticket. The fields listed under each API are the contents of args. The frontend supplies the active org_id for existing Information APIs; organization discovery and membership listing let it obtain organization IDs. POST /meetings/summary instead derives org_id from its internal meeting_id.
 
 | API | Purpose | Successful HTTP status |
 | --- | --- | --- |
@@ -21,8 +21,8 @@ There are 28 existing Information APIs and one approved planned extraction API i
 | /organizations/leave | Leave the caller's organization membership | 204 |
 | /organizations/delete | Permanently delete an organization | 204 |
 | /meetings/list | List accessible meeting occurrences | 200 |
-| /meetings/read | Read meeting information, current linked tasks, and processing results; summary-field changes planned | 200 |
-| /meetings/summary | Planned manual extraction of topics, decisions, people, and new tasks | 204 |
+| /meetings/read | Read meeting information, current linked tasks, and stored summary fields | 200 |
+| /meetings/summary | Manual extraction of topics, decisions, people, and new tasks | 204 |
 | /meetings/visibility-preview | Preview the effect of applying meeting visibility to linked tasks | 200 |
 | /meetings/visibility | Change meeting visibility and optionally linked task visibility | 204 |
 | /meetings/delete | Permanently delete a meeting record | 204 |
@@ -39,7 +39,7 @@ There are 28 existing Information APIs and one approved planned extraction API i
 | /tasks/delete | Permanently delete a task and its history | 204 |
 | /users/delete | Delete the caller's account after leaving every organization | 204 |
 
-Meeting creation is excluded for now. Processing retry and cited-source reads were discussed but are not part of these 28 reviewed APIs. The existing /chat API retains controlled HTTP/SSE responses. Shared parsing now rejects invalid envelopes with 422 and rejected sessions with 401. It stores no Requests. Unexpected HTTP failures retain the approved single exception/traceback log while frontend 500 responses remain generic. Account deletion additionally requires the agreed per-user chat-guard coordination when that endpoint is implemented. Earlier suggestions to separately change chat malformed-JSON handling were withdrawn; reuse the current shared verifier.
+Zoom meeting registration is implemented separately under zoom.md. Manual transcript retrieval and POST /meetings/summary provide the agreed retry paths; cited-source reads and automatic processing remain excluded. The existing /chat API retains controlled HTTP/SSE responses. Shared parsing now rejects invalid envelopes with 422 and rejected sessions with 401. It stores no Requests. Unexpected HTTP failures retain the approved single exception/traceback log while frontend 500 responses remain generic. Implemented account deletion uses the agreed per-user chat guard. Earlier suggestions to separately change chat malformed-JSON handling were withdrawn; reuse the current shared verifier.
 
 ## Shared request, access, and response choices
 
@@ -520,11 +520,12 @@ User deletion cascades their session, Messages, and Credentials. Preserve organi
 
 ## Error behavior and checks
 
-All statuses below apply to these new APIs. /chat remains unchanged. Return the first error encountered during sequential validation; do not collect an array of errors. Use the existing shared verifier for JSON/envelope parsing, caller verification, and request recording first. Then validate endpoint args, check current access and authority, and validate the requested change before saving it. Errors contain only detail as a controlled explanatory string, with no success flag, error identifier, returned task, or matching record data.
+All statuses below apply to these new APIs. /chat remains unchanged. Return the first error encountered during sequential validation; do not collect an array of errors. Use the existing shared verifier for JSON/envelope parsing, session authentication and its committed refresh first; no Request record is stored. Then validate endpoint args, check current access and authority, and validate the requested change before saving it. Errors contain only detail as a controlled explanatory string, with no success flag, error identifier, returned task, or matching record data.
 
 | HTTP status | Agreed use |
 | --- | --- |
 | 400 | Malformed JSON |
+| 401 | Missing, incorrect, replaced, or expired session ticket |
 | 422 | Wrong or missing input, invalid dates or enum values, nonexistent database references, missing required memberships, forbidden resources, insufficient authority, ineligible assignees, overlapping add/remove arrays, or two empty assignment arrays |
 | 409 | Duplicate organization names or memberships, unchanged submitted values or roles, already-assigned additions, absent-assignee removals, a Leader attempting to leave or delete their account, removing an Executive before demotion, or transferring leadership to oneself |
 | 500 | Unexpected backend failure, with a fixed controlled explanation |
@@ -559,15 +560,15 @@ The following remain outside this implementation design:
 
 - Additional meeting-registration behavior beyond the implemented Zoom contracts; the implemented check/add and manual retrieval designs are in zoom.md.
 - New connection-status or disconnect APIs beyond the implemented Zoom OAuth connection/reconnection behavior.
-- The previously proposed /meetings/reprocess route and automatic processing workers; the approved manual POST /meetings/summary is planned separately.
+- The previously proposed /meetings/reprocess route and automatic processing workers; manual POST /meetings/summary is implemented separately.
 - The previously proposed /sources/read API, evidence passages, embeddings, search, and grounded-answer implementation.
 - Task matching, evidence processing, and generic diagnostic storage. The approved four-field summary writer and read changes are now specified; error_reason and general diagnostics are excluded.
 - Cleanup or retention of future transcript, summary, evidence, and processing-work artifacts when meetings, tasks, organizations, or accounts are deleted. The deletion contracts here define database-row effects and later access, without inventing those storage relationships.
-- A universal task-editing API, task-name editing, user-profile editing, organization-name editing, sign-up, and other changes to chat behavior beyond the shared-verifier unknown-caller status. Only the specific manually editable task fields reviewed above are included.
+- A universal task-editing API, task-name editing, user-profile editing, organization-name editing, and other unrelated chat changes. Account creation/login/logout are implemented under session.md; the shared verifier now authenticates bearer sessions. Only the specific manually editable task fields reviewed above are included.
 
 The original frontend exclusions of organization discovery/creation, self-joining, manual task creation, manual task edits, and completed departure were intentionally expanded. Its created-only meeting visibility option, registrant-only processing diagnostics, meeting-dated history, and omission count were also intentionally replaced. Other meeting/task ownership and current-access rules continue to apply.
 
-This document records design decisions only. It does not claim that the APIs, file storage, processing functions, or frontend behavior have been implemented or tested.
+The Information APIs, summary artifact reader, and manual summary/task writer described here are implemented. Frontend behavior is outside this backend document; execution evidence remains separate from the design.
 
 ## Excluded manual extraction choices
 

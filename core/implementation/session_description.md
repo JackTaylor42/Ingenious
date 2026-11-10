@@ -3,7 +3,7 @@
 ## Scope and status
 
 - This document records the agreed account creation, login, logout, and session rules in plain language.
-- This is a design document only. Implementation requires separate, explicit permission.
+- Account creation, login, logout, password hashing, and bearer-session validation are implemented. This document records their current behavior; further changes still require a user request.
 - These decisions replace the earlier prototype rule that frontend requests only needed an existing user ID.
 - Session authentication proves which account is calling. Organization membership, roles, and visibility still follow the existing rules and current database records.
 
@@ -12,14 +12,15 @@
 - Use POST /users/create.
 - Account creation requires no existing user ID or session ticket.
 - The request contains an args object with user_name, first_name, last_name, and password.
-- Return the new user_id after creating the account.
+- Return HTTP 201 with the new user_id after creating the account.
+- Reject an existing normalized username with HTTP 409 and detail `Username already exists.`. Lowercasing makes differently capitalized versions of the same username duplicates. Preserve the existing account, password, names, and session; never overwrite them during signup.
 - Creating an account does not log the user in. The frontend must make a separate login request.
 - Keep the existing lowercase storage rules for usernames, first names, and last names, and the existing username uniqueness and length rules.
 - For creation and login, require user_name to be a string and check its 30-character limit after lowercasing. Missing or non-string usernames return 422 before lookup. First and last names must be strings when creating an account. Existing rules permit empty usernames and empty first/last names; this design adds no nonblank requirement.
 
 ## Passwords
 
-- Add password_hash to the users table.
+- The users table contains required password_hash text.
 - Passwords must contain 8–20 characters, inclusive.
 - Passwords must contain no whitespace, including spaces, tabs, and newlines.
 - Passwords remain case-sensitive. Do not trim or lowercase them.
@@ -46,7 +47,7 @@
 
 ## Session storage
 
-- Add a sessions table with session_id, user_id, ticket, start_time, and end_time.
+- The sessions table contains session_id, user_id, ticket, start_time, and end_time.
 - session_id is the primary key identifying a session row.
 - user_id refers to the users table and is unique in sessions. Each user can have at most one session row.
 - Deleting a user also deletes that user's session row.
@@ -119,9 +120,9 @@
 
 ## Database setup and delivery
 
-- Update core/db/create.sql for fresh database creation with password_hash and sessions.
+- core/db/create.sql creates the complete schema, including password_hash and sessions. Deploying the runtime alone does not update an existing database; the approved setup requires an explicit stop/delete/create/start when rebuilding is authorized.
 - Preserve the seeded admin account and use a salted hash of its approved password.
-- During the separately authorized implementation, generate the admin hash once with the same hash_password function used for account creation, then place only that encoded hash in create.sql. No separate provisioning script, environment setting, or recurring setup step is needed.
+- The admin hash was generated once with the same scrypt settings as hash_password and is stored in encoded form in create.sql. Rebuilds reuse that stored hash. No separate provisioning script, environment setting, or recurring hash-generation step is needed.
 - Existing databases are not changed automatically by editing create.sql.
 - Database reconstruction remains a separate, explicit maintenance action.
 - The agreed work concerns the backend and its API contract. Frontend implementation is separate.
@@ -129,8 +130,9 @@
 
 ## Excluded choices
 
-- DO NOT implement code merely because the design has been approved. Wait for explicit implementation permission.
+- DO NOT expand the implemented account/session behavior without an explicit user request.
 - DO NOT automatically log in a newly created account.
+- DO NOT create a second account for an existing normalized username or overwrite its password, names, or session during signup.
 - DO NOT accept only a user ID as authentication for a protected frontend API.
 - DO NOT put session tickets in the JSON request body or URL. Use the Authorization header.
 - DO NOT store plaintext passwords or plaintext session tickets in the database.

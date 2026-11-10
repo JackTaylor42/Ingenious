@@ -3,7 +3,7 @@
 
 ## Purpose and status
 
-This document records the agreed Zoom behavior in plain language. It combines the current [connection and access plan](zoom.md) with meeting registration, manual session selection/transcript retrieval, and the approved manual extraction of topics, decisions, people, and new tasks. Connection, registration, and transcript retrieval are implemented; POST /meetings/summary and its meeting-read changes are also implemented. The former webhook design is retained below as deprecated reference. It describes what the features must do; it does not claim that every feature has been implemented or tested.
+This document records the agreed Zoom behavior in plain language. It combines the current [connection and access plan](zoom.md) with meeting registration, manual session selection/transcript retrieval, and the approved manual extraction of topics, decisions, people, and new tasks. Connection, registration, and transcript retrieval are implemented; POST /meetings/summary and its meeting-read changes are also implemented. The former webhook design is retained below as deprecated reference. These manual runtime features are implemented. Deprecated webhooks remain excluded; execution evidence is recorded separately from this design.
 
 The current zoom.md contains later changes to testing callbacks, refresh ownership, and access-token rejection. Those current choices take precedence over earlier alternatives from the discussion. Meeting registration adds the two APIs described here; the older statement that registration is outside the connection milestone still describes that milestone, rather than a rejection of this new work.
 
@@ -642,7 +642,7 @@ These state changes also apply when a prior delivery had already marked the tran
 - Decided to not expose separate meeting, occurrence, and session-unavailable messages; use Zoom meeting is unavailable.
 - Decided to not return 503 merely because a verified session's summary is unavailable; use 422 and allow manual retry.
 - Decided to not automatically refresh/retry a rejected resource call or delete credentials solely because of its HTTP 401.
-- Decided to not present completed OAuth/logging work as pending implementation or claim the planned manual APIs are deployed.
+- Decided to not present implemented APIs as pending work or claim a deployment is current without checking its running routes and database schema.
 
 ### Fresh database setup
 

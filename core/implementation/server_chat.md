@@ -5,11 +5,11 @@
 
 This document records the final filesystem and runtime design for the user-owned chat API. [AGENTS.md](../../AGENTS.md) supplies the approved prototype boundaries; [harness contracts](../archive/server&chat_description.md) define behavior, and [database implementation](database.md) defines the schema and SQL setup.
 
-The backend uses Python 3.12+, FastAPI lifespan, native LangChain agents/provider integrations, psycopg 3 async pooling, httpx, and sse-starlette EventSourceResponse. core/ is the backend root. The milestone includes POST /chat and a demonstration weather tool. It includes backend SSE delivery without frontend screens, Zoom ingestion, workers, task processing, embeddings, or RAG.
+The backend uses Python 3.12+, FastAPI lifespan, native LangChain agents/provider integrations, psycopg 3 async pooling, httpx, and sse-starlette EventSourceResponse. core/ is the backend root. This document covers POST /chat, its demonstration weather tool and backend SSE delivery, and the implemented account/session extension. Other implemented Information, Zoom, and manual task-extraction APIs are specified in information.md and zoom.md. Workers, embeddings, and RAG remain excluded; core/ contains no frontend screens.
 
 ## Final filesystem
 
-Paths are relative to the repository root. Local environment/runtime artifacts are marked local; they are not tracked source files.
+Paths are relative to the repository root. The tree lists the chat/account foundation; Information and Zoom files are cataloged in their own documents. Local environment/runtime artifacts are marked local and are not tracked source files.
 
 ```text
 core/
@@ -29,7 +29,8 @@ core/
 │   ├── start.sh
 │   └── stop.sh
 ├── handlers/
-│   └── chat.py
+│   ├── chat.py
+│   └── users.py
 ├── utils/
 │   ├── verify/
 │   │   ├── passwords.py
@@ -53,7 +54,9 @@ core/
 │   ├── database.md
 │   ├── server_chat.md
 │   ├── information.md
-│   └── information_description.md
+│   ├── information_description.md
+│   ├── session.md
+│   └── session_description.md
 └── test/
     ├── .gitignore
     ├── pyproject.toml
@@ -106,13 +109,13 @@ handlers, utils, utils.db, utils.harness, and utils.verify use Python namespace 
 
 | Module | Project imports | Boundary |
 | --- | --- | --- |
-| main.py | handlers.chat, utils.harness.runners | Lifetime, route registration, shared HTTP error formatting/logging |
+| main.py | handlers.chat, handlers.users, other registered handlers, utils.harness.runners | Lifetime, route registration, shared HTTP error formatting/logging |
 | utils/verify/verify.py | utils.db.sessions | Shared envelope validation and metadata-only logging |
 | handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.verify.verify, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
 | utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
 | utils/harness/runners.py | None | TOML/environment loading and ordering |
-| utils/db/users.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
+| utils/db/users.py, utils/db/sessions.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
 
 The application owns the active runner list, native async database pool with dict rows, and a dictionary mapping active user_id to its owning request_id. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. No startup provider calls, tool clients, shared agents, migrations, or configuration hot reload are added. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
 
@@ -164,7 +167,7 @@ build_agent retains partial resources until create_agent succeeds and cleans the
 
 ## Production function catalog
 
-Functions are ordinary module-level functions; network/database operations and lifespan are async. Inputs and state below are ordinary native objects, dictionaries, or lists. The table covers the complete production function inventory, including the shared database functions detailed in [database.md](database.md).
+Functions are ordinary module-level functions; network/database operations and lifespan are async. Inputs and state below are ordinary native objects, dictionaries, or lists. The table covers the server/chat baseline. The account/session extension catalog below and the Information/Zoom documents cover the additional implemented functions; shared SQL is detailed in [database.md](database.md).
 
 | Function | File | Inputs | Modified state/resources | Output and contract |
 | --- | --- | --- | --- | --- |

@@ -138,7 +138,7 @@ Initialize the HTTP client in the existing lifespan, close it through its async 
 
 ### parse_api_request — core/utils/verify/verify.py
 
-Follow [request_logging.md](request_logging.md): replace parse_api_input with parse_api_request, retaining the two-argument signature, envelope checks, and centralized bearer authentication. Generate a string request_id at entry and attach it to request.state for correlation; do not allocate it through SQL.
+The implemented parse_api_request follows [request_logging.md](request_logging.md), retaining its two-argument signature, envelope checks, and centralized bearer authentication. The old parse_api_input name is no longer used. Generate a string request_id at entry and attach it to request.state for correlation; do not allocate it through SQL.
 
 For the fixed backend-supplied request_api_name zoom/connect, log only the generated request ID, operation, verified user ID, and arrival timestamp. Return the original args in memory for handler validation and exchange. Never log the authorization code, arbitrary extra fields, or frontend state. The same metadata-only rule applies to other frontend APIs; no Zoom-only audit exception or save_request call remains. Invalid codes may produce controlled error logs but never a Requests row.
 
@@ -436,7 +436,7 @@ This extension is implemented, including required frontend timezone, backend-der
 | core/utils/harness/runners.py | Reuse order_runners and the already loaded configuration |
 | core/utils/information/meetings.py | Change load_meeting_summary to the four-field artifact/person/skipped-task shapes; retire filter_not_applied's old diagnostics contract |
 | core/utils/db/tasks.py and core/handlers/meetings.py | Include current assignee person objects in the existing linked-task query and consume them in meeting reads, without per-task name queries |
-| core/implementation/information.md and information_description.md | Replace old error_reason/string-people/general-diagnostic contracts with the planned extraction/read contracts |
+| core/implementation/information.md and information_description.md | Replace old error_reason/string-people/general-diagnostic contracts with the implemented extraction/read contracts |
 
 Add exactly five functions: handle_generate_meeting_summary, run_summary_agent, summary_submission, insert_meeting_snapshot, and set_meeting_summary_status. Reuse the existing namespace layout and dependencies. Keep one-use JSON validation, person mapping, task partitioning, and file operations inline. SQL functions perform SQL only, take caller-owned connections, and never commit or raise business HTTP errors. Existing insert_snapshot remains the manual-edit function; it explicitly writes editor and a null meeting_id, so it is not the meeting-source writer.
 
@@ -570,7 +570,7 @@ The request-logging conversion and connection/access foundation are completed pr
 | 4 | Completed foundation: HTTP resource lifetime and existing Zoom network helpers | exchange_zoom_code, _exchange_zoom_refresh_token, and load_zoom_user_id work through controlled error boundaries; invalid grants are distinguished from outages and client-configuration failures |
 | 5 | Completed foundation: Two handlers and explicit routes | Callback encodes values and returns 302 to the exact app URI; connect commits the actor association and shared credentials before empty 204 |
 | 6 | Completed foundation: Internal check_zoom_access | Valid reuse makes no HTTP call/write; the one-minute boundary delegates to transactional refresh; explicit refresh always exchanges using the current locked token; shared update/deletion commits correctly; results pair access_token with issuer_user_id |
-| 7 | Completed foundation: API/configuration documentation and development verification | Contracts distinguish implemented connection/access from planned meeting APIs; automated HTTP/SQL checks and any manual OAuth validation are reported separately |
+| 7 | Completed foundation: API/configuration documentation and development verification | Contracts describe implemented connection/access and meeting APIs; automated HTTP/SQL checks and any manual OAuth validation are reported separately |
 | 8 | Fresh schema source implemented; live reconstruction requires explicit maintenance | UUID is nullable/nonunique; new registration IDs are stored; partial pending uniqueness uses org_id and meeting_zoom_number with actual_time null; existing has_happened derivation and read permissions remain intact |
 | 9 | Implemented: registration lookup helpers and check/add handlers | Paginated host list and recurring expansion select future entries; direct add verifies host, selection, title, fresh schedule/link, and current organization authority; duplicate races become 409 |
 | 10 | Implemented: one-month past-session listing and sessions route | Current Executive/Leader authority; connected host and stored number filter; actual UUID/start/end list without mutation |
@@ -593,7 +593,7 @@ Manual listing and selection replace automatic event association and periodic po
 
 The verified session association commits before summary retrieval, so happened can be true while transcript_status is pending or error. No summary may have been generated. A later authorized manual request can retrieve or replace the transcript using the same API. File replacement and the status transaction remain separate: files can remain after failed database completion. The meeting guard prevents same-meeting request overlap within one backend process. Do not add a queue, recovery daemon, or filesystem rollback.
 
-Keep the accepted credential connection/reconnection limits. Manual Ingenious-summary extraction and new-task creation are approved next work, described above. Task matching, automatic processing, general artifact cleanup/retention, and publication remain deferred. Meeting resource HTTP-status mapping is decided above. Reject another internal meeting selecting an already assigned actual UUID in the same organization under the short organization lock; same-meeting retries and reuse across organizations remain allowed. Do not add live test history to these documents.
+Keep the accepted credential connection/reconnection limits. Manual Ingenious-summary extraction and new-task creation are implemented as described above. Task matching, automatic processing, general artifact cleanup/retention, and publication remain deferred. Meeting resource HTTP-status mapping is decided above. Reject another internal meeting selecting an already assigned actual UUID in the same organization under the short organization lock; same-meeting retries and reuse across organizations remain allowed. Do not add live test history to these documents.
 
 ## Deprecated webhook design
 
@@ -763,7 +763,7 @@ Files already replaced may remain after later failure. The database remains auth
 - Decided to not expose separate meeting, occurrence, and session-unavailable messages; use Zoom meeting is unavailable.
 - Decided to not return 503 merely because a verified session's summary is unavailable; use 422 and allow manual retry.
 - Decided to not automatically refresh/retry a rejected resource call or delete credentials solely because of its HTTP 401.
-- Decided to not present completed OAuth/logging work as pending implementation or claim the planned manual APIs are deployed.
+- Decided to not present implemented APIs as pending work or claim a deployment is current without checking its running routes and database schema.
 
 ### Fresh database setup
 

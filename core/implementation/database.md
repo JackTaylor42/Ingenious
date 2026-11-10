@@ -242,7 +242,7 @@ The five credential SQL helpers take caller-owned connections and never commit o
 
 ## Meeting and task consumption rules
 
-These contracts govern future consumers; meeting/task runtime code is outside the chat milestone.
+The implemented meeting/task APIs use the ownership and latest-snapshot rules below. Task matching and incoming updates to existing tasks remain future work; the current summary writer creates new tasks only.
 
 - One meeting row starts as an upcoming registration with a nullable actual UUID. The Zoom add API verifies the connected host, organization authority, visibility, and selected scheduled entry. Manual retrieval later associates a verified actual session; it does not infer an exact scheduled PMI appointment or recurring occurrence from that session. Reused numbers and links remain allowed under the pending organization/number rule.
 - Display meeting time with COALESCE(actual_time, scheduled_time). Derive transcript filenames from meeting_id rather than storing them.
@@ -257,19 +257,19 @@ PostgreSQL 18 and psql are user-provisioned. A running instance and a login role
 
 Both database shell scripts first source core/bin/source.sh. Both use Bash to extract host, port, dbname, and user from the space-separated keyword-format DATABASE_DSN and pass explicit host, port, username, and database-name flags to psql. Their initial connection uses dbname=postgres. Extracted values must be unquoted and contain no spaces; an optional password setting is passed through PGPASSWORD, otherwise authentication comes from the environment. Neither invokes Python. Creation has no custom target blacklist; deletion retains the rejection of postgres, template0, and template1 as targets. Both execute the existing SQL through psql with ON_ERROR_STOP set by the SQL file, suppress raw output, and report fixed success/failure text without connection values or raw exceptions.
 
-CREATE DATABASE runs outside a transaction. After connecting to the new database, create.sql creates the schema and development identity in one transaction. The seed defers only organizations_leader_membership, inserts user_name admin, first_name ingenious, last_name admin, organization ingenious, and the user's Executive membership and leadership. Generated IDs link those records; a fresh database gives the dev user ID 1. Additional users are provisioned through explicit SQL.
+CREATE DATABASE runs outside a transaction. After connecting to the new database, create.sql creates the schema and development identity in one transaction. The seed defers only organizations_leader_membership, inserts user_name admin, first_name ingenious, last_name admin, organization ingenious, and the user's Executive membership and leadership. Generated IDs link those records; a fresh database gives the dev user ID 1. The seed stores the precomputed scrypt hash required for admin login. Additional users are created through POST /users/create; duplicate normalized usernames return 409 without changing the existing account.
 
 Creation fails if the database already exists. Schema failure may leave the newly created database without the rolled-back schema; there is no automatic destructive cleanup. delete.sql drops the entire named database after backend connections close and does not terminate sessions automatically. Server startup never executes setup SQL. Changes to create.sql apply to fresh creation; existing databases are not automatically altered. User commands are documented in [core/README.md](../README.md).
 
 ## Excluded designs
 
 - Separate identity/chat databases or required schemas; extra tables beyond the agreed nine; migration runners, setup.py, numbered migrations, migration-history tables, standalone seed programs, and startup schema execution.
-- Identity, organization, meeting, task, individual-record deletion, or conversation-purge APIs/helpers in this milestone; automatic user creation or organization deletion with its leader.
+- Additional identity/profile or conversation-purge APIs beyond the implemented account endpoints; automatic user creation during chat/authentication or automatic organization deletion with its leader.
 - UUID primary keys or request_uuid; gap-free IDs; duplicated user/org ownership on Messages; conversation partitioning by organization; admission-order columns.
 - Requests outcome/status fields, provider/model/key fields, APIKeys/Tools tables, backend routing tables, encrypted-key storage, or additional API-argument constraints.
 - Separate Context, Replies, ToolCalls, Assignments, checkpoint, transcript, embedding, durable-job, crash-recovery, or analytics stores.
 - Parent-message links, request-local turn keys, global provider tool-call uniqueness, tool-result-to-AI foreign keys, or separate copies of native message payloads.
-- Per-token/attempt message rows, pending placeholders, partial-result/status enums, durations, per-attempt tracking, expiry, soft deletion, and sign-in history.
+- Per-token/attempt message rows, pending placeholders, partial-result/status enums, durations, per-attempt tracking, message expiry, soft deletion, and sign-in history. Session expiration is separately required by the sessions contract.
 - JSON object/type consistency checks, duplicate reply/tool columns, fabricated error explanations, and credential scanning/redaction of stored content.
 - Task visibility on tasks, independently permissioned older snapshots, evidence-time ordering, an evidence timestamp, a current-snapshot pointer, or separate assignee state.
 - Foreign keys that erase historical registrants, editors, assignees, or source meeting IDs; unique task names, meeting room numbers, or join links.
@@ -279,7 +279,7 @@ Creation fails if the database already exists. Schema failure may leave the newl
 
 ## Current Zoom setup and exclusions
 
-The completed connection/access foundation and fresh-schema source are distinguished from the pending registration/manual runtime in [zoom.md](zoom.md). The complete decisions and excluded alternatives are in [zoom_description.md](zoom_description.md). Current setup uses explicit database reconstruction through create.sql; old transition scripts are historical, not an extra prerequisite.
+Connection/access, registration, manual transcript retrieval, and manual summary extraction are implemented as specified in [zoom.md](zoom.md). The complete decisions and excluded alternatives are in [zoom_description.md](zoom_description.md). Current setup uses explicit database reconstruction through create.sql; old transition scripts are historical, not an extra prerequisite.
 
 - Decided to not add a stored has_happened Boolean; derive it from actual_time.
 - Decided to not add global UUID uniqueness, an unused UUID-only index, a host-ID column, or a durable meeting-guard table.

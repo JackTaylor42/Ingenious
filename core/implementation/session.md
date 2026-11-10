@@ -1,41 +1,41 @@
-# Account and session implementation plan
+# Account and session implementation
 
 ## Scope and authority
 
-- Implement only the decisions in [session_description.md](session_description.md).
-- This file is a plan, not authorization to write runtime code, change a database, or deploy anything.
+- The account/session runtime implements the decisions in [session_description.md](session_description.md).
+- This file records the implemented files and function contracts. Database reconstruction remains separate, explicitly authorized maintenance; runtime startup never applies schema changes.
 - Paths below are relative to the repository root. Runtime imports follow the existing core/ namespace-package layout.
 - Keep plain functions, native dictionaries, the existing async database pool, and parameterized SQL. Add no dependency or application layer.
 - Authenticate frontend requests in the existing input parser. Existing organization, meeting, task, chat, and Zoom behavior stays under its current handlers.
 
-## Files to add or change
+## Implemented files and responsibilities
 
-| File | Action | Required work |
+| File | Status | Responsibility |
 | --- | --- | --- |
-| core/db/create.sql | Change | Add users.password_hash and sessions; include only a salted hash of the approved admin password in the seed. |
-| core/utils/db/users.py | Change | Add insert_user and load_user_login. Keep existing existence, displayed-person, and account-deletion SQL. |
-| core/utils/db/sessions.py | Add | Add load_session, check_session, upsert_session, refresh_session, and delete_session. |
-| core/utils/verify/passwords.py | Add | Add hash_password and verify_password using hashlib.scrypt. |
-| core/utils/verify/verify.py | Change | Extend parse_api_request for public account requests and bearer authentication; add validate_session. |
-| core/handlers/users.py | Change | Add handle_create_user, handle_login_user, and handle_logout_user. Retain the existing account-deletion workflow. |
-| core/main.py | Change | Import and explicitly register the three new handlers. No new application resource or middleware. |
-| core/API usage.md | Change | Document creation/login/logout, the bearer header, request bodies, responses, sliding expiration, and authentication errors. |
-| core/README.md | Change | Document account setup/login, authenticated API use, and fresh-schema requirements. |
-| core/implementation/database.md | Change | Document password_hash, sessions, cascade deletion, and the updated nine-table schema. |
-| core/implementation/server_chat.md | Change | Update parser/authentication contracts and function catalog; preserve the chat stream and guard lifecycle. |
-| core/implementation/request_logging.md | Change | Replace existence-only caller verification with session verification; describe public-request metadata without a verified user ID. |
-| core/implementation/information.md and information_description.md | Change | Replace deferred authentication statements and document that session changes commit before domain actions. |
-| core/implementation/zoom.md and zoom_description.md | Change | Require bearer tickets on frontend calls while preserving both browser callback branches and Zoom credential behavior. |
+| core/db/create.sql | Implemented | Provides users.password_hash and sessions; includes only a salted hash of the approved admin password in the seed. |
+| core/utils/db/users.py | Implemented | Provides insert_user and load_user_login alongside existing existence, displayed-person, and account-deletion SQL. |
+| core/utils/db/sessions.py | Implemented | Provides load_session, check_session, upsert_session, refresh_session, and delete_session. |
+| core/utils/verify/passwords.py | Implemented | Provides hash_password and verify_password using hashlib.scrypt. |
+| core/utils/verify/verify.py | Implemented | Implements public/protected request parsing and validate_session for bearer authentication. |
+| core/handlers/users.py | Implemented | Provides handle_create_user, handle_login_user, and handle_logout_user alongside the existing account-deletion workflow. |
+| core/main.py | Implemented | Imports and explicitly registers the three new handlers. No new application resource or middleware. |
+| core/API usage.md | Implemented | Describes creation/login/logout, the bearer header, request bodies, responses, sliding expiration, and authentication errors. |
+| core/README.md | Implemented | Describes account setup/login, authenticated API use, and fresh-schema requirements. |
+| core/implementation/database.md | Implemented | Describes password_hash, sessions, cascade deletion, and the updated nine-table schema. |
+| core/implementation/server_chat.md | Implemented | Describes parser/authentication contracts and the function catalog, retaining the chat stream and guard lifecycle. |
+| core/implementation/request_logging.md | Implemented | Describes session verification and public-request metadata without a verified user ID. |
+| core/implementation/information.md and information_description.md | Implemented | Describe authentication commits before separate domain actions. |
+| core/implementation/zoom.md and zoom_description.md | Implemented | Describe bearer tickets on frontend calls and the separate browser callback/Zoom credential behavior. |
 
 ## Database changes
 
 ### users
 
-- Add password_hash as required text with no default.
+- password_hash is required text with no default.
 - Store the password algorithm, work settings, salt, and derived hash together in this field.
 - Keep the existing identity, name constraints, lowercase naming rules, and explicit sign_up_ts.
 - Supply the seeded admin account's approved password as a precomputed salted hash. Do not put its plaintext password into SQL or documentation.
-- During authorized implementation, generate this value once using the same hash_password function used by account creation and put only its encoded result into create.sql. Add no provisioning script, environment setting, or recurring setup step.
+- The encoded admin seed hash has already been generated with the shared scrypt settings and stored in create.sql. Fresh setup reuses it; no provisioning script, environment setting, or recurring hash-generation step is required.
 
 ### sessions
 
@@ -49,7 +49,7 @@
 
 - Create sessions after users. The unique user_id constraint supplies its lookup index; add no duplicate index.
 - Login inserts or updates on a user_id conflict. Replace ticket, start_time, and end_time, but not session_id.
-- Update create.sql only for fresh setup. Do not run setup, alter the live database, or reconstruct a database as part of implementing the files.
+- create.sql applies only to fresh creation. When an existing deployment lacks password_hash or sessions, stop the service and use the explicit delete/create/start workflow only after the user authorizes deleting its records. A code update or service restart alone cannot update that database.
 
 ## Function boundaries
 
@@ -77,7 +77,7 @@
 - Encode passwords with UTF-8, preserving their exact characters. Set dklen to 64 and maxmem to 268435456 bytes (256 MiB) explicitly. These are fixed calculation settings, not additional stored fields; maxmem is a limit rather than an allocation guarantee.
 - Creation, verification, and one-time seed generation share this format. Do not add special malformed-stored-hash handling.
 
-### hash_password — core/utils/verify/passwords.py — add
+### hash_password — core/utils/verify/passwords.py — implemented
 
 - **Description:** Create a salted password hash that can be checked later.
 - **Input:** A password string already checked against the agreed 8–20 character and no-whitespace rules.
@@ -85,7 +85,7 @@
 - **Output:** One encoded string containing the algorithm name, work settings, salt, and derived hash for users.password_hash. Never return the plaintext password.
 - **Implementation detail:** Use the exact shared format, UTF-8 encoding, salt size, work settings, derived-hash length, and memory allowance above.
 
-### verify_password — core/utils/verify/passwords.py — add
+### verify_password — core/utils/verify/passwords.py — implemented
 
 - **Description:** Check a submitted password against a stored account hash.
 - **Input:** The submitted password string and stored password_hash string.
@@ -94,14 +94,14 @@
 
 ## User SQL function catalog
 
-### insert_user — core/utils/db/users.py — add
+### insert_user — core/utils/db/users.py — implemented
 
 - **Description:** Insert an account without creating a session or organization membership.
 - **Input:** Caller-owned connection; normalized user_name, first_name, and last_name strings; encoded password_hash; timezone-aware sign_up_ts.
 - **Modify:** Insert one users row. Use the existing username uniqueness constraint with ON CONFLICT (user_name) DO NOTHING to report a duplicate without exposing a database error.
-- **Output:** New integer user_id, or null if the username already exists. Caller owns commit and the HTTP conflict response.
+- **Output:** New integer user_id, or null if the lowercase username already exists. Caller owns commit and the HTTP conflict response. ON CONFLICT DO NOTHING never changes an existing user or session.
 
-### load_user_login — core/utils/db/users.py — add
+### load_user_login — core/utils/db/users.py — implemented
 
 - **Description:** Fetch the information needed to check login credentials.
 - **Input:** Caller-owned connection and normalized user_name.
@@ -110,35 +110,35 @@
 
 ## Session SQL function catalog
 
-### load_session — core/utils/db/sessions.py — add
+### load_session — core/utils/db/sessions.py — implemented
 
 - **Description:** Find and lock the session matching the submitted account and ticket.
 - **Input:** Caller-owned connection, integer user_id, and hashed ticket.
 - **Modify:** Select the matching row using both user_id and ticket, with FOR UPDATE. The caller retains the row lock until commit or rollback, so login replacement cannot occur between the check and the matching refresh/deletion.
 - **Output:** Dictionary containing end_time, or null for no match. No HTTP error and no commit.
 
-### check_session — core/utils/db/sessions.py — add
+### check_session — core/utils/db/sessions.py — implemented
 
 - **Description:** Distinguish a missing session from an incorrect ticket during logout.
 - **Input:** Caller-owned connection and integer user_id.
 - **Modify:** Read whether any session exists for that user. Call this only when logout found no matching ticket. No writes.
 - **Output:** Boolean existence result. The caller chooses the explanation; this function never grants access.
 
-### upsert_session — core/utils/db/sessions.py — add
+### upsert_session — core/utils/db/sessions.py — implemented
 
 - **Description:** Save a successful login, replacing only that user's previous ticket.
 - **Input:** Caller-owned connection, user_id, hashed ticket, start_time, and end_time.
 - **Modify:** Insert the session. On a user_id conflict, update ticket and both times while retaining session_id. Do not affect another user.
 - **Output:** None after SQL execution. The handler must finish its transaction before returning the plaintext ticket.
 
-### refresh_session — core/utils/db/sessions.py — add
+### refresh_session — core/utils/db/sessions.py — implemented
 
 - **Description:** Save the new expiration for a session already validated under its row lock.
 - **Input:** Caller-owned connection, user_id, hashed ticket, and requested_end_time equal to authentication time plus one hour.
 - **Modify:** Update only end_time on the row matching both user_id and ticket, using GREATEST(end_time, requested_end_time). A refresh must never shorten the stored expiration. Keep session_id, ticket, and start_time unchanged.
 - **Output:** None after SQL execution. The caller owns commit. This function neither decides expiration nor accepts an expired session.
 
-### delete_session — core/utils/db/sessions.py — add
+### delete_session — core/utils/db/sessions.py — implemented
 
 - **Description:** Remove exactly the ticket being expired or logged out.
 - **Input:** Caller-owned connection, user_id, and hashed ticket.
@@ -147,7 +147,7 @@
 
 ## Request parsing and authentication function catalog
 
-### validate_session — core/utils/verify/verify.py — add
+### validate_session — core/utils/verify/verify.py — implemented
 
 - **Description:** Check the bearer ticket and commit its refresh, expiry cleanup, or logout before returning control.
 - **Input:** Existing pool; user_id; plaintext bearer ticket; logout Boolean, default false. The parser derives logout from its fixed backend operation name, never from request arguments. No parser-entry/arrival timestamp is supplied for expiration decisions.
@@ -166,7 +166,7 @@
 - Authentication means verifying the ticket/account match and expiration. A protected request is admitted only after that check succeeds and its session change commits. Starting the parser before expiry does not preserve eligibility through body-upload, connection, or row-lock waits.
 - Database failures/cancellation roll back unfinished changes. Reuse existing handler/error boundaries rather than treating a database failure as bad credentials.
 
-### parse_api_request — core/utils/verify/verify.py — change
+### parse_api_request — core/utils/verify/verify.py — implemented
 
 - **Description:** Parse the common request, authenticate protected calls, and retain safe request metadata.
 - **Input:** FastAPI Request and fixed backend-supplied request_api_name. Keep its current two-argument signature.
@@ -178,14 +178,14 @@
 
 ## Account handler catalog
 
-### handle_create_user — core/handlers/users.py — add
+### handle_create_user — core/handlers/users.py — implemented
 
 - **Description:** Create an account and return its identity without logging it in.
 - **Input:** Request containing args.user_name, args.first_name, args.last_name, and args.password. No existing user_id or ticket required.
 - **Modify:** Call parse_api_request with users/create, which checks username/password types and limits. Require first_name and last_name to be strings, permitting empty strings under existing rules; normalize the three name fields to lowercase without adding a nonblank requirement. Call hash_password through asyncio.to_thread. Open the account write transaction and call insert_user with an explicit account creation time. Commit before success. Do not create a session, organization, or membership.
-- **Output:** HTTP 201 containing user_id. Duplicate username returns controlled 409; invalid fields return 422. Reuse the existing account handler's database-unavailability handling and shared error formatter.
+- **Output:** HTTP 201 containing user_id. An existing lowercase username, including a case-only variation, returns HTTP 409 with detail `Username already exists.` and leaves the original account unchanged. Invalid fields return 422. Reuse the existing account handler's database-unavailability handling and shared error formatter.
 
-### handle_login_user — core/handlers/users.py — add
+### handle_login_user — core/handlers/users.py — implemented
 
 - **Description:** Verify credentials and issue a replacement session ticket for that user.
 - **Input:** Request containing args.user_name and args.password. No existing user_id or ticket required.
@@ -193,7 +193,7 @@
 - **Output:** HTTP 200 containing user_id, plaintext ticket, and timezone-aware end_time. Unknown username and wrong password use the same controlled HTTP 401 explanation. Invalid input uses 422. Do not expose the password hash or full database row.
 - **Account-deletion overlap:** If the user is deleted before saving the session, translate the sessions user foreign-key failure to controlled invalid-login 401 after rollback. Do not misclassify unrelated database errors or introduce a new account lock/guard.
 
-### handle_logout_user — core/handlers/users.py — add
+### handle_logout_user — core/handlers/users.py — implemented
 
 - **Description:** Complete the logout already checked and committed by the shared parser path.
 - **Input:** Request with Authorization bearer ticket, integer user_id, and args as an empty object.
@@ -220,7 +220,7 @@
 - Preserve all existing routes, callback behavior, exception handlers, resources, and guards.
 - A request authenticated before logout or another login may finish. Do not add background checks to chat, model execution, or long-running meeting operations.
 
-## Implementation order
+## Implemented dependency order
 
 1. Update fresh schema and the admin seed hash; add password and SQL helper functions.
 2. Add validate_session and extend the common parser, keeping its signature and protected-call return shape.
@@ -229,9 +229,10 @@
 
 ## DO NOT
 
-- DO NOT implement code merely because this plan or its design is approved. Wait for explicit implementation permission.
+- DO NOT expand the implemented account/session behavior without an explicit user request.
 - DO NOT add features outside session_description.md or change unrelated lines.
 - DO NOT automatically log in a newly created account.
+- DO NOT create a duplicate normalized username or overwrite an existing account during signup.
 - DO NOT accept only a user ID as authentication for a protected frontend API.
 - DO NOT put session tickets in the JSON request body or URL. Use the Authorization header.
 - DO NOT store plaintext passwords or plaintext session tickets in the database, SQL setup, logs, comments, or committed documentation. The plaintext login ticket is returned only as the agreed login response.
@@ -261,4 +262,4 @@
 - DO NOT add special malformed-stored-hash handling or a separate admin-password provisioning system.
 - DO NOT add frontend implementation, password reset/change, account-profile editing, additional login methods, or other unrequested APIs.
 - DO NOT edit archived descriptions to imply this design was previously implemented.
-- DO NOT execute schema setup, deployment, or runtime changes as part of writing this plan.
+- DO NOT apply schema setup at startup or rebuild a database without explicit user authorization.
