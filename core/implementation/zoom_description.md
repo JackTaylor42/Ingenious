@@ -13,7 +13,7 @@ The decisions to leave features out appear together at the end of this file.
 
 | Term | Meaning |
 | --- | --- |
-| Ingenious user | An existing user in our database. Requests identify this person with user_id. |
+| Ingenious user | An existing user in our database. Frontend requests identify this person with user_id bound to an application bearer ticket. |
 | Zoom user ID | Identifies an actual Zoom user, obtained from the id field of /users/me and stored as issuer_user_id. It is not the Zoom account ID; one Zoom account can contain multiple users. |
 | Client ID | Identifies our application to Zoom. All users connect through the same application. |
 | Client secret | A backend-only secret proving which application is requesting tokens. |
@@ -171,7 +171,7 @@ The profile endpoint /users/me uses a separate rule: HTTP 401 with integer code 
 
 ## Finding a scheduled meeting: POST /zoom/meeting/check
 
-The frontend sends the usual Ingenious user_id and an args object containing zoom_number. The caller must be an existing user with a usable Zoom connection.
+The frontend sends its application Bearer ticket, Ingenious user_id, and an args object containing zoom_number. Session authentication and refresh commit before endpoint work. The caller must also have a usable Zoom connection.
 
 The backend checks Zoom access, then reads every page of the connected user's scheduled-meeting list through /users/me/meetings with type=scheduled. We rely on that endpoint's stated behavior of listing the user's hosted scheduled meetings; the check API does not add a separate host-ID comparison.
 
@@ -413,11 +413,11 @@ Free DNS hostnames, HTTPS tunnels, and managed OAuth services remain possible fu
 
 ## Request parsing and logging
 
-Frontend APIs use parse_api_request to check the shared user_id and args shape, verify the caller exists, and log safe request information. The request ID is generated for logging and request ownership in memory.
+Frontend APIs require an Authorization Bearer application ticket. parse_api_request checks the shared user_id/args shape, validates the matching session, commits its sliding one-hour refresh, and logs safe request metadata. This commit precedes argument, permission, provider, and action checks and survives later errors. Admitted operations may finish after logout or replacement login. The request ID is generated for logging and request ownership in memory. Application tickets remain separate from Zoom access/refresh tokens.
 
 The log includes the request identifier, fixed operation name, known user ID, arrival time, and HTTP status or exception class when available. Request bodies, prompts, authorization codes, state values, tokens, secrets, raw Zoom responses, callback query strings, and redirect response addresses stay out of these request logs.
 
-The callback has its own small query-handling path because it receives browser query parameters. Both manual APIs use parse_api_request. The separate webhook parser belongs only to the deprecated webhook design.
+The callback has its own query-handling path without an application session requirement. Preserve stateful browser-to-app forwarding and the configured code-only ZOOM_TEST_USER_ID branch. All frontend Zoom APIs use parse_api_request with bearer authentication; shared Zoom credentials and organization permission rules remain unchanged. The separate webhook parser belongs only to the deprecated webhook design.
 
 The removal of permanent request auditing is already implemented as described in [request_logging.md](request_logging.md). It includes direct user ownership of chat messages, chat history reads and writes, and regression updates. Current setup creates that schema directly; the original history conversion is not a prerequisite for the manual Zoom APIs. Chat messages remain permanent user-owned conversation history.
 

@@ -349,6 +349,12 @@ struct AccountScreen: View {
                     Text("@\(userName)").font(.caption).foregroundStyle(Color.textSecondary)
                 }
             }
+            Band(title: "Zoom")
+            Text("Connect the Zoom account that hosts your meetings so executives can register them and fetch their summaries.")
+                .font(.metaRegular).foregroundStyle(Color.textSecondary)
+                .listRowSeparator(.hidden)
+            ConnectZoomButton()
+            Band(title: "Account")
             Button { confirmingDelete = true } label: {
                 ValueRow(title: "Delete account", titleColor: .textDanger)
             }

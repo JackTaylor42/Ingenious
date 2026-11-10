@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from support import asgi_call
+from session_support import session_headers
 from information_support import response
 from test_postgres import postgres, create_organization, second_user
 from test_information_postgres import add_meeting
@@ -52,8 +53,10 @@ async def workflow(postgres,monkeypatch,tmp_path):
             monkeypatch.setattr(app.state,name,value,raising=False)
         monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(tmp_path))
         async def call(operation,args,user=None):
-            return response(await asgi_call(app,{'user_id':p.user if user is None else user,'args':args},
-                                            path='/zoom/meeting/'+operation))
+            user_id=p.user if user is None else user
+            headers=await session_headers(p.pool,user_id)
+            return response(await asgi_call(app,{'user_id':user_id,'args':args},
+                                            path='/zoom/meeting/'+operation,headers=headers))
         yield dict(p=p,org=org,other_org=other_org,app=app,path=tmp_path,call=call,content=content,failures=failures,calls=calls,issued=issued)
 
 

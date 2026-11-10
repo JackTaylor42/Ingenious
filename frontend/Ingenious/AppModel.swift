@@ -30,12 +30,13 @@ nonisolated enum FileStatus: String, Decodable {
 }
 
 enum MeetingPhase: String {
-    case waiting = "Waiting", downloading = "Downloading", processing = "Processing", ready = "Ready", problem = "Problem"
+    case waiting = "Waiting", downloading = "Fetching", processing = "Needs summary", ready = "Ready", problem = "Problem"
 
     var symbol: String {
         switch self {
         case .waiting: "clock"
-        case .downloading, .processing: "arrow.triangle.2.circlepath"
+        case .downloading: "arrow.triangle.2.circlepath"
+        case .processing: "doc.text"
         case .ready: "checkmark.circle"
         case .problem: "exclamationmark.triangle"
         }
@@ -143,12 +144,34 @@ nonisolated struct Snapshot: Identifiable, Decodable {
     }
 }
 
-nonisolated struct NotApplied: Hashable, Decodable {
-    let taskID: Int?
-    let taskName: String?
-    let message: String
+// A task the summary left out because an executives-only meeting can't assign it to an ordinary Member.
+nonisolated struct SkippedTask: Hashable, Decodable {
+    let name: String
+    let due: Date?
+    let assignees: [Person]
 
-    enum CodingKeys: String, CodingKey { case taskID = "task_id", taskName = "task_name", message }
+    enum CodingKeys: String, CodingKey { case name = "task_name", due = "due_date", assignees }
+}
+
+nonisolated struct ZoomMeeting: Identifiable, Decodable {
+    let title: String
+    let start: Date
+    let zoomNumber: Int
+    let apiMeetingID: Int
+    let occurrenceID: String?
+    var id: String { "\(apiMeetingID)-\(occurrenceID ?? "")" }
+
+    enum CodingKeys: String, CodingKey {
+        case title, start = "start_time", zoomNumber = "zoom_number", apiMeetingID = "api_meeting_id", occurrenceID = "occurrence_id"
+    }
+}
+
+nonisolated struct ZoomSession: Identifiable, Decodable {
+    let id: String
+    let start: Date
+    let end: Date
+
+    enum CodingKeys: String, CodingKey { case id = "uuid", start = "start_time", end = "end_time" }
 }
 
 nonisolated struct Meeting: Identifiable, Decodable {
@@ -163,18 +186,17 @@ nonisolated struct Meeting: Identifiable, Decodable {
     // Only /meetings/read returns the fields below; null summary fields mean the file couldn't be read.
     let topics: [String]?
     let decisions: [String]?
-    let peopleMentioned: [String]?
+    let peopleMentioned: [Person]?
     let tasks: [TaskItem]?
     let tasksCreated: Int?
     let tasksUpdated: Int?
-    let errorReason: String?
-    let notApplied: [NotApplied]?
+    let notApplied: [SkippedTask]?
 
     enum CodingKeys: String, CodingKey {
         case id = "meeting_id", title = "meeting_title", time = "meeting_time", audience = "meeting_visibility", hasHappened = "has_happened"
         case transcriptStatus = "transcript_status", summaryStatus = "summary_status", registeredBy = "registered_by"
         case topics, decisions, peopleMentioned = "people_mentioned", tasks, tasksCreated = "tasks_created_count"
-        case tasksUpdated = "tasks_updated_count", errorReason = "error_reason", notApplied = "not_applied"
+        case tasksUpdated = "tasks_updated_count", notApplied = "not_applied"
     }
 
     var phase: MeetingPhase {
@@ -218,6 +240,12 @@ private nonisolated struct TaskGroups: Decodable {
     enum CodingKeys: String, CodingKey { case completed = "completed_tasks", incomplete = "incompleted_tasks" }
 }
 private nonisolated struct ErrorReply: Decodable { let detail: String }
+private nonisolated struct ZoomMeetingList: Decodable { let meetings: [ZoomMeeting] }
+private nonisolated struct ZoomSessionList: Decodable { let sessions: [ZoomSession] }
+private nonisolated struct RegisteredMeeting: Decodable {
+    let meetingID: Int
+    enum CodingKeys: String, CodingKey { case meetingID = "meeting_id" }
+}
 
 nonisolated extension Date {
     // Due dates are calendar days, so they belong to the user's calendar rather than to UTC.
@@ -249,7 +277,14 @@ struct ChatLine: Identifiable {
 
 struct APIError: Error {
     let detail: String
-    init(_ detail: String) { self.detail = detail }
+    var status: Int?
+    init(_ detail: String, status: Int? = nil) {
+        self.detail = detail
+        self.status = status
+    }
+
+    // Zoom routes answer 403 only when the caller must authorize Zoom again.
+    var needsZoomConnection: Bool { status == 403 }
 }
 
 @Observable
@@ -284,19 +319,20 @@ final class AppModel {
 
     // MARK: Requests
 
-    private func post(_ path: String, _ args: [String: Any]) async -> Result<Data, APIError> {
+    private func post(_ path: String, _ args: [String: Any], timeout: TimeInterval = 60) async -> Result<Data, APIError> {
         guard let userID, let url = URL(string: server)?.appending(path: path) else { return .failure(APIError("Sign in again.")) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["user_id": userID, "args": args])
         let reply = try? await URLSession.shared.data(for: request)
         guard let reply, let status = (reply.1 as? HTTPURLResponse)?.statusCode else { return .failure(APIError("Couldn't reach the server.")) }
-        return (200..<300).contains(status) ? .success(reply.0) : .failure(Self.failure(in: reply.0))
+        return (200..<300).contains(status) ? .success(reply.0) : .failure(Self.failure(in: reply.0, status: status))
     }
 
-    private static func failure(in body: Data) -> APIError {
-        APIError((try? decoder.decode(ErrorReply.self, from: body).detail) ?? "Something went wrong. Try again.")
+    private static func failure(in body: Data, status: Int?) -> APIError {
+        APIError((try? decoder.decode(ErrorReply.self, from: body).detail) ?? "Something went wrong. Try again.", status: status)
     }
 
     private func read<Output: Decodable>(_ path: String, _ args: [String: Any] = [:]) async -> Result<Output, APIError> {
@@ -305,8 +341,8 @@ final class AppModel {
         }
     }
 
-    private func change(_ path: String, _ args: [String: Any]) async -> APIError? {
-        await post(path, args).failure
+    private func change(_ path: String, _ args: [String: Any], timeout: TimeInterval = 60) async -> APIError? {
+        await post(path, args, timeout: timeout).failure
     }
 
     private func inOrg(_ args: [String: Any]) -> [String: Any] {
@@ -522,6 +558,64 @@ final class AppModel {
         }
     }
 
+    // MARK: Zoom
+
+    // The client ID is public by design; the secret and token exchange stay on the server.
+    static let zoomClientID = "xGMURYwPRoe4u5jEkLeK4w"
+
+    // Zoom only redirects to the callback registered for the app, which is this server's own route; it then forwards to ingenious://.
+    func zoomAuthorizationURL(state: String) -> URL? {
+        var components = URLComponents(string: "https://zoom.us/oauth/authorize")
+        components?.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: Self.zoomClientID),
+            URLQueryItem(name: "redirect_uri", value: server + "/oauth/zoom/callback"),
+            URLQueryItem(name: "state", value: state),
+        ]
+        return components?.url
+    }
+
+    func connectZoom(code: String) async -> APIError? {
+        await change("zoom/connect", ["code": code])
+    }
+
+    func findZoomMeetings(_ zoomNumber: Int) async -> Result<[ZoomMeeting], APIError> {
+        let result: Result<ZoomMeetingList, APIError> = await read("zoom/meeting/check", ["zoom_number": zoomNumber])
+        return result.map(\.meetings)
+    }
+
+    func registerMeeting(_ meeting: ZoomMeeting, title: String, audience: Audience) async -> APIError? {
+        var args: [String: Any] = [
+            "org_id": currentOrgID ?? 0, "meeting_visibility": audience.api, "title": title,
+            "zoom_number": meeting.zoomNumber, "api_meeting_id": meeting.apiMeetingID,
+        ]
+        args["occurrence_id"] = meeting.occurrenceID
+        let result: Result<RegisteredMeeting, APIError> = await read("zoom/meeting/add", args)
+        if let error = result.failure { return error }
+        return await loadMeetings()
+    }
+
+    func zoomSessions(_ meetingID: Int) async -> Result<[ZoomSession], APIError> {
+        let result: Result<ZoomSessionList, APIError> = await read("zoom/meeting/sessions", ["meeting_id": meetingID])
+        return result.map(\.sessions)
+    }
+
+    // A failed fetch after the session is linked still marks the meeting as happened, so the list reloads either way.
+    func fetchZoomSummary(_ meetingID: Int, session: String) async -> APIError? {
+        let error = await change("zoom/meeting/transcript", ["meeting_id": meetingID, "uuid": session])
+        let reloadError = await loadMeetings()
+        return error ?? reloadError
+    }
+
+    // Extraction runs the model under the server's 120-second budget before it answers. A failure still
+    // records an error status, so the lists reload either way.
+    func createSummary(_ meetingID: Int) async -> APIError? {
+        let error = await change("meetings/summary", ["meeting_id": meetingID], timeout: 150)
+        async let meetings = loadMeetings()
+        async let tasks = loadTasks()
+        return await [error, meetings, tasks].compactMap(\.self).first
+    }
+
     // MARK: Account
 
     func deleteAccount() async -> APIError? {
@@ -566,7 +660,7 @@ final class AppModel {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             var body = Data()
             for try await byte in bytes { body.append(byte) }
-            throw Self.failure(in: body)
+            throw Self.failure(in: body, status: (response as? HTTPURLResponse)?.statusCode)
         }
         // AsyncBytes.lines drops blank lines, and a blank line is what ends each event, so lines are split by hand.
         var line: [UInt8] = []

@@ -21,7 +21,7 @@ from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_t
                            handle_delete_task)
 from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle_preview_meeting_visibility,
                               handle_change_meeting_visibility, handle_delete_meeting, handle_generate_meeting_summary)
-from handlers.users import handle_delete_user
+from handlers.users import handle_create_user, handle_login_user, handle_logout_user, handle_delete_user
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
 from utils.harness.runners import load_runners
@@ -101,6 +101,9 @@ app.add_api_route('/organizations/transfer-leadership', handle_transfer_leadersh
 app.add_api_route('/organizations/remove-member', handle_remove_member, methods=['POST'], status_code=204)
 app.add_api_route('/organizations/leave', handle_leave_organization, methods=['POST'], status_code=204)
 app.add_api_route('/users/delete', handle_delete_user, methods=['POST'], status_code=204)
+app.add_api_route('/users/create', handle_create_user, methods=['POST'], status_code=201)
+app.add_api_route('/users/login', handle_login_user, methods=['POST'], status_code=200)
+app.add_api_route('/users/logout', handle_logout_user, methods=['POST'], status_code=204)
 app.add_api_route('/tasks/list', handle_list_tasks, methods=['POST'], status_code=200)
 app.add_api_route('/tasks/create', handle_create_task, methods=['POST'], status_code=201)
 app.add_api_route('/tasks/read', handle_read_task, methods=['POST'], status_code=200)

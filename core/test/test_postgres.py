@@ -1,4 +1,5 @@
 import os
+import secrets
 import uuid
 from datetime import UTC,datetime
 from contextlib import nullcontext
@@ -7,6 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+
+from session_support import password_hash
 
 from support import asgi_call,bind,built,events_from_wire,native_graph
 
@@ -24,8 +27,8 @@ async def postgres():
         await pool.wait()
         async with pool.connection() as connection:
             # Each fixture needs a distinct lowercase username within varchar(30).
-            row=await (await connection.execute('INSERT INTO users (user_name,first_name,last_name,sign_up_ts) VALUES (%s,%s,%s,%s) RETURNING user_id',
-                (uuid.uuid4().hex[:30],'contract-test',uuid.uuid4().hex,datetime.now(UTC)))).fetchone()
+            row=await (await connection.execute('INSERT INTO users (user_name,first_name,last_name,password_hash,sign_up_ts) VALUES (%s,%s,%s,%s,%s) RETURNING user_id',
+                (uuid.uuid4().hex[:30],'contract-test',uuid.uuid4().hex,password_hash(),datetime.now(UTC)))).fetchone()
             users.append(row['user_id'])
         try:yield SimpleNamespace(pool=pool,user=users[0],users=users,orgs=orgs,dsn=dsn)
         finally:
@@ -132,14 +135,20 @@ async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,
     main=modules('main');chat=modules('chat');db=modules('db');p=postgres
     monkeypatch.setenv('DATABASE_DSN',p.dsn)
     bind(monkeypatch,main,'load_runners',lambda *args:(candidate,))
+    from session_support import digest, function, load
+    from datetime import timedelta
+    ticket=secrets.token_urlsafe(32);now=datetime.now(UTC)
+    async with p.pool.connection() as connection:
+        await function(load('utils.db.sessions'),'upsert_session')(connection,p.user,digest(ticket),now,now+timedelta(hours=1))
+    headers={'Authorization':'Bearer '+ticket}
     graph,_=native_graph([[messages.AIMessageChunk(content='stored answer')]])
     bind(monkeypatch,chat,'build_agent',AsyncMock(return_value=built(graph)))
     async with main.app.router.lifespan_context(main.app):
-        frames=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':'stored question'}})
+        frames=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':'stored question'}},headers=headers)
         assert frames[0]['status']==200 and events_from_wire(frames)[-1][0]=='done'
         assert main.app.state.guards=={}
         # Generic parsing commits input even when chat-specific prompt validation fails.
-        invalid=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':' '}})
+        invalid=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':' '}},headers=headers)
         assert invalid[0]['status']==422 and main.app.state.guards=={}
     async with p.pool.connection() as connection:
         rows=await db.load_user_messages(connection,p.user)
@@ -152,8 +161,8 @@ async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,
 async def second_user(p):
     async with p.pool.connection() as c:
         # Additional users follow the same required-name contract as the primary fixture.
-        row=await (await c.execute('INSERT INTO users (user_name,first_name,last_name,sign_up_ts) VALUES (%s,%s,%s,%s) RETURNING user_id',
-            (uuid.uuid4().hex[:30],'contract-test',uuid.uuid4().hex,datetime.now(UTC)))).fetchone()
+        row=await (await c.execute('INSERT INTO users (user_name,first_name,last_name,password_hash,sign_up_ts) VALUES (%s,%s,%s,%s,%s) RETURNING user_id',
+            (uuid.uuid4().hex[:30],'contract-test',uuid.uuid4().hex,password_hash(),datetime.now(UTC)))).fetchone()
     p.users.append(row['user_id'])
     return row['user_id']
 

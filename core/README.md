@@ -40,6 +40,7 @@ This activates `core/.venv`, loads `core/.env`, and runs one Granian worker in t
 ```sh
 curl --no-buffer --show-error \
   --header 'Content-Type: application/json' \
+  --header "Authorization: Bearer ${SESSION_TICKET}" \
   --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY"}}' \
   http://127.0.0.1:8000/chat
 ```
@@ -73,9 +74,17 @@ Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **
 
 All scripts load their environment through `source.sh`. The managed backend loads `core/.env`; configure an alternate file as an argument to `ExecStart` in `ingenious.service`, then reinstall the unit and reload systemd. The other scripts retain their optional environment-file argument. View service state with `sudo systemctl status ingenious.service`.
 
+## Accounts and authenticated requests
+
+Create an account through `/users/create` with args.user_name, args.first_name, args.last_name, and args.password. Creation returns user_id without logging in. Then call `/users/login` with args.user_name and args.password to receive user_id, ticket, and end_time. Both public calls need only an args object. Names are stored lowercase; usernames allow at most 30 characters after lowercasing. Passwords preserve exact characters, require 8–20 characters without whitespace, and are stored as salted scrypt hashes.
+
+Every other frontend POST requires `Authorization: Bearer <ticket>` and the existing user_id/args body. Set SESSION_TICKET from your login response for the chat command above; do not commit credentials. Each admitted call commits a sliding one-hour expiration refresh before domain work. Later endpoint errors do not undo it. Login replaces only that user's previous ticket. `/users/logout` requires empty args and deletes the matching session before returning 204. Missing, expired, incorrect, or replaced tickets return 401. Already-admitted streams and summary operations may finish after logout. Both Zoom browser callback branches remain ticket-free. See [API usage](<API usage.md>) for exact request and response contracts.
+
+Fresh setup requires users.password_hash and sessions. create.sql contains only the seeded admin password's salted hash. Editing it does not update an existing database; startup performs no schema changes. Reconstruction requires separate authorization and removes saved data. The runtime requires the new schema before deployment.
+
 ## API overview
 
-The backend exposes 36 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
+The backend exposes 39 application endpoints. Frontend APIs use `POST` and the JSON envelope described below; the Zoom OAuth callback uses `GET`. Reads and previews return JSON, creation returns the new identity, and mutations return an empty response. Chat streams its response through server-sent events (SSE).
 
 | Endpoint | Description | Success status |
 | --- | --- | --- |
@@ -114,6 +123,9 @@ The backend exposes 36 application endpoints. Frontend APIs use `POST` and the J
 | `/tasks/visibility` | Change task visibility and record resulting assignment changes. | 204 |
 | `/tasks/assignees` | Add and remove assignees. | 204 |
 | `/tasks/delete` | Permanently delete a task and its history. | 204 |
+| `/users/create` | Create an account without logging in. | 201 |
+| `/users/login` | Verify credentials and replace the account session. | 200 |
+| `/users/logout` | Delete the matching session. | 204 |
 | `/users/delete` | Delete the caller's account after leaving every organization. | 204 |
 
 See [API usage](<API usage.md>) for request and response structures, field types, permissions, errors, and detailed endpoint behavior.

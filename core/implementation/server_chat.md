@@ -32,6 +32,7 @@ core/
 │   └── chat.py
 ├── utils/
 │   ├── verify/
+│   │   ├── passwords.py
 │   │   └── verify.py
 │   ├── harness/
 │   │   ├── runners.toml
@@ -39,6 +40,7 @@ core/
 │   │   ├── agent.py
 │   │   └── toolbox.py
 │   └── db/
+│       ├── sessions.py
 │       ├── users.py
 │       └── harness_db.py
 ├── db/
@@ -85,7 +87,7 @@ core/
 | core/bin/start.sh, core/bin/stop.sh | Start and deliberately stop the systemd-managed backend |
 | core/ingenious.service | Boot startup, clean-exit restart policy, and the backend's port-binding capability |
 | core/main.py | Application resources, lifespan, POST /chat registration, and shared HTTP error formatting/logging |
-| core/utils/verify/verify.py | Shared JSON envelope parsing, user existence validation, metadata-only logging, and generated request identity |
+| core/utils/verify/verify.py | Shared JSON parsing, session authentication, metadata-only logging, and generated request identity |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
 | core/utils/harness/runners.py | Startup TOML validation/key resolution and weighted candidate ordering |
 | core/utils/harness/runners.toml | Eleven flat backend-owned runner entries with key-variable names, without secret values |
@@ -105,7 +107,7 @@ handlers, utils, utils.db, utils.harness, and utils.verify use Python namespace 
 | Module | Project imports | Boundary |
 | --- | --- | --- |
 | main.py | handlers.chat, utils.harness.runners | Lifetime, route registration, shared HTTP error formatting/logging |
-| utils/verify/verify.py | utils.db.users | Shared envelope validation and metadata-only logging |
+| utils/verify/verify.py | utils.db.sessions | Shared envelope validation and metadata-only logging |
 | handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.verify.verify, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
 | utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
@@ -172,7 +174,7 @@ Functions are ordinary module-level functions; network/database operations and l
 | load_runners | utils/harness/runners.py | TOML path, defaulting to RUNNERS_CONFIG beside runners.py | Read configuration and environment once | List of validated active dictionaries; no provider construction or provider allowlist |
 | order_runners | utils/harness/runners.py | Active runner list | Fresh random draws only | New weighted order containing each active entry once |
 | handle_chat | handlers/chat.py | FastAPI request and app resources | Parse/log metadata, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
-| parse_api_request | utils/verify/verify.py | FastAPI request, backend-owned API name | Generate UUID correlation ID, capture UTC arrival time, validate envelope/user, log safe metadata | Dictionary containing only integer user_id and original args dictionary; 400 malformed JSON, 422 invalid envelope, 422 unknown user |
+| parse_api_request | utils/verify/verify.py | FastAPI request, backend-owned API name | Generate UUID, capture UTC arrival time, validate envelope and session, commit refresh/logout, log safe metadata | Protected user_id/args or public args; 400 malformed JSON, 422 invalid input, 401 rejected credentials/session |
 | parse_chat_input | handlers/chat.py | FastAPI request | Await parse_api_request with API name chat, then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
 | lock_user | handlers/chat.py | Guard dictionary, user_id, request_id | Synchronous check-and-set without await | Boolean; reject busy user without queueing |
 | release_user | handlers/chat.py | Guard dictionary, user_id, request_id | Remove only matching ownership | Boolean; cannot release another request's guard |
@@ -194,11 +196,33 @@ Functions are ordinary module-level functions; network/database operations and l
 
 ## Feature implementation and dependencies
 
+### Account/session extension catalog
+
+The preceding catalog retains the server/chat baseline. The account/session extension adds these functions; [session.md](session.md) supplies their full contracts.
+
+| Function | File | Contract |
+| --- | --- | --- |
+| hash_password | utils/verify/passwords.py | Fresh 16-byte salt; UTF-8 scrypt n=131072, r=8, p=1, dklen=64, maxmem=268435456; six-field encoded hash |
+| verify_password | utils/verify/passwords.py | Recompute from stored settings/salt; compare with hmac.compare_digest |
+| insert_user | utils/db/users.py | Caller-owned insert with ON CONFLICT (user_name) DO NOTHING; new ID or null |
+| load_user_login | utils/db/users.py | Internal user_id/password_hash row or null |
+| load_session | utils/db/sessions.py | Lock user_id/ticket match FOR UPDATE; end_time row or null |
+| check_session | utils/db/sessions.py | Existence only, for unmatched logout |
+| upsert_session | utils/db/sessions.py | Replace ticket and login times on user_id conflict, preserving session_id |
+| refresh_session | utils/db/sessions.py | Matching GREATEST expiration update; ticket/start_time unchanged |
+| delete_session | utils/db/sessions.py | Ticket-qualified deletion; affected count |
+| validate_session | utils/verify/verify.py | Capture UTC time after matching lock; commit refresh/logout/expiry cleanup before return or controlled 401 |
+| handle_create_user | handlers/users.py | Public args validation, offloaded hashing before connection, account transaction; 201 ID or 409 duplicate |
+| handle_login_user | handlers/users.py | Public lowercase lookup, release connection before offloaded verification, commit random-ticket hash upsert; 200 user_id/ticket/end_time or 401 |
+| handle_logout_user | handlers/users.py | Delegate once to parser, which validates empty args before deletion; empty 204 |
+
+Public operations are selected only by backend names users/create and users/login. They require an args object with string username (at most 30 characters after lowercase) and exact UTF-8 password (8–20 characters without whitespace). Creation also requires string first/last names; empty names remain permitted. Public accepted logs omit verified user ID. Protected calls require the existing integer user_id/args body plus Authorization bearer ticket. Only users/logout enables logout, and nonempty args return 422 before authentication changes. Ordinary calls commit authentication before endpoint validation. Errors do not undo a committed refresh; an already-admitted stream or summary may complete after logout/replacement. No session checks are added during model execution. Both Zoom callback branches remain ticket-free.
+
 ### Request admission and persistence
 
-POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id must be an actual integer, excluding Boolean; prompt must contain non-whitespace text. Parsing preserves prompt formatting and returns only the documented argument. Frontend provider/model/key/history/system-prompt overrides are not consumed. The API checks an existing user, without authentication or organization authorization; conversation ownership crosses organization memberships.
+POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id must be an actual integer, excluding Boolean; prompt must contain non-whitespace text. Parsing preserves prompt formatting and returns only the documented argument. Frontend provider/model/key/history/system-prompt overrides are not consumed. The shared parser authenticates the bearer ticket against user_id and commits its sliding one-hour refresh before prompt validation. Conversation ownership crosses organization memberships; chat adds no organization authorization.
 
-1. parse_chat_input awaits parse_api_request(request, chat). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and current user in a short connection, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
+1. parse_chat_input awaits parse_api_request(request, chat). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
 2. Claim the user guard with the generated request ID. A busy call returns 409 without saving messages. Build the HumanMessage with that string ID, prepare its row, recheck the user in the write context, and save under user_id. Connection exit commits the initial input.
 3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, order runners, and create the request-local queue.
 4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.
@@ -260,7 +284,7 @@ SYSTEM_PROMPT requests concise helpful answers, appropriate tool use, no invente
 
 ### HTTP errors and diagnostics
 
-main.py registers handle_unexpected_error HTTP middleware and the shared process_api_http_error handler. Unexpected pre-response failures return a generic 500 without rethrowing; intentional HTTPException preserves its authored status/detail/headers. Routing remains framework-owned, including 404 and 405 with Allow. Manually parsed malformed JSON returns 400; invalid/out-of-range user IDs, unknown callers, invalid args, and invalid prompts return 422; busy guards return 409. All frontend parser failures already have a local correlation ID. Requests are never inserted, and rejected/busy calls save no Messages. Post-SSE errors use error/done rather than a replacement HTTP response. No custom RequestValidationError registration is added.
+main.py registers handle_unexpected_error HTTP middleware and the shared process_api_http_error handler. Unexpected pre-response failures return a generic 500 without rethrowing; intentional HTTPException preserves its authored status/detail/headers. Routing remains framework-owned, including 404 and 405 with Allow. Manually parsed malformed JSON returns 400; invalid/out-of-range user IDs, invalid args, and invalid prompts return 422; missing/malformed bearer headers and rejected sessions return 401; busy guards return 409. All frontend parser failures already have a local correlation ID. Requests are never inserted, and rejected/busy calls save no Messages. Post-SSE errors use error/done rather than a replacement HTTP response. No custom RequestValidationError registration is added.
 
 Application error logs retain request_id when known, fixed operation, numeric HTTP status, and exception class. Expected HTTPException logs use fixed explanations without traceback; unexpected HTTP errors use exc_info=error to include the original exception message and traceback once. Numeric statuses come from supported fields rather than parsed text. Request bodies, headers, credentials, clients, and provider routing metadata are not separately added to logs. Other tool/SSE error logs retain the existing fixed-text policy. HTTPException details must be deliberately backend-authored or framework-generated, never raw provider/database messages or validation input dumps. Generic 500 and SSE errors remain controlled. The middleware delegates logging to the existing formatter; it does not log a second time. No sanitizer, additional formatter, or request-context plumbing solely for tool logs is added. Streaming failures after response start remain owned by the producer/sender.
 

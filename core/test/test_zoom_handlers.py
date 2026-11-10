@@ -124,6 +124,12 @@ async def test_registered_connect_composes_real_parser_network_and_sql(monkeypat
     import logging
     from support import asgi_call
     main = load('main'); db = database(); issued = tokens()
+    verify=load('utils.verify.verify');function(verify,'validate_session')
+    validation=AsyncMock()
+    async def authenticate(*args,**kwargs):
+        async with db.connection():pass
+    validation.side_effect=authenticate
+    bind(monkeypatch,verify,'validate_session',validation)
     for name in ('ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET'):
         monkeypatch.setenv(name, canary)
     monkeypatch.setenv('ZOOM_REDIRECT_URL', 'https://callback.example.test/oauth/zoom/callback')
@@ -136,8 +142,10 @@ async def test_registered_connect_composes_real_parser_network_and_sql(monkeypat
         monkeypatch.setattr(main.app.state, 'pool', db, raising=False)
         monkeypatch.setattr(main.app.state, 'zoom_client', client, raising=False)
         with caplog.at_level(logging.INFO):
-            frames = await asgi_call(main.app, dict(user_id=7, args={'code': canary}), path='/zoom/connect')
+            frames = await asgi_call(main.app, dict(user_id=7, args={'code': canary}), path='/zoom/connect',
+                                     headers={'Authorization':'Bearer '+canary})
     assert frames[0]['status'] == 204 and b''.join(frame.get('body', b'') for frame in frames) == b''
+    validation.assert_awaited_once_with(db,7,canary,logout=False)
     assert sum(event == 'commit' for event in db.events) == 2
     statements = [query.lower() for query, _ in db.calls]
     assert any('insert into credentials' in query for query in statements)

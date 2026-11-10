@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 from types import SimpleNamespace
 from uuid import UUID
 from unittest.mock import AsyncMock,Mock
@@ -13,7 +14,7 @@ def request_for(app,body):
     from starlette.requests import Request
     raw=body if isinstance(body,bytes) else json.dumps(body).encode()
     async def receive():return {'type':'http.request','body':raw,'more_body':False}
-    return Request({'type':'http','method':'POST','path':'/chat','headers':[],
+    return Request({'type':'http','method':'POST','path':'/chat','headers':[(b'authorization',('Bearer '+secrets.token_urlsafe(32)).encode())],
                     'app':app,'state':{}},receive)
 
 
@@ -38,7 +39,11 @@ def preparation(chat,modules,messages,candidate,monkeypatch):
     restore=modules('agent').restore_history
     def restoring(rows):step('restore');return restore(rows)
     def ordering(values):step('order');return list(values)
-    bind(monkeypatch,modules('verify'),'check_user',exists)
+    async def validate(pool,user,ticket,logout=False):
+        from fastapi import HTTPException
+        async with pool.connection() as connection:
+            if not await exists(connection,user):raise HTTPException(401,detail='Invalid session ticket.')
+    bind(monkeypatch,modules('verify'),'validate_session',validate)
     for name,value in [('parse_chat_input',parsing),
         ('lock_user',locking),('save_messages',save),('load_user_messages',load),
         ('restore_history',restoring),('order_runners',ordering)]:bind(monkeypatch,chat,name,value)
@@ -91,7 +96,7 @@ async def test_unknown_user_has_no_record(chat,preparation):
     p=preparation;p.controls.exists=False
     with pytest.raises(Exception) as raised:
         await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x'}}))
-    assert raised.value.status_code==422 and not any('insert' in query.lower() for query, _ in p.db.calls) and not p.guards
+    assert raised.value.status_code==401 and not any('insert' in query.lower() for query, _ in p.db.calls) and not p.guards
 
 
 async def test_arrival_timestamp_precedes_body_loading(chat,preparation,caplog):
@@ -101,7 +106,7 @@ async def test_arrival_timestamp_precedes_body_loading(chat,preparation,caplog):
     async def receive():
         reading.set();await resume.wait()
         return {'type':'http.request','body':b'{"user_id":7,"args":{"prompt":"x"}}','more_body':False}
-    request=Request({'type':'http','method':'POST','path':'/chat','headers':[],
+    request=Request({'type':'http','method':'POST','path':'/chat','headers':[(b'authorization',('Bearer '+secrets.token_urlsafe(32)).encode())],
                      'app':p.app,'state':{}},receive)
     task=asyncio.create_task(chat.handle_chat(request))
     try:

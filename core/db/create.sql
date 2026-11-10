@@ -16,8 +16,17 @@ CREATE TABLE users (
     user_name varchar(30) NOT NULL UNIQUE,
     first_name text NOT NULL,
     last_name text NOT NULL,
+    password_hash text NOT NULL,
     -- Account creation time must be supplied once by its creator.
     sign_up_ts timestamptz NOT NULL
+);
+
+CREATE TABLE sessions (
+    session_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id integer NOT NULL UNIQUE REFERENCES users (user_id) ON DELETE CASCADE,
+    ticket text NOT NULL,
+    start_time timestamptz NOT NULL,
+    end_time timestamptz NOT NULL
 );
 
 -- Shared identities retain one current token pair across explicitly connected users.
@@ -142,8 +151,8 @@ CREATE INDEX tasks_history_task_history_idx ON tasks_history (task_id, task_hist
 -- Add the administration account.
 SET CONSTRAINTS organizations_leader_membership DEFERRED;
 WITH admin AS (
-    INSERT INTO users (user_name, first_name, last_name, sign_up_ts)
-    VALUES ('admin', 'ingenious', 'admin', CURRENT_TIMESTAMP)
+    INSERT INTO users (user_name, first_name, last_name, password_hash, sign_up_ts)
+    VALUES ('admin', 'ingenious', 'admin', 'scrypt$131072$8$1$07256a2e90f3ba6542f2652fc2af50f1$3016ef1f8374bf5009bd0b2c8744ead9f2d109d98c33a22572e47c1a5c2624d9211711873552f10247dca1561d8204b6ea2c402bd8583ec02064f62fee2eae0d', CURRENT_TIMESTAMP)
     -- Generated IDs keep the seed's references tied to the records actually inserted.
     RETURNING user_id
 ), organization AS (

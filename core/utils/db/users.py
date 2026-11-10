@@ -1,6 +1,24 @@
 """Query user identities and apply account deletion using caller-owned transactions."""
 
 
+async def insert_user(connection, user_name, first_name, last_name, password_hash, sign_up_ts):
+    cursor = await connection.execute(
+        'INSERT INTO users (user_name, first_name, last_name, password_hash, sign_up_ts) '
+        'VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_name) DO NOTHING RETURNING user_id',
+        (user_name, first_name, last_name, password_hash, sign_up_ts),
+    )
+    row = await cursor.fetchone()
+    return row['user_id'] if row else None
+
+
+async def load_user_login(connection, user_name):
+    cursor = await connection.execute(
+        'SELECT user_id, password_hash FROM users WHERE user_name = %s',
+        (user_name,),
+    )
+    return await cursor.fetchone()
+
+
 async def check_user(connection, user_id):
     """Return whether the supplied user ID exists without authenticating the caller."""
     cursor = await connection.execute(

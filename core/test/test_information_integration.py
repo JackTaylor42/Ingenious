@@ -81,14 +81,17 @@ def test_sql_modules_are_leaves_and_handlers_contain_no_sql():
         definitions=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))]
         expected={item[2] for item in APIS if item[1]==name}
         assert expected <= {node.name for node in definitions}
-        assert {node.name for node in definitions} <= expected | ({'handle_generate_meeting_summary'} if name=='meetings' else set())
+        assert {node.name for node in definitions} <= expected | ({'handle_generate_meeting_summary'} if name=='meetings' else {'handle_create_user','handle_login_user','handle_logout_user'} if name=='users' else set())
         assert all(isinstance(node,ast.AsyncFunctionDef) for node in definitions)
         assert not any(isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in {'execute','executemany'} for node in ast.walk(tree))
 
 
 @pytest.mark.information(1)
-def test_verifier_uses_relocated_user_query():
+def test_verifier_uses_session_query_without_removing_user_query():
     from types import ModuleType
     users=load('utils.db.users');verify=load('utils.verify.verify')
-    assert any(value is users.check_user or (isinstance(value,ModuleType) and value is users) for value in vars(verify).values())
+    from session_support import load as session_module
+    sessions=session_module('utils.db.sessions')
+    assert any(value is sessions.load_session or (isinstance(value,ModuleType) and value is sessions) for value in vars(verify).values())
+    assert callable(users.check_user)
     assert not (Path(__file__).resolve().parents[1]/'utils/db/common.py').exists()
