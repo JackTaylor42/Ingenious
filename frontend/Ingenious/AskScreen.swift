@@ -10,7 +10,7 @@ struct AskScreen: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if model.chat.isEmpty {
-                            Text("This version can't search your meetings and tasks yet.")
+                            Text("Ask about tasks, meetings, and the organization.")
                                 .font(.metaRegular).foregroundStyle(Color.textSecondary)
                         }
                         ForEach(model.chat) { line in
