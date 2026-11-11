@@ -122,6 +122,8 @@ async def test_database_unavailability_is_controlled_503(item,boundary,failure,m
     from psycopg.errors import ConnectionFailure
     from psycopg_pool import PoolTimeout
     endpoint=Endpoint(monkeypatch,item)
+    from main import handle_unexpected_error
+    endpoint.app.middleware('http')(handle_unexpected_error)
     if item[3]=='organizations/leave':endpoint.positions[7]='Member'
     if item[3]=='organizations/remove-member':endpoint.positions[8]='Member'
     error=(PoolTimeout if failure=='pool-timeout' else ConnectionFailure)('synthetic private database detail')

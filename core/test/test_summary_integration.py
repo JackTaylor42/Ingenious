@@ -294,5 +294,6 @@ async def test_native_grouped_actions_remain_one_task_or_one_visibility_skip(
     else:
         skipped = final['not_applied'][0]
         assert skipped['task_name'] == 'Develop Zoom features'
-        assert set(skipped) == {'task_name', 'due_date', 'assignees'}
+        assert set(skipped) == {'task_name', 'overview', 'to_dos', 'due_date', 'assignees'}
+        assert skipped['overview'] == w.controls.payload['tasks'][0]['overview'] and skipped['to_dos'] == actions
         assert {person['user_id'] for person in skipped['assignees']} == {w.executive, w.member}

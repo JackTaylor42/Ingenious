@@ -86,3 +86,25 @@ async def test_unexpected_errors_are_controlled_500(modules, canary, caplog, rec
     record = caplog.records[-1]
     assert record.status_code == 500 and record.exc_info[0] is RuntimeError
     assert getattr(record,'request_id',None) == (41 if recorded else None)
+
+
+@pytest.mark.parametrize('failure', ['pool', 'connection', 'unknown-state', 'other-state'])
+async def test_database_error_boundary_preserves_class_and_controls_response(modules, caplog, canary, failure):
+    from psycopg import OperationalError
+    from psycopg.errors import ConnectionFailure, SerializationFailure
+    from psycopg_pool import PoolTimeout
+    from starlette.requests import Request
+    error = {'pool': PoolTimeout, 'connection': ConnectionFailure,
+             'unknown-state': OperationalError, 'other-state': SerializationFailure}[failure](canary)
+    request = Request({'type':'http','method':'POST','path':'/tasks/list','headers':[], 'state':{'request_id':41}})
+    response = await modules('main').process_api_http_error(request, error)
+    unavailable = failure != 'other-state'
+    assert response.status_code == (503 if unavailable else 500)
+    assert json.loads(response.body) == {'detail':'Database is unavailable.' if unavailable else 'Internal server error.'}
+    assert_controlled(response.body, canary)
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.error_type == type(error).__name__ and record.request_id == 41
+    if unavailable:
+        assert record.exc_info is None
+        assert_controlled(caplog.text, canary)

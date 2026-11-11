@@ -8,7 +8,8 @@ from fastapi import FastAPI
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
+from psycopg import OperationalError
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from handlers.chat import handle_chat
 from handlers.organizations import (handle_read_organization, handle_list_organizations,
                                      handle_search_organizations, handle_register_organization,
@@ -63,16 +64,20 @@ app = FastAPI(lifespan=lifespan)
 async def process_api_http_error(request, error):
     """Return controlled HTTP details and log safe metadata or one unexpected traceback."""
     http_error = isinstance(error, HTTPException)
+    database_error = isinstance(error, PoolTimeout) or (
+        isinstance(error, OperationalError) and (error.sqlstate is None or error.sqlstate.startswith('08')))
     status = error.status_code if http_error else 500
 
     explanation = error.detail if http_error else 'Internal server error.'
     headers = error.headers if http_error else None
+    if database_error:
+        status, explanation = 503, 'Database is unavailable.'
 
     metadata = dict(operation='http_request', status_code=status, error_type=type(error).__name__)
     request_id = getattr(request.state, 'request_id', None)
     if request_id is not None:
         metadata['request_id'] = request_id
-    if http_error:
+    if http_error or database_error:
         logger.error('HTTP request failed.', extra=metadata)
     else:
         logger.error('Unexpected backend error.', exc_info=error, extra=metadata)

@@ -10,12 +10,14 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
-from utils.verify.verify import parse_api_request
+from utils.verify.verify import parse_api_request, validate_id
+from utils.information import members as member_access
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
 from utils.zoom.zoom import (connect_zoom, check_zoom_access, load_zoom_meeting_candidates,
                              load_zoom_registration, load_zoom_past_session,
                              load_zoom_past_sessions, load_zoom_meeting_summary)
 from utils.db.users import check_user
-from utils.db.members import list_organization_members
 from utils.db.organizations import lock_organization
 from utils.db.meetings import (load_zoom_meeting, insert_zoom_meeting, associate_zoom_meeting_session,
                                set_zoom_transcript_status)
@@ -70,15 +72,6 @@ async def handle_connect_zoom(request: Request):
     return Response(status_code=204)
 
 
-async def _require_zoom_authority(connection, org_id, user_id):
-    positions = await list_organization_members(connection, org_id, [user_id])
-    position = next((row['position'] for row in positions if row['user_id'] == user_id), None)
-    if position is None:
-        raise HTTPException(422, detail='Requested item is unavailable.')
-    if position not in ('Executive', 'Leader'):
-        raise HTTPException(422, detail='Executive or Leader authority is required.')
-
-
 async def handle_check_zoom_meeting(request: Request):
     parsed = await parse_api_request(request)
     zoom_number = parsed['args'].get('zoom_number')
@@ -95,9 +88,7 @@ async def handle_check_zoom_meeting(request: Request):
 async def handle_add_zoom_meeting(request: Request):
     parsed = await parse_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
-    org_id = args.get('org_id')
-    if type(org_id) is not int or not -(2 ** 31) <= org_id < 2 ** 31:
-        raise HTTPException(422, detail='org_id must be a supported integer.')
+    org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_visibility, title = args.get('meeting_visibility'), args.get('title')
     if meeting_visibility not in ('all', 'executives'):
         raise HTTPException(422, detail='meeting_visibility must be all or executives.')
@@ -111,14 +102,16 @@ async def handle_add_zoom_meeting(request: Request):
         raise HTTPException(422, detail='occurrence_id must be a nonempty string.')
     pool, client = request.app.state.pool, request.app.state.zoom_client
     async with pool.connection() as connection:
-        await _require_zoom_authority(connection, org_id, user_id)
+        roles = await member_access.load_member_roles(connection, org_id, [user_id])
+        member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
     access = await check_zoom_access(pool, client, user_id)
     meeting = await load_zoom_registration(client, access['access_token'], access['issuer_user_id'],
                                                   zoom_number, occurrence_id)
     try:
         async with pool.connection() as connection:
             await lock_organization(connection, org_id)
-            await _require_zoom_authority(connection, org_id, user_id)
+            roles = await member_access.load_member_roles(connection, org_id, [user_id])
+            member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
             meeting_id = await insert_zoom_meeting(connection, org_id, user_id, title.strip(), meeting_visibility,
                                                    zoom_number, occurrence_id,
                                                    meeting['scheduled_time'], meeting['join_url'])
@@ -132,14 +125,14 @@ async def handle_add_zoom_meeting(request: Request):
 async def handle_zoom_meeting_sessions(request: Request):
     parsed = await parse_api_request(request)
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
-    if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
-        raise HTTPException(422, detail='meeting_id must be a supported integer.')
+    validate_id(meeting_id, 'meeting_id')
     pool, client = request.app.state.pool, request.app.state.zoom_client
     async with pool.connection() as connection:
         meeting = await load_zoom_meeting(connection, meeting_id)
         if meeting is None:
             raise HTTPException(422, detail='Requested item is unavailable.')
-        await _require_zoom_authority(connection, meeting['org_id'], user_id)
+        roles = await member_access.load_member_roles(connection, meeting['org_id'], [user_id])
+        member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
     access = await check_zoom_access(pool, client, user_id)
     sessions = await load_zoom_past_sessions(client, access['access_token'], access['issuer_user_id'], meeting['meeting_zoom_number'])
     return dict(sessions=sessions)
@@ -149,8 +142,7 @@ async def handle_zoom_meeting_transcript(request: Request):
     parsed = await parse_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     meeting_id, selected_uuid = args.get('meeting_id'), args.get('uuid')
-    if type(meeting_id) is not int or not -(2 ** 31) <= meeting_id < 2 ** 31:
-        raise HTTPException(422, detail='meeting_id must be a supported integer.')
+    validate_id(meeting_id, 'meeting_id')
     guards = request.app.state.meeting_guards
     if meeting_id in guards:
         raise HTTPException(409, detail='Transcript retrieval is already in progress.')
@@ -165,7 +157,8 @@ async def handle_zoom_meeting_transcript(request: Request):
             meeting = await load_zoom_meeting(connection, meeting_id)
             if meeting is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
-            await _require_zoom_authority(connection, meeting['org_id'], user_id)
+            roles = await member_access.load_member_roles(connection, meeting['org_id'], [user_id])
+            member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
             if meeting['summary_status'] == 'ready':
                 raise HTTPException(409, detail='Meeting has already been processed.')
         access = await check_zoom_access(pool, client, user_id)
@@ -175,7 +168,8 @@ async def handle_zoom_meeting_transcript(request: Request):
             raise HTTPException(422, detail='Zoom meeting is unavailable.')
         async with pool.connection() as connection:
             await lock_organization(connection, meeting['org_id'])
-            await _require_zoom_authority(connection, meeting['org_id'], user_id)
+            roles = await member_access.load_member_roles(connection, meeting['org_id'], [user_id])
+            member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
             current = await load_zoom_meeting(connection, meeting_id)
             if current is None or current['org_id'] != meeting['org_id']:
                 raise HTTPException(422, detail='Requested item is unavailable.')
@@ -236,7 +230,7 @@ async def handle_zoom_meeting_transcript(request: Request):
             except Exception as failure:
                 logger.error('Transcript error status could not be saved.',
                              extra=dict(operation='zoom/meeting/transcript', request_id=owner, error_type=type(failure).__name__))
-        if isinstance(error, HTTPException):
+        if isinstance(error, (HTTPException, PoolTimeout, OperationalError)):
             raise
         logger.error('Zoom transcript processing failed.',
                      extra=dict(operation='zoom/meeting/transcript', request_id=owner,

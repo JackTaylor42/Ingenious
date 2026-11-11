@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from asyncio import timeout, to_thread
+from asyncio import timeout
 from pathlib import Path
 from typing import Annotated, TypedDict
 from pydantic import Strict
@@ -26,6 +26,30 @@ class SummaryTask(TypedDict):
     due_date: str | None
 
 
+async def finish_summary_file_operation(operation, *args, **kwargs):
+    """Keep summary ownership until a started filesystem mutation finishes."""
+    async def execute():
+        try:
+            await asyncio.to_thread(operation, *args, **kwargs)
+        except Exception as error:
+            return error
+
+    async with asyncio.TaskGroup() as group:
+        mutation = group.create_task(execute())
+        try:
+            await asyncio.shield(mutation)
+        except asyncio.CancelledError:
+            # Cancelling the await cannot stop the thread from modifying this meeting's files.
+            while not mutation.done():
+                try:
+                    await asyncio.shield(mutation)
+                except asyncio.CancelledError:
+                    pass
+            raise
+    if mutation.result() is not None:
+        raise mutation.result()
+
+
 @tool
 async def summary_submission(meeting_id: Annotated[int, Strict()], topics: list[str], decisions: list[str],
                              people_mentioned: list[Annotated[int, Strict()]], tasks: list[SummaryTask]):
@@ -33,8 +57,8 @@ async def summary_submission(meeting_id: Annotated[int, Strict()], topics: list[
     directory = Path(__file__).resolve().parents[2] / 'data/tmp/summary'
     content = json.dumps(dict(meeting_id=meeting_id, topics=topics, decisions=decisions,
                               people_mentioned=people_mentioned, tasks=tasks), ensure_ascii=False)
-    await to_thread(directory.mkdir, parents=True, exist_ok=True)
-    await to_thread((directory / f'{meeting_id}.json').write_text, content, encoding='utf-8')
+    await finish_summary_file_operation(directory.mkdir, parents=True, exist_ok=True)
+    await finish_summary_file_operation((directory / f'{meeting_id}.json').write_text, content, encoding='utf-8')
     return 'Summary submitted.'
 
 

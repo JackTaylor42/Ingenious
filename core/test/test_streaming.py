@@ -31,6 +31,7 @@ async def test_sender_own_queue_error_is_controlled(chat,request_state,monkeypat
     assert [x['event'] for x in result]==['error','done']
     assert json.loads(result[-1]['data'])=={'error':True}
     assert_controlled(result,canary);assert_controlled(caplog.text,canary)
+    assert len([record for record in caplog.records if getattr(record,'operation',None)=='sse_delivery'])==1
     cleanup.assert_awaited_once()
 
 
@@ -115,6 +116,20 @@ async def test_startup_fallback_uses_each_candidate_once(chat,messages,candidate
                          [messages.HumanMessage(content='x',id='41')],r.queue,r.state,r.pool)
     assert attempts==['bad','good'] and len(r.saved)==1
     assert list(r.queue._queue)[-1]==('completed',None)
+
+
+async def test_producer_failure_is_logged_once_when_delivered(chat,messages,candidate,run_setup,monkeypatch,caplog):
+    r=run_setup
+    graph,_=native_graph([[messages.AIMessageChunk(content='visible'),RuntimeError('synthetic failure')]])
+    bind(monkeypatch,chat,'build_agent',AsyncMock(return_value=built(graph)))
+    await chat.run_agent([candidate],[messages.HumanMessage(content='x',id='41')],r.queue,r.state,r.pool)
+    bind(monkeypatch,chat,'cleanup_request',AsyncMock())
+    events=[event async for event in chat.sse_frontend(r.queue,r.state,{7:41})]
+    assert events[-2]['event']=='error'
+    assert json.loads(events[-1]['data'])=={'error':True}
+    errors=[record for record in caplog.records if record.levelname=='ERROR']
+    assert len(errors)==1 and errors[0].getMessage()=='Provider request failed'
+    assert getattr(errors[0],'operation',None)!='sse_delivery'
 
 
 @pytest.mark.parametrize('progress',['none','text','reasoning','tool','empty'])

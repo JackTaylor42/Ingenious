@@ -91,13 +91,6 @@ async def sse_frontend(queue, state, chat_guards):
                         if type(status) is int:
                             explanation += f' (HTTP {status}).'
 
-                        metadata = dict(operation='sse_delivery', request_id=state['request_id'])
-                        if type(status) is int:
-                            metadata['status_code'] = status
-
-                        if notice.get('error_type'):
-                            metadata['error_type'] = notice['error_type']
-                        logger.error(explanation, extra=metadata)
                         yield {'event': 'error', 'data': explanation}
                         yield {'event': 'done', 'data': json.dumps({'error': True})}
                         return

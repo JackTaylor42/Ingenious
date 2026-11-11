@@ -181,14 +181,9 @@ async def test_handlers_preserve_parser_errors_and_control_database_unavailabili
              'database': OperationalError('synthetic connection failure'), 'pool': PoolTimeout('synthetic pool failure'),
              'unexpected': RuntimeError('synthetic parser failure'), 'cancel': asyncio.CancelledError()}[failure]
     a.incoming.json.side_effect = error
-    if failure in {'database', 'pool'}:
-        with pytest.raises(HTTPException) as raised:
-            await getattr(a.module, handler)(a.incoming)
-        assert raised.value.status_code == 503
-    else:
-        with pytest.raises(type(error)) as raised:
-            await getattr(a.module, handler)(a.incoming)
-        assert raised.value is error
+    with pytest.raises(type(error)) as raised:
+        await getattr(a.module, handler)(a.incoming)
+    assert raised.value is error
     assert not a.db.events and not a.offloads
 
 
@@ -249,19 +244,19 @@ async def test_handler_parser_non_connection_operational_error_propagates(accoun
 
 @pytest.mark.parametrize('connection_error', [True, False])
 @pytest.mark.parametrize('stage', ['insert_user', 'upsert_session'])
-async def test_only_connection_operational_errors_become_503(account, stage, connection_error):
+async def test_operational_errors_reach_shared_http_boundary(account, stage, connection_error):
     a = account
     class Failure(OperationalError):
         sqlstate = '08006' if connection_error else '40001'
     error = Failure('synthetic operational failure')
     a.calls[stage].side_effect = error
     handler = a.module.handle_create_user if stage == 'insert_user' else a.module.handle_login_user
-    with pytest.raises(HTTPException if connection_error else Failure) as raised:
+    with pytest.raises(Failure) as raised:
         await handler(a.incoming)
-    if connection_error:
-        assert raised.value.status_code == 503
-    else:
-        assert raised.value is error
+    assert raised.value is error
+    from main import process_api_http_error
+    response = await process_api_http_error(a.incoming, raised.value)
+    assert response.status_code == (503 if connection_error else 500)
     assert 'rollback' in a.db.events
 
 

@@ -185,6 +185,8 @@ async def test_summary_valid_fields_and_missing_fields(payload, tmp_path, monkey
  ('not_applied',[skipped(task_id=21)]),('not_applied',[skipped(task_history_id=22)]),
  ('not_applied',[skipped(task_name=None)]),('not_applied',[skipped(status='complete')]),
  ('not_applied',[skipped(assignees=['old name'])]),('not_applied',[skipped(due_date='2026-02-30')]),
+ ('not_applied',[skipped(overview=None)]),('not_applied',[skipped(to_dos='step')]),
+ ('not_applied',[skipped(to_dos=[1])]),
 ])
 async def test_summary_invalid_field_keeps_valid_siblings(field,bad,tmp_path,monkeypatch):
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))

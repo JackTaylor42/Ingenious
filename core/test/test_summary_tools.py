@@ -74,6 +74,41 @@ async def test_submission_file_failure_is_not_success(error, tmp_path, monkeypat
         await function(module, 'summary_submission').ainvoke(submission())
 
 
+@pytest.mark.parametrize('cancellations', [1, 2])
+async def test_submission_cancellation_waits_for_started_write(cancellations, tmp_path, monkeypatch):
+    import threading
+    module = load('utils.harness.summary')
+    paths = isolate(monkeypatch, tmp_path, module)
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    write = Path.write_text
+
+    def blocking(path, *args, **kwargs):
+        started.set()
+        assert release.wait(3)
+        try:
+            return write(path, *args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(Path, 'write_text', blocking)
+    task = asyncio.create_task(function(module, 'summary_submission').ainvoke(submission()))
+    try:
+        async with asyncio.timeout(3):
+            while not started.is_set():
+                assert not task.done()
+                await asyncio.sleep(0)
+        for _ in range(cancellations):
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert finished.is_set()
+    assert json.loads((paths.temporary / '31.json').read_text()) == submission()
+
+
 def test_tool_schema_exposes_only_extracted_fields():
     tool = function(load('utils.harness.summary'), 'summary_submission')
     schema = tool.get_input_schema().model_json_schema()

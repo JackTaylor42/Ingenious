@@ -25,8 +25,7 @@ async def test_task_list_group_visibility_and_due_order(role,scope,monkeypatch):
     assert all(set(row)==TASK_KEYS for group in body.values() for row in group)
     call=next(call for call in endpoint.calls if call[0]=='load_organization_tasks')
     assert call[2].get('assignee_id')==(7 if scope=='mine' else None)
-    visible=8 if role=='Member' else 9
-    assert len(endpoint.named('load_people'))==visible
+    assert endpoint.named('load_people')==[(endpoint.db,[7,8])]
 
 
 @pytest.mark.parametrize('route,field,value',[
@@ -104,7 +103,7 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
         assert set(entry)=={'task_history_id','recorded_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
     assert body['history'][-1]['editor']==dict(user_id=99,user_name=None,first_name=None,last_name=None)
     assert body['history'][0]['editor'] is None
-    assert sum(args[1]==[7,8] for args in endpoint.named('load_people'))==5
+    assert endpoint.named('load_people')==[(endpoint.db,[7,8,99])]
 
 
 @pytest.mark.parametrize('route,field,value,parsed',[
@@ -182,6 +181,35 @@ async def test_task_detail_preserves_database_person_order(monkeypatch):
     ordered=[person(8)|{'first_name':'a'},person(7)|{'first_name':'z'}]
     endpoint.overrides['load_people']=ordered
     assert (await endpoint.invoke())[1]['assignees']==ordered
+
+
+@pytest.mark.parametrize('route', ['tasks/list', 'tasks/history'])
+async def test_batched_people_preserve_order_missing_names_and_per_task_membership(route, monkeypatch):
+    endpoint=Endpoint(monkeypatch,api(route))
+    missing=dict(user_id=99,user_name=None,first_name=None,last_name=None)
+    ordered=[person(8),person(7),missing]
+    rows=[snapshot(task_id=21,task_history_id=102,assignees=[99,7,7],editor=8,
+                   source_meeting_visibility=None),
+          snapshot(task_id=22,task_history_id=101,assignees=[8],editor=None,
+                   source_meeting_visibility=None)]
+    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=rows
+    endpoint.overrides['load_people']=ordered
+    status,body=await endpoint.invoke()
+    assert status==200
+    entries=body['incompleted_tasks'] if route=='tasks/list' else body['history']
+    assert [entry['assignees'] for entry in entries]==[[person(7),missing],[person(8)]]
+    if route=='tasks/history':
+        assert entries[0]['editor']==person(8) and entries[1]['editor'] is None
+    assert endpoint.named('load_people')==[(endpoint.db,[7,8,99])]
+
+
+@pytest.mark.parametrize('route', ['tasks/list', 'tasks/history'])
+async def test_empty_identity_sets_skip_people_query(route, monkeypatch):
+    endpoint=Endpoint(monkeypatch,api(route))
+    row=snapshot(assignees=[],editor=None,source_meeting_visibility=None)
+    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=[row]
+    assert (await endpoint.invoke())[0]==200
+    assert not endpoint.named('load_people')
 
 
 @pytest.mark.parametrize('add,remove',[([9],[]),([],[8])])

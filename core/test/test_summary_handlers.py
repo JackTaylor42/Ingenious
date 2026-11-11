@@ -144,6 +144,7 @@ async def test_visibility_skips_whole_individual_task_without_failing_meeting(vi
     for task in final['not_applied']:
         assert set(task) == TASK_KEYS
         source = next(value for value in skipped if value['task_name'] == task['task_name'])
+        assert task['overview'] == source['overview'] and task['to_dos'] == source['to_dos']
         assert {person['user_id'] for person in task['assignees']} == set(source['assignees'])
         assert all(set(person) == {'user_id', 'user_name', 'first_name', 'last_name'} for person in task['assignees'])
     assert all(args[-1]['task_visibility'] == visibility for args, _ in endpoint.named('insert_meeting_snapshot'))
@@ -466,6 +467,48 @@ async def test_summary_guard_blocks_overlap_until_cleanup(tmp_path, monkeypatch)
         release.set()
         await first
     assert first.result() == (204, None)
+    assert endpoint.app.state.meeting_guards == {}
+    assert not (endpoint.paths.temporary / '31.json').exists()
+
+
+@pytest.mark.parametrize('cancellations', [1, 2])
+@pytest.mark.parametrize('operation', ['write', 'cleanup'])
+async def test_summary_cancellation_holds_guard_until_file_operation_finishes(
+        operation, cancellations, tmp_path, monkeypatch):
+    import threading
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    method = Path.write_text if operation == 'write' else Path.unlink
+    target = (endpoint.paths.summary if operation == 'write' else endpoint.paths.temporary) / '31.json'
+
+    def blocking(path, *args, **kwargs):
+        if path != target:
+            return method(path, *args, **kwargs)
+        started.set()
+        assert release.wait(3)
+        try:
+            return method(path, *args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(Path, 'write_text' if operation == 'write' else 'unlink', blocking)
+    first = asyncio.create_task(endpoint.invoke())
+    try:
+        async with asyncio.timeout(3):
+            while not started.is_set():
+                assert not first.done()
+                await asyncio.sleep(0)
+        for _ in range(cancellations):
+            first.cancel()
+            await asyncio.sleep(0)
+            assert not first.done()
+            assert endpoint.app.state.meeting_guards == {31: 'summary-request'}
+        assert (await endpoint.invoke())[0] == 409
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    assert finished.is_set()
     assert endpoint.app.state.meeting_guards == {}
     assert not (endpoint.paths.temporary / '31.json').exists()
 
