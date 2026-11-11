@@ -11,7 +11,7 @@ struct MeetingsScreen: View {
             // A labeled row, not a toolbar icon, so executives can find registration without hunting for it.
             if model.myPosition.canEdit {
                 Button { registering = true } label: {
-                    ValueRow(title: "Register a meeting", titleColor: .textAccent, note: "Add an upcoming Zoom meeting you host.")
+                    ValueRow(title: "Register a meeting", titleColor: .textAccent, note: "Add a past or upcoming Zoom meeting you host.")
                 }
             }
             if model.meetings.isEmpty {
@@ -142,7 +142,7 @@ struct MeetingDetailScreen: View {
     private func phaseContent(_ meeting: Meeting) -> some View {
         switch meeting.phase {
         case .waiting:
-            Text("No summary yet. After the meeting ends, an executive gets its Zoom summary here.")
+            Text("No summary yet. An executive can get its Zoom summary here once the meeting has ended.")
                 .font(.metaRegular).foregroundStyle(Color.textPrimary)
         case .downloading:
             VStack(alignment: .leading, spacing: 8) {

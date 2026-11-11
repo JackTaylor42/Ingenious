@@ -157,12 +157,11 @@ nonisolated struct ZoomMeeting: Identifiable, Decodable {
     let title: String
     let start: Date
     let zoomNumber: Int
-    let apiMeetingID: Int
     let occurrenceID: String?
-    var id: String { "\(apiMeetingID)-\(occurrenceID ?? "")" }
+    var id: String { "\(zoomNumber)-\(occurrenceID ?? "")" }
 
     enum CodingKeys: String, CodingKey {
-        case title, start = "start_time", zoomNumber = "zoom_number", apiMeetingID = "api_meeting_id", occurrenceID = "occurrence_id"
+        case title, start = "start_time", zoomNumber = "zoom_number", occurrenceID = "occurrence_id"
     }
 }
 
@@ -644,8 +643,7 @@ final class AppModel {
 
     func registerMeeting(_ meeting: ZoomMeeting, title: String, audience: Audience) async -> APIError? {
         var args: [String: Any] = [
-            "org_id": currentOrgID ?? 0, "meeting_visibility": audience.api, "title": title,
-            "zoom_number": meeting.zoomNumber, "api_meeting_id": meeting.apiMeetingID,
+            "org_id": currentOrgID ?? 0, "meeting_visibility": audience.api, "title": title, "zoom_number": meeting.zoomNumber,
         ]
         args["occurrence_id"] = meeting.occurrenceID
         let result: Result<RegisteredMeeting, APIError> = await read("zoom/meeting/add", args)

@@ -63,7 +63,7 @@ struct RegisterMeetingSheet: View {
             } header: {
                 Text("Zoom meeting")
             } footer: {
-                Text("The number from the Zoom invite. Only upcoming meetings you host are found.")
+                Text("The number from the Zoom invite. Finds meetings you host, past or upcoming, from the start of last month.")
             }
             if needsZoom {
                 Section {
@@ -75,7 +75,7 @@ struct RegisterMeetingSheet: View {
             if let candidates {
                 Section("Choose the meeting") {
                     if candidates.isEmpty {
-                        Text("No upcoming meetings match.").foregroundStyle(Color.textSecondary)
+                        Text("No meetings match.").foregroundStyle(Color.textSecondary)
                     }
                     ForEach(candidates) { meeting in
                         Button {
@@ -83,7 +83,7 @@ struct RegisterMeetingSheet: View {
                             title = meeting.title
                         } label: {
                             HStack {
-                                ValueRow(title: meeting.title, note: meeting.start.dayAndTime)
+                                ValueRow(title: meeting.title, value: meeting.start < .now ? "Past" : nil, note: meeting.start.dayAndTime)
                                 if selected?.id == meeting.id { Image(systemName: "checkmark") }
                             }
                         }
@@ -161,7 +161,7 @@ struct ZoomSummarySheet: View {
             Section {
                 if let sessions {
                     if sessions.isEmpty {
-                        Text("No ended sessions in the past month.").foregroundStyle(Color.textSecondary)
+                        Text("No ended sessions since the start of last month.").foregroundStyle(Color.textSecondary)
                     }
                     ForEach(sessions) { session in
                         Button {
