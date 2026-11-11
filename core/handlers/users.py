@@ -133,9 +133,10 @@ async def handle_delete_user(request: Request):
                 await lock_organization(connection, membership['org_id'])
             # Leadership may have changed while waiting for the organization locks.
             for membership in memberships:
-                positions_by_user_id = await member_access.load_member_roles(connection, membership['org_id'], [user_id])
-                actor_position = positions_by_user_id.get(user_id)
-                if actor_position == 'Leader':
+                positions_by_user_id = await member_access.require_member_roles(
+                    connection, membership['org_id'], [user_id], [member_access.Role.Leader])
+                actor_position, valid = positions_by_user_id[user_id]
+                if actor_position == member_access.Role.Leader:
                     raise HTTPException(409, detail='Transfer leadership of every organization you lead before deleting your account.')
             for membership in memberships:
                 changes = await remove_membership(connection, membership['org_id'], user_id)

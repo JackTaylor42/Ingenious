@@ -34,8 +34,11 @@ async def handle_list_meetings(request: Request):
     user_id, args = parsed['user_id'], parsed['args']
     org_id = validate_id(args.get('org_id'), 'org_id')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id)
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         meetings = await load_organization_meetings(connection, org_id)
         meetings = [{key: meeting[key] for key in
                      ('meeting_id', 'meeting_title', 'meeting_time', 'meeting_visibility', 'has_happened',
@@ -51,8 +54,11 @@ async def handle_read_meeting(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id)
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         meeting = await require_meeting(connection, org_id, meeting_id)
         if not member_access.can_view(actor_position, meeting['meeting_visibility']):
             raise HTTPException(422, detail='Requested item is unavailable.')
@@ -89,8 +95,11 @@ async def handle_preview_meeting_visibility(request: Request):
     if meeting_visibility not in ('all', 'executives'):
         raise HTTPException(422, detail='meeting_visibility must be all or executives.')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         await require_meeting(connection, org_id, meeting_id)
         tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id)
         modified_tasks = []
@@ -117,8 +126,11 @@ async def handle_change_meeting_visibility(request: Request):
         raise HTTPException(422, detail='apply_to_linked_tasks must be a boolean.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         meeting = await require_meeting(connection, org_id, meeting_id)
         changed = meeting['meeting_visibility'] != meeting_visibility
         if apply_to_linked_tasks:
@@ -157,8 +169,11 @@ async def handle_delete_meeting(request: Request):
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         await require_meeting(connection, org_id, meeting_id)
         await delete_meeting(connection, meeting_id)
     return Response(status_code=204)
@@ -187,8 +202,11 @@ async def handle_generate_meeting_summary(request: Request):
             meeting = await load_zoom_meeting(connection, meeting_id)
             if meeting is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
-            roles = await member_access.load_member_roles(connection, meeting['org_id'], [user_id])
-            member_access.require_member_role(roles, user_id, ('Executive', 'Leader'))
+            roles = await member_access.require_member_roles(
+                connection, meeting['org_id'], [user_id], [member_access.Role.Executive])
+            actor_position, valid = roles[user_id]
+            if not valid:
+                raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
             if meeting['summary_status'] == 'ready':
                 raise HTTPException(409, detail='Meeting has already been processed.')
             if meeting['transcript_status'] != 'ready':

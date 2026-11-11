@@ -21,8 +21,11 @@ async def handle_list_tasks(request: Request):
     if scope not in ('all', 'mine'):
         raise HTTPException(422, detail='scope must be all or mine.')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id)
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         tasks = await load_organization_tasks(connection, org_id, assignee_id=user_id if scope == 'mine' else None)
         tasks = [task for task in tasks if member_access.can_view(actor_position, task['task_visibility'])]
         user_ids = {user_id for task in tasks for user_id in task['assignees']}
@@ -72,8 +75,11 @@ async def handle_create_task(request: Request):
         raise HTTPException(422, detail='assignee_ids must be a supported integer array.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         assignees = await validate_assignees(connection, org_id, assignee_ids, task_visibility)
         task_id = await insert_task(connection, org_id)
         snapshot = dict(task_name=task_name, status='incomplete', task_visibility=task_visibility,
@@ -89,8 +95,11 @@ async def handle_read_task(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
     task_id = validate_id(args.get('task_id'), 'task_id')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id)
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         current = await require_task(connection, org_id, task_id)
         if not member_access.can_view(actor_position, current['task_visibility']):
             raise HTTPException(422, detail='Requested item is unavailable.')
@@ -108,8 +117,11 @@ async def handle_read_task_history(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
     task_id = validate_id(args.get('task_id'), 'task_id')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id)
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         current = await require_task(connection, org_id, task_id)
         if not member_access.can_view(actor_position, current['task_visibility']):
             raise HTTPException(422, detail='Requested item is unavailable.')
@@ -147,8 +159,11 @@ async def handle_change_task_overview(request: Request):
         raise HTTPException(422, detail='overview must be a string.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         snapshot = await change_task_field(connection, org_id, task_id, 'overview', overview)
         await insert_manual_snapshot(connection, task_id, user_id, snapshot)
     return Response(status_code=204)
@@ -165,8 +180,11 @@ async def handle_change_task_to_dos(request: Request):
         raise HTTPException(422, detail='to_dos must be a string array.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         snapshot = await change_task_field(connection, org_id, task_id, 'to_dos', to_dos)
         await insert_manual_snapshot(connection, task_id, user_id, snapshot)
     return Response(status_code=204)
@@ -192,8 +210,11 @@ async def handle_change_task_due_date(request: Request):
             raise HTTPException(422, detail='due_date must be YYYY-MM-DD or null.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         snapshot = await change_task_field(connection, org_id, task_id, 'due_date', due_date)
         await insert_manual_snapshot(connection, task_id, user_id, snapshot)
     return Response(status_code=204)
@@ -210,8 +231,11 @@ async def handle_change_task_status(request: Request):
         raise HTTPException(422, detail='status must be incomplete or complete.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         snapshot = await change_task_field(connection, org_id, task_id, 'status', status)
         await insert_manual_snapshot(connection, task_id, user_id, snapshot)
     return Response(status_code=204)
@@ -228,8 +252,11 @@ async def handle_change_task_visibility(request: Request):
         raise HTTPException(422, detail='task_visibility must be all or executives.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         current = await require_task(connection, org_id, task_id)
         removed = await visibility_effects(connection, org_id, current['assignees'], current['task_visibility'], task_visibility)
         snapshot = {key: current[key] for key in
@@ -258,8 +285,11 @@ async def handle_change_task_assignees(request: Request):
         raise HTTPException(422, detail='add and remove must not overlap.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         current = await require_task(connection, org_id, task_id)
         current_assignees = set(current['assignees'])
         for assignee_id in add:
@@ -284,8 +314,11 @@ async def handle_delete_task(request: Request):
     task_id = validate_id(args.get('task_id'), 'task_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'))
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Executive])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Requested item is unavailable.' if actor_position is None else 'Executive or Leader authority is required.')
         await require_task(connection, org_id, task_id)
         await delete_task(connection, task_id)
     return Response(status_code=204)

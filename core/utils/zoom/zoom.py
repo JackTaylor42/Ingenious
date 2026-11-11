@@ -262,6 +262,11 @@ def _zoom_uuid_path(uuid):
     return quote(encoded, safe='') if uuid.startswith('/') or '//' in uuid else encoded
 
 
+def _previous_month_start(now):
+    year, month = (now.year, now.month - 1) if now.month > 1 else (now.year - 1, 12)
+    return now.replace(year=year, month=month, day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
 async def _load_zoom_scheduled_meeting(client, access_token, issuer_user_id, zoom_number, occurrence_id=None):
     """Retrieve one non-PMI scheduled meeting/recurrent meetings owned by the connected Zoom user."""
     detail = 'Error in retrieving Zoom meeting.'
@@ -269,7 +274,8 @@ async def _load_zoom_scheduled_meeting(client, access_token, issuer_user_id, zoo
         response = await client.get(
             f'https://api.zoom.us/v2/meetings/{zoom_number}',
             headers={'Authorization': 'Bearer ' + access_token},
-            params=dict(occurrence_id=occurrence_id) if occurrence_id is not None else None,
+            params=dict(show_previous_occurrences='true') | (
+                dict(occurrence_id=occurrence_id) if occurrence_id is not None else {}),
         )
     # Error handling before gettig the target meeting.
     except httpx.TimeoutException:
@@ -302,10 +308,10 @@ async def _load_zoom_scheduled_meeting(client, access_token, issuer_user_id, zoo
 
 
 async def load_zoom_meeting_candidates(client, access_token, issuer_user_id, zoom_number):
-    """Return future scheduled times for the connected host's non-PMI Zoom meetings."""
+    """Return scheduled times since the start of last month for the host's non-PMI Zoom meetings."""
     detail = 'Error in retrieving Zoom meeting.'
     meeting = await _load_zoom_scheduled_meeting(client, access_token, issuer_user_id, zoom_number)
-    now = datetime.now(UTC)
+    start = _previous_month_start(datetime.now(UTC))
 
     # Get the meeting title from Zoom for frontend display.
     title = meeting.get('topic')
@@ -314,7 +320,7 @@ async def load_zoom_meeting_candidates(client, access_token, issuer_user_id, zoo
 
     # type 8 means a recurrent meeting.
     recurring = meeting['type'] == 8
-    # List individual future occurrences for recurrent meetings.
+    # DEPRECATED: List individual future occurrences for recurrent meetings.
     occurrences = (meeting.get('occurrences') if recurring else
                    [dict(start_time=meeting.get('start_time'), occurrence_id=None)])
     if not isinstance(occurrences, list) or not all(isinstance(item, dict) for item in occurrences):
@@ -323,8 +329,8 @@ async def load_zoom_meeting_candidates(client, access_token, issuer_user_id, zoo
     for occurrence in occurrences:
         start_time = _zoom_time(occurrence.get('start_time'))
         occurrence_id = occurrence.get('occurrence_id')
-        # Only future, available occurrences can be selected for registration.
-        if (start_time is None or start_time <= now
+        # DEPRECATED: Only future, available occurrences can be selected for registration.
+        if (start_time is None or start_time < start
                 or (recurring and (occurrence.get('status') != 'available'
                                    or not isinstance(occurrence_id, str) or not occurrence_id.strip()))):
             continue
@@ -344,9 +350,9 @@ async def load_zoom_registration(client, access_token, issuer_user_id, zoom_numb
     if occurrence_id is not None and meeting['type'] != 8:
         raise HTTPException(422, detail='Zoom meeting is not recurrent but occurrence ID is specified.')
 
-    # Check starting time is greater than the time now.
+    # DEPRECATED: Check starting time is greater than the time now.
     start_time = _zoom_time(meeting.get('start_time'))
-    if start_time is None or start_time <= datetime.now(UTC):
+    if start_time is None or start_time < _previous_month_start(datetime.now(UTC)):
         raise HTTPException(422, detail='Zoom meeting is unavailable.')
 
     # Meeting should have a valid join URL.
@@ -406,8 +412,7 @@ async def load_zoom_past_sessions(client, access_token, issuer_user_id, zoom_num
     """
     detail = 'Error in listing Zoom sessions.'
     now = datetime.now(UTC)
-    year, month = (now.year, now.month - 1) if now.month > 1 else (now.year - 1, 12)
-    start = now.replace(year=year, month=month, day=1)
+    start = _previous_month_start(now)
     # Retrieve completed meetings with matching Zoom number from the start of last month to function call time.
     try:
         response = await client.get(

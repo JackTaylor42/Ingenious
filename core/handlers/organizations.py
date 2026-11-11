@@ -13,13 +13,18 @@ from utils.db.members import list_organization_members, insert_membership
 
 
 async def handle_read_organization(request: Request):
-    """Return the caller's organization roster with derived leadership and display ordering."""
+    """Return the caller's organization roster."""
     parsed = await parse_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
+    # Check id is in PostgreSQL int range.
     org_id = validate_id(args.get('org_id'), 'org_id')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, detail='Organization membership is required.')
+        # Load user's position to check if the user belongs to the request org.
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Organization membership is required.')
         organization = await get_organization(connection, org_id)
         people = await list_organization_members(connection, org_id)
         people.sort(key=lambda person: (('Leader', 'Executive', 'Member').index(person['position']),
@@ -74,7 +79,10 @@ async def handle_delete_organization(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        member_access.require_member_role(positions_by_user_id, user_id, ('Leader',), detail='Leader authority is required.')
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Leader])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Leader authority is required.')
         await delete_organization(connection, org_id)
     return Response(status_code=204)

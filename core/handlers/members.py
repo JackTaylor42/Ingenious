@@ -35,12 +35,15 @@ async def handle_preview_member_role(request: Request):
     if position not in ('Member', 'Executive'):
         raise HTTPException(422, detail='position must be Member or Executive.')
     async with request.app.state.pool.connection() as connection:
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id, member_user_id])
-        target_position = positions_by_user_id.get(member_user_id)
-        member_access.require_member_role(positions_by_user_id, user_id, ('Leader',), detail='Leader authority is required.')
-        if target_position is None or target_position == 'Leader' or member_user_id == user_id:
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id, member_user_id], [member_access.Role.Leader, member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Leader authority is required.')
+        target_position = positions_by_user_id[member_user_id][0]
+        if target_position is None or target_position == member_access.Role.Leader or member_user_id == user_id:
             raise HTTPException(422, detail='Choose another non-Leader member.')
-        if target_position == position:
+        if target_position == member_access.Role[position]:
             raise HTTPException(409, detail='Member already has the submitted role.')
         tasks = await load_organization_tasks(connection, org_id, assignee_id=member_user_id,
                                                task_visibility='executives') if position == 'Member' else []
@@ -60,12 +63,15 @@ async def handle_change_member_role(request: Request):
         raise HTTPException(422, detail='position must be Member or Executive.')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id, member_user_id])
-        target_position = positions_by_user_id.get(member_user_id)
-        member_access.require_member_role(positions_by_user_id, user_id, ('Leader',), detail='Leader authority is required.')
-        if target_position is None or target_position == 'Leader' or member_user_id == user_id:
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id, member_user_id], [member_access.Role.Leader, member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Leader authority is required.')
+        target_position = positions_by_user_id[member_user_id][0]
+        if target_position is None or target_position == member_access.Role.Leader or member_user_id == user_id:
             raise HTTPException(422, detail='Choose another non-Leader member.')
-        if target_position == position:
+        if target_position == member_access.Role[position]:
             raise HTTPException(409, detail='Member already has the submitted role.')
         if position == 'Member':
             changes = await remove_user_assignments(connection, org_id, member_user_id, 'executives')
@@ -84,14 +90,17 @@ async def handle_transfer_leadership(request: Request):
     validate_id(new_leader_user_id, 'new_leader_user_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id, new_leader_user_id])
-        target_position = positions_by_user_id.get(new_leader_user_id)
-        member_access.require_member_role(positions_by_user_id, user_id, ('Leader',), detail='Leader authority is required.')
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id, new_leader_user_id], [member_access.Role.Leader, member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Leader authority is required.')
+        target_position = positions_by_user_id[new_leader_user_id][0]
         if target_position is None:
             raise HTTPException(422, detail='New Leader must be a member of this organization.')
         if new_leader_user_id == user_id:
             raise HTTPException(409, detail='You already lead this organization.')
-        if target_position == 'Member':
+        if target_position == member_access.Role.Member:
             await update_member_role(connection, org_id, new_leader_user_id, 'Executive')
         await update_organization_leader(connection, org_id, new_leader_user_id)
     return Response(status_code=204)
@@ -106,12 +115,15 @@ async def handle_remove_member(request: Request):
     validate_id(member_user_id, 'member_user_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id, member_user_id])
-        target_position = positions_by_user_id.get(member_user_id)
-        member_access.require_member_role(positions_by_user_id, user_id, ('Executive', 'Leader'), detail='Executive or Leader authority is required.')
-        if target_position is None or target_position == 'Leader':
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id, member_user_id], [member_access.Role.Executive, member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Executive or Leader authority is required.')
+        target_position = positions_by_user_id[member_user_id][0]
+        if target_position is None or target_position == member_access.Role.Leader:
             raise HTTPException(422, detail='Choose a non-Leader member.')
-        if target_position == 'Executive':
+        if target_position == member_access.Role.Executive:
             raise HTTPException(409, detail='Demote the Executive to Member before removal.')
         changes = await remove_membership(connection, org_id, member_user_id)
         for change in changes:
@@ -126,9 +138,12 @@ async def handle_leave_organization(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
     async with request.app.state.pool.connection() as connection:
         await lock_organization(connection, org_id)
-        positions_by_user_id = await member_access.load_member_roles(connection, org_id, [user_id])
-        actor_position = member_access.require_member_role(positions_by_user_id, user_id, detail='Organization membership is required.')
-        if actor_position == 'Leader':
+        positions_by_user_id = await member_access.require_member_roles(
+            connection, org_id, [user_id], [member_access.Role.Member])
+        actor_position, valid = positions_by_user_id[user_id]
+        if not valid:
+            raise HTTPException(422, detail='Organization membership is required.')
+        if actor_position == member_access.Role.Leader:
             raise HTTPException(409, detail='Transfer leadership before leaving this organization.')
         changes = await remove_membership(connection, org_id, user_id)
         for change in changes:
