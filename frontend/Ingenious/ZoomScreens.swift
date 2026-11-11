@@ -7,16 +7,15 @@ struct ConnectZoomButton: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     var onConnected: () -> Void = {}
     @State private var isConnecting = false
-    @State private var connected = false
     @State private var failure: String?
 
     var body: some View {
-        Button(connected ? "Zoom connected" : isConnecting ? "Connecting…" : "Connect Zoom") {
+        Button(isConnecting ? "Connecting…" : model.zoomConnected ? "Reconnect Zoom" : "Connect Zoom") {
             Task { await connect() }
         }
         .font(.bodyStrong)
-        .foregroundStyle(isConnecting || connected ? Color.textSecondary : Color.textAccent)
-        .disabled(isConnecting || connected)
+        .foregroundStyle(isConnecting ? Color.textSecondary : Color.textAccent)
+        .disabled(isConnecting)
         if let failure { FailureLine(detail: failure) }
     }
 
@@ -33,8 +32,7 @@ struct ConnectZoomButton: View {
         guard value("state") == state else { return failure = "Zoom sign-in didn't match this attempt. Try again." }
         guard let code = value("code") else { return failure = "Zoom access wasn't granted." }
         failure = await model.connectZoom(code: code)?.detail
-        connected = failure == nil
-        if connected { onConnected() }
+        if failure == nil { onConnected() }
     }
 }
 

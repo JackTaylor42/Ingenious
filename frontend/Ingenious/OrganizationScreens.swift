@@ -39,9 +39,6 @@ struct OrganizationScreen: View {
                     ValueRow(title: "Leave \(orgName)", titleColor: .textDanger)
                 }
             }
-            Button { Task { await model.signOut() } } label: {
-                ValueRow(title: "Sign out", titleColor: .textAccent)
-            }
         }
         .listStyle(.plain)
         .refreshable { failure = await model.loadRoster()?.detail }
@@ -259,8 +256,6 @@ struct NoOrganizationsScreen: View {
                 Text("Account").font(.metaRegular)
             }
             .padding(.top, 8)
-            Button("Sign out") { Task { await model.signOut() } }
-                .font(.metaRegular)
         }
         .padding(16)
         .navigationTitle("Organizations")
@@ -350,11 +345,23 @@ struct AccountScreen: View {
                 }
             }
             Band(title: "Zoom")
-            Text("Connect the Zoom account that hosts your meetings so executives can register them and fetch their summaries.")
-                .font(.metaRegular).foregroundStyle(Color.textSecondary)
+            if model.zoomConnected {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.textAccent)
+                    Text("Already connected to Zoom.").foregroundStyle(Color.textPrimary)
+                }
+                .font(.metaMedium)
                 .listRowSeparator(.hidden)
+            } else {
+                Text("Connect the Zoom account that hosts your meetings so executives can register them and fetch their summaries.")
+                    .font(.metaRegular).foregroundStyle(Color.textSecondary)
+                    .listRowSeparator(.hidden)
+            }
             ConnectZoomButton()
             Band(title: "Account")
+            Button { Task { await model.signOut() } } label: {
+                ValueRow(title: "Sign out", titleColor: .textAccent)
+            }
             Button { confirmingDelete = true } label: {
                 ValueRow(title: "Delete account", titleColor: .textDanger)
             }

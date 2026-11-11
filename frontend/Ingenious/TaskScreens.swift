@@ -18,6 +18,12 @@ struct TasksScreen: View {
             .pickerStyle(.segmented)
             .listRowSeparator(.hidden)
 
+            if model.myPosition.canEdit {
+                Button { creating = true } label: {
+                    ValueRow(title: "New task", titleColor: .textAccent, note: "Add a task by hand.")
+                }
+            }
+
             group("Todo", model.todoTasks, isOpen: $todoOpen)
             group("Completed", model.completedTasks, isOpen: $completedOpen)
         }
@@ -28,11 +34,6 @@ struct TasksScreen: View {
         }
         .navigationTitle("Tasks")
         .navigationDestination(for: Int.self) { TaskDetailScreen(taskID: $0) }
-        .toolbar {
-            if model.myPosition.canEdit {
-                Button("New task", systemImage: "plus") { creating = true }
-            }
-        }
         .sheet(isPresented: $creating) { CreateTaskSheet() }
     }
 

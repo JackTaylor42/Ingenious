@@ -8,6 +8,12 @@ struct MeetingsScreen: View {
     var body: some View {
         List {
             if let failure { FailureLine(detail: failure) }
+            // A labeled row, not a toolbar icon, so executives can find registration without hunting for it.
+            if model.myPosition.canEdit {
+                Button { registering = true } label: {
+                    ValueRow(title: "Register a meeting", titleColor: .textAccent, note: "Add an upcoming Zoom meeting you host.")
+                }
+            }
             if model.meetings.isEmpty {
                 Text("No meetings yet.").font(.bodyRegular).foregroundStyle(Color.textPrimary)
             }
@@ -29,11 +35,6 @@ struct MeetingsScreen: View {
         .refreshable { failure = await model.loadMeetings()?.detail }
         .navigationTitle("Meetings")
         .navigationDestination(for: Int.self) { MeetingDetailScreen(meetingID: $0) }
-        .toolbar {
-            if model.myPosition.canEdit {
-                Button("Register a meeting", systemImage: "plus") { registering = true }
-            }
-        }
         .sheet(isPresented: $registering) { RegisterMeetingSheet() }
     }
 }

@@ -302,6 +302,7 @@ final class AppModel {
     private var ticket: String?
     var isSignedIn = false
     var sessionNotice: String?
+    var zoomConnected = false
     var memberships: [Membership] = []
     var currentOrgID: Int?
     var roster: [RosterEntry] = []
@@ -389,6 +390,7 @@ final class AppModel {
         guard case let .success(login) = result else { return result.failure }
         userID = login.userID
         ticket = login.ticket
+        zoomConnected = UserDefaults.standard.bool(forKey: zoomConnectionKey)
         if let error = await loadMemberships() {
             endSession(notice: nil)
             return error
@@ -408,6 +410,7 @@ final class AppModel {
     private func endSession(notice: String?) {
         sessionNotice = notice
         ticket = nil
+        zoomConnected = false
         isSignedIn = false
         userID = nil
         currentOrgID = nil
@@ -617,12 +620,25 @@ final class AppModel {
         return components?.url
     }
 
+    // The server has no connection-status API, so the app remembers what its own Zoom calls showed,
+    // per server and account: success means connected, and only a 403 means Zoom must be connected again.
+    private var zoomConnectionKey: String { "zoomConnected \(server) \(userID ?? 0)" }
+
+    private func recordZoomAccess(_ error: APIError?) {
+        guard error == nil || error?.needsZoomConnection == true else { return }
+        zoomConnected = error == nil
+        UserDefaults.standard.set(zoomConnected, forKey: zoomConnectionKey)
+    }
+
     func connectZoom(code: String) async -> APIError? {
-        await change("zoom/connect", ["code": code])
+        let error = await change("zoom/connect", ["code": code])
+        recordZoomAccess(error)
+        return error
     }
 
     func findZoomMeetings(_ zoomNumber: Int) async -> Result<[ZoomMeeting], APIError> {
         let result: Result<ZoomMeetingList, APIError> = await read("zoom/meeting/check", ["zoom_number": zoomNumber])
+        recordZoomAccess(result.failure)
         return result.map(\.meetings)
     }
 
@@ -633,18 +649,21 @@ final class AppModel {
         ]
         args["occurrence_id"] = meeting.occurrenceID
         let result: Result<RegisteredMeeting, APIError> = await read("zoom/meeting/add", args)
+        recordZoomAccess(result.failure)
         if let error = result.failure { return error }
         return await loadMeetings()
     }
 
     func zoomSessions(_ meetingID: Int) async -> Result<[ZoomSession], APIError> {
         let result: Result<ZoomSessionList, APIError> = await read("zoom/meeting/sessions", ["meeting_id": meetingID])
+        recordZoomAccess(result.failure)
         return result.map(\.sessions)
     }
 
     // A failed fetch after the session is linked still marks the meeting as happened, so the list reloads either way.
     func fetchZoomSummary(_ meetingID: Int, session: String) async -> APIError? {
         let error = await change("zoom/meeting/transcript", ["meeting_id": meetingID, "uuid": session])
+        recordZoomAccess(error)
         let reloadError = await loadMeetings()
         return error ?? reloadError
     }

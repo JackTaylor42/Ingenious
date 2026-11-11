@@ -191,3 +191,29 @@ struct UnavailableScreen: View {
         }
     }
 }
+
+// Tapping anywhere outside a text field puts the keyboard away. It sits on the window so it covers every
+// screen and sheet, and lets the tap through so buttons and rows still respond.
+final class KeyboardDismissal: NSObject, UIGestureRecognizerDelegate {
+    static let shared = KeyboardDismissal()
+
+    func install() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows where !(window.gestureRecognizers ?? []).contains(where: { $0.delegate === self }) {
+                let tap = UITapGestureRecognizer(target: window, action: #selector(UIView.endEditing(_:)))
+                tap.cancelsTouchesInView = false
+                tap.delegate = self
+                window.addGestureRecognizer(tap)
+            }
+        }
+    }
+
+    // A tap inside a text field moves the cursor there instead of closing the keyboard.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !sequence(first: touch.view, next: { $0?.superview }).contains { $0 is UITextField || $0 is UITextView }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}

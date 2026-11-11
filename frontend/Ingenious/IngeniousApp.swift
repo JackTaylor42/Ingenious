@@ -16,6 +16,7 @@ struct IngeniousApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .onAppear { KeyboardDismissal.shared.install() }
                 .environment(model)
                 .tint(.textAccent)
                 .preferredColorScheme(.light)
@@ -56,7 +57,8 @@ struct MainTabs: View {
 struct WelcomeScreen: View {
     @Environment(AppModel.self) private var model
     @AppStorage("server") private var server = AppModel.defaultServer
-    @AppStorage("userName") private var userName = ""
+    // Fields stay in memory and clear when switching forms, so one form never pre-fills the other.
+    @State private var userName = ""
     @State private var password = ""
     @State private var creating = false
     @State private var firstName = ""
@@ -82,16 +84,12 @@ struct WelcomeScreen: View {
                 Section {
                     if creating {
                         TextField("First name", text: $firstName)
-                            .textContentType(.givenName)
                         TextField("Last name", text: $lastName)
-                            .textContentType(.familyName)
                     }
                     TextField("Username", text: $userName)
-                        .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("Password", text: $password)
-                        .textContentType(creating ? .newPassword : .password)
                 } header: {
                     Text("Account")
                 } footer: {
@@ -121,6 +119,10 @@ struct WelcomeScreen: View {
             }
             .navigationTitle("Ingenious Meetings")
             .onChange(of: creating) {
+                userName = ""
+                password = ""
+                firstName = ""
+                lastName = ""
                 failure = nil
                 model.sessionNotice = nil
             }
