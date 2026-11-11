@@ -66,6 +66,12 @@ struct PeopleScreen: View {
     var body: some View {
         List {
             if let failure { FailureLine(detail: failure) }
+            // The backend only lets people join an organization themselves, so adding someone means inviting them to join.
+            if model.myPosition.canEdit, let orgName = model.currentOrg?.name.capitalized {
+                ShareLink(item: inviteText(orgName), subject: Text("Join \(orgName) on Ingenious Meetings")) {
+                    ValueRow(title: "Add people", titleColor: .textAccent, note: "Share an invite to join \(orgName).")
+                }
+            }
             section("Leader", model.roster.filter { $0.position == .leader })
             section("Executives", model.roster.filter { $0.position == .executive })
             section("Members", model.roster.filter { $0.position == .member })
@@ -96,6 +102,16 @@ struct PeopleScreen: View {
                 .disabled(!manageable)
             }
         }
+    }
+
+    private func inviteText(_ orgName: String) -> String {
+        """
+        Join \(orgName) on Ingenious Meetings.
+
+        1. Open Ingenious Meetings and sign in, or create an account. Server: \(model.server)
+        2. Tap Join an organization. If you're already in another organization, it's under Organization → Switch organization.
+        3. Search for "\(orgName)" and tap Join.
+        """
     }
 
     private func canManage(_ target: Position) -> Bool {
