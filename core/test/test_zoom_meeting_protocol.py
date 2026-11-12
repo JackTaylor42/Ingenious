@@ -84,7 +84,8 @@ async def test_candidates_direct_lookup_filters_occurrences_and_sorts(monkeypatc
     def respond(request):
         calls.append(request)
         assert request.url.path==f'/v2/meetings/{NUMBER}'
-        assert not request.url.params and request.headers['authorization']=='Bearer '+canary
+        assert dict(request.url.params)=={'show_previous_occurrences':'true'}
+        assert request.headers['authorization']=='Bearer '+canary
         return httpx.Response(200,json=scheduled(type=8,occurrences=[
             dict(occurrence_id='later',start_time=(NOW+timedelta(days=2)).isoformat(),status='available'),
             dict(occurrence_id='earlier',start_time=(NOW+timedelta(days=1)).isoformat(),status='available'),
@@ -93,14 +94,14 @@ async def test_candidates_direct_lookup_filters_occurrences_and_sorts(monkeypatc
         ]))
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         result=await module.load_zoom_meeting_candidates(client,canary,HOST,NUMBER)
-    assert len(calls)==1 and [row['occurrence_id'] for row in result]==['earlier','later']
+    assert len(calls)==1 and [row['occurrence_id'] for row in result]==['past','earlier','later']
     assert all(set(row)=={'title','start_time','zoom_number','occurrence_id'} for row in result)
     assert all(row['zoom_number']==NUMBER and row['title']=='Zoom title' for row in result)
 
 
 @pytest.mark.zoom(9)
-@pytest.mark.parametrize('start_time',[None,NOW.isoformat(),(NOW-timedelta(days=1)).isoformat()])
-async def test_no_future_candidate_returns_empty(monkeypatch,canary,start_time):
+@pytest.mark.parametrize('start_time',[None,'2026-09-30T23:59:59.999999+00:00'])
+async def test_candidate_before_previous_month_returns_empty(monkeypatch,canary,start_time):
     module=load('utils.zoom.zoom');freeze(monkeypatch,module)
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request:httpx.Response(200,json=scheduled(start_time=start_time)))) as client:
         assert await module.load_zoom_meeting_candidates(client,canary,HOST,NUMBER)==[]
@@ -114,7 +115,7 @@ async def test_direct_registration_uses_selected_occurrence(monkeypatch,canary,o
     def respond(request):
         calls.append(request)
         assert request.url.path==f'/v2/meetings/{NUMBER}'
-        assert dict(request.url.params)==({'occurrence_id':occurrence} if occurrence else {})
+        assert dict(request.url.params)==({'show_previous_occurrences':'true'} | ({'occurrence_id':occurrence} if occurrence else {}))
         return httpx.Response(200,json=scheduled(type=8 if occurrence else 2))
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         result=await module.load_zoom_registration(client,canary,HOST,NUMBER,occurrence)
@@ -126,7 +127,7 @@ async def test_direct_registration_uses_selected_occurrence(monkeypatch,canary,o
 @pytest.mark.zoom(9)
 @pytest.mark.parametrize('change',[
     {'id':11111111111},{'host_id':'other'},{'settings':{'use_pmi':True}},
-    {'start_time':None},{'start_time':NOW.isoformat()},{'type':1},{'type':3},
+    {'start_time':None},{'start_time':'2026-09-30T23:59:59.999999+00:00'},{'type':1},{'type':3},
     {'occurrences':[]},{'occurrences':[{'occurrence_id':'one'}]},
 ])
 async def test_registration_rejects_mismatch_past_unscheduled_or_unselected_occurrence(monkeypatch,change,canary):
@@ -177,7 +178,7 @@ async def test_past_listing_starts_previous_month_and_checks_host(monkeypatch,no
         def now(cls,tz=None):return now
     monkeypatch.setattr(module,'datetime',Clock)
     year,month=(now.year,now.month-1) if now.month>1 else (now.year-1,12)
-    start=now.replace(year=year,month=month,day=1)
+    start=now.replace(year=year,month=month,day=1,hour=0,minute=0,second=0,microsecond=0)
     times={'first':start,'second':now-timedelta(hours=1),'old':start-timedelta(seconds=1),
            'future':now+timedelta(seconds=1),'wrong-host':now-timedelta(days=1)}
     calls=[]
@@ -320,3 +321,39 @@ async def test_settings_pmi_policy(monkeypatch,canary,operation,settings):
             assert error.value.status_code==422
         else:
             assert await getattr(module,operation)(client,canary,HOST,NUMBER)
+
+
+@pytest.mark.zoom(9)
+@pytest.mark.parametrize('now,cutoff', [
+    (datetime(2026, 11, 6, 12, 34, 56, tzinfo=UTC), datetime(2026, 10, 1, tzinfo=UTC)),
+    (datetime(2026, 1, 31, 12, tzinfo=UTC), datetime(2025, 12, 1, tzinfo=UTC)),
+    (datetime(2028, 3, 31, 12, tzinfo=UTC), datetime(2028, 2, 1, tzinfo=UTC)),
+])
+@pytest.mark.parametrize('boundary', ['before', 'exact', 'recent', 'now', 'future'])
+@pytest.mark.parametrize('recurring', [False, True])
+async def test_registration_and_candidates_share_inclusive_previous_month_cutoff(
+        monkeypatch, canary, now, cutoff, boundary, recurring):
+    module = load('utils.zoom.zoom')
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(module, 'datetime', Clock)
+    start = {'before': cutoff-timedelta(microseconds=1), 'exact': cutoff,
+             'recent': now-timedelta(days=1), 'now': now, 'future': now+timedelta(days=1)}[boundary]
+    occurrence = 'selected' if recurring else None
+    payload = scheduled(type=8 if recurring else 2, start_time=start.isoformat())
+    if recurring:
+        payload['occurrences'] = [dict(occurrence_id=occurrence, start_time=start.isoformat(), status='available')]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload))) as client:
+        candidates = await module.load_zoom_meeting_candidates(client, canary, HOST, NUMBER)
+        if boundary == 'before':
+            assert candidates == []
+            with pytest.raises(HTTPException) as error:
+                await module.load_zoom_registration(client, canary, HOST, NUMBER, occurrence)
+            assert error.value.status_code == 422
+        else:
+            assert candidates == [dict(title='Zoom title', start_time=start, zoom_number=NUMBER, occurrence_id=occurrence)]
+            registered = await module.load_zoom_registration(client, canary, HOST, NUMBER, occurrence)
+            assert registered['scheduled_time'] == start and registered['occurrence_id'] == occurrence

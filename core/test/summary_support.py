@@ -65,6 +65,7 @@ def isolate(monkeypatch, tmp_path, *modules):
         monkeypatch.setattr(module, '__file__', str(core / relative))
     monkeypatch.setenv('TRANSCRIPT_DIRECTORY', str(transcript))
     monkeypatch.setenv('SUMMARY_DIRECTORY', str(summary))
+    monkeypatch.setenv('TMP_DATA_DIRECTORY', str(temporary.parent))
     return SimpleNamespace(core=core, transcript=transcript, summary=summary, temporary=temporary)
 
 
@@ -102,7 +103,7 @@ class Endpoint:
             self.calls.append(('parse_api_request', (operation,), {}))
             return await request.json()
         patch_dependency(monkeypatch, self.module, 'parse_api_request', parse)
-        for name in ('load_zoom_meeting', 'list_organization_members',
+        for name in ('load_zoom_meeting', 'list_organization_members', 'lock_organization',
                      'insert_task', 'insert_meeting_snapshot', 'set_meeting_summary_status',
                      'set_zoom_transcript_status'):
             patch_dependency(monkeypatch, self.module, name, AsyncMock(side_effect=self.operation(name)), required=False)

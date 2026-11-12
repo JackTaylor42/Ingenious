@@ -2,7 +2,7 @@
 
 
 async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_id=None, task_visibility=None):
-    """Return task summaries with filters applied only after current-state selection."""
+    """Return task summaries with filters applie."""
     # Current state must be selected before testing visibility or assignments.
     cursor = await connection.execute(
         """
@@ -116,7 +116,7 @@ async def load_meeting_related_tasks(connection, meeting_id):
         FROM (
             SELECT history.task_id,
                 max(history.task_history_id) AS current_task_history_id,
-                min(history.task_history_id) 
+                min(history.task_history_id)
                     = min(history.task_history_id) FILTER (WHERE history.meeting_id = %s)
                     AS created_by_meeting
             FROM tasks_history AS history

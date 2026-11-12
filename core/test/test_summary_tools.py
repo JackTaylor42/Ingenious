@@ -122,3 +122,13 @@ def test_tool_schema_exposes_only_extracted_fields():
     assert set(tasks['properties']) == {'task_name', 'overview', 'to_dos', 'assignees', 'due_date'}
     assert tasks['properties']['to_dos']['type'] == 'array'
     assert tasks['properties']['to_dos']['items']['type'] == 'string'
+
+
+async def test_submission_uses_configured_temporary_directory(tmp_path, monkeypatch):
+    module = load('utils.harness.summary')
+    paths = isolate(monkeypatch, tmp_path, module)
+    monkeypatch.setenv('TMP_DATA_DIRECTORY', 'custom/tmp')
+    await function(module, 'summary_submission').ainvoke(submission())
+    target = paths.core / 'custom/tmp/summary/31.json'
+    assert json.loads(target.read_text()) == submission()
+    assert not (paths.temporary / '31.json').exists()

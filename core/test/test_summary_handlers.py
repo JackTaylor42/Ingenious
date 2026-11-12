@@ -305,7 +305,8 @@ async def test_missing_final_directory_configuration_is_summary_error(mode, tmp_
     else:
         monkeypatch.setenv('SUMMARY_DIRECTORY', '')
     await endpoint.failure()
-    assert endpoint.statuses() == ['error']
+    assert endpoint.statuses() == []
+    assert not endpoint.named('run_summary_agent')
     assert not (endpoint.paths.temporary / '31.json').exists()
 
 
@@ -357,7 +358,8 @@ async def test_absent_error_status_target_does_not_hide_model_failure(tmp_path, 
         await original(*args, **kwargs)
         return 0
     patch_dependency(monkeypatch, endpoint.module, 'set_meeting_summary_status', vanished)
-    assert (await endpoint.invoke())[0] == 500
+    status, error = await endpoint.failure()
+    assert status == 500 and error is endpoint.model_error
     assert endpoint.statuses() == ['error'] and not endpoint.named('insert_task')
     assert 'Meeting summary error status could not be saved.' in caplog.text
 
@@ -374,7 +376,11 @@ async def test_cleanup_failure_preserves_committed_success_or_initiating_failure
             raise PermissionError('synthetic cleanup boundary')
         return original(path, *args, **kwargs)
     monkeypatch.setattr(Path, 'unlink', unlink)
-    assert (await endpoint.invoke())[0] == (500 if failed else 204)
+    if failed:
+        status, error = await endpoint.failure()
+        assert status == 500 and error is endpoint.model_error
+    else:
+        assert (await endpoint.invoke())[0] == 204
     assert endpoint.statuses() == (['error'] if failed else ['ready'])
     assert 'Meeting submission cleanup failed.' in caplog.text
     assert target.exists()
@@ -526,8 +532,12 @@ async def test_summary_guard_released_on_every_exit(outcome, tmp_path, monkeypat
     if outcome == 'cancel':
         with pytest.raises(asyncio.CancelledError):
             await endpoint.invoke()
+    elif outcome == 'model-error':
+        with pytest.raises(RuntimeError) as caught:
+            await endpoint.invoke()
+        assert caught.value is endpoint.model_error
     else:
-        assert (await endpoint.invoke())[0] == {'success': 204, 'missing': 422, 'model-error': 500}[outcome]
+        assert (await endpoint.invoke())[0] == {'success': 204, 'missing': 422}[outcome]
     assert endpoint.app.state.meeting_guards == {32: 'other-meeting'}
 
 
@@ -538,3 +548,26 @@ async def test_summary_cleanup_preserves_replaced_guard_owner(tmp_path, monkeypa
     endpoint.model_hook = replace
     assert await endpoint.invoke() == (204, None)
     assert endpoint.app.state.meeting_guards == {31: 'replacement-request'}
+
+
+async def test_summary_locks_organization_only_for_final_application(tmp_path, monkeypatch):
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    assert await endpoint.invoke() == (204, None)
+    names = [name for name, _, _ in endpoint.calls]
+    assert names.index('run_summary_agent') < names.index('lock_organization') < names.index('insert_task')
+    assert endpoint.named('lock_organization') == [((endpoint.db, 11), {})]
+    assert len([args for args, _ in endpoint.named('list_organization_members') if len(args) > 2]) == 1
+
+
+async def test_summary_failure_is_logged_once_by_shared_boundary(tmp_path, monkeypatch, caplog):
+    from main import handle_unexpected_error
+    endpoint = Endpoint(monkeypatch, tmp_path)
+    endpoint.app.middleware('http')(handle_unexpected_error)
+    endpoint.model_error = RuntimeError('synthetic summary failure')
+    assert await endpoint.invoke() == (500, {'detail': 'Internal server error.'})
+    errors = [record for record in caplog.records if record.levelname == 'ERROR']
+    assert len(errors) == 1 and errors[0].error_type == 'RuntimeError'
+    assert errors[0].exc_info[1] is endpoint.model_error
+    assert endpoint.statuses() == ['error']
+    assert endpoint.app.state.meeting_guards == {}
+    assert not (endpoint.paths.temporary / '31.json').exists()

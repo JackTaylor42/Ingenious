@@ -137,3 +137,24 @@ async def test_meeting_preview_all_linked_tasks_already_match(monkeypatch):
     endpoint.overrides['load_organization_tasks']=[snapshot(task_visibility='executives')]
     assert await endpoint.invoke()==(200,{'modified_tasks':[]})
     assert not endpoint.named('visibility_effects')
+
+
+@pytest.mark.parametrize('route', ['meetings/visibility-preview', 'meetings/visibility'])
+async def test_reopening_meeting_visibility_also_reopens_restricted_tasks(route, monkeypatch):
+    endpoint = Endpoint(monkeypatch, api(route))
+    endpoint.overrides['require_meeting'] = meeting(meeting_visibility='executives')
+    old = snapshot(task_visibility='executives')
+    endpoint.overrides['load_organization_tasks'] = [old]
+    endpoint.overrides['require_task'] = old
+    endpoint.overrides['visibility_effects'] = []
+    status, body = await endpoint.invoke(dict(org_id=11, meeting_id=31, meeting_visibility='all',
+                                            apply_to_linked_tasks=True))
+    if route == 'meetings/visibility-preview':
+        assert status == 200
+        assert body['modified_tasks'] == [dict(task_id=21, task_name='Task', task_status='incomplete',
+                                             task_visibility='all', removed_assignees=[])]
+    else:
+        assert status == 204
+        assert endpoint.named('insert_manual_snapshot') == [(endpoint.db, 21, 7,
+                                                            changing(old) | dict(task_visibility='all'))]
+    assert endpoint.named('visibility_effects') == [(endpoint.db, 11, [7, 8], 'executives', 'all')]

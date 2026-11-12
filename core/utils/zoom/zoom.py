@@ -263,6 +263,7 @@ def _zoom_uuid_path(uuid):
 
 
 def _previous_month_start(now):
+    """Calculate the starting second of the previous month."""
     year, month = (now.year, now.month - 1) if now.month > 1 else (now.year - 1, 12)
     return now.replace(year=year, month=month, day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -320,7 +321,7 @@ async def load_zoom_meeting_candidates(client, access_token, issuer_user_id, zoo
 
     # type 8 means a recurrent meeting.
     recurring = meeting['type'] == 8
-    # DEPRECATED: List individual future occurrences for recurrent meetings.
+    # List individual future occurrences for recurrent meetings.
     occurrences = (meeting.get('occurrences') if recurring else
                    [dict(start_time=meeting.get('start_time'), occurrence_id=None)])
     if not isinstance(occurrences, list) or not all(isinstance(item, dict) for item in occurrences):
@@ -329,7 +330,7 @@ async def load_zoom_meeting_candidates(client, access_token, issuer_user_id, zoo
     for occurrence in occurrences:
         start_time = _zoom_time(occurrence.get('start_time'))
         occurrence_id = occurrence.get('occurrence_id')
-        # DEPRECATED: Only future, available occurrences can be selected for registration.
+        # Meeting must be after the beginning of the previous month.
         if (start_time is None or start_time < start
                 or (recurring and (occurrence.get('status') != 'available'
                                    or not isinstance(occurrence_id, str) or not occurrence_id.strip()))):
@@ -350,7 +351,7 @@ async def load_zoom_registration(client, access_token, issuer_user_id, zoom_numb
     if occurrence_id is not None and meeting['type'] != 8:
         raise HTTPException(422, detail='Zoom meeting is not recurrent but occurrence ID is specified.')
 
-    # DEPRECATED: Check starting time is greater than the time now.
+    # Check starting time is greater than the beginning of the previous month.
     start_time = _zoom_time(meeting.get('start_time'))
     if start_time is None or start_time < _previous_month_start(datetime.now(UTC)):
         raise HTTPException(422, detail='Zoom meeting is unavailable.')

@@ -18,20 +18,18 @@ async def load_member_roles(connection, org_id, user_ids):
 
 
 async def require_member_roles(connection, org_id, user_ids, required_roles) -> dict[int, tuple[Role | None, bool]]:
-    """Return actual roles and whether each user meets every requested minimum role."""
+    """Return actual roles and whether each user meets requested role."""
     thresholds = {}
-    # The actor and target can be the same user; neither requirement may overwrite a stricter one.
+    # Keep the strictest access if the same user appears multiple times.
     for user_id, role in zip(user_ids, required_roles, strict=True):
         thresholds[user_id] = max(thresholds.get(user_id, Role.Member), Role(role))
     roles = await load_member_roles(connection, org_id, list(thresholds))
     result = {}
+    # return a dict of {user_id: (role, is_valid)}
     for user_id, threshold in thresholds.items():
         role = Role[roles[user_id]] if user_id in roles else None
         result[user_id] = (role, role is not None and role >= threshold)
     return result
-
-
-# DEPRECATED: No allowed_roles field means no restriction.
 
 
 def can_view(position, visibility):
