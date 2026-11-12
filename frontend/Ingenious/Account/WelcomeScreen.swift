@@ -1,59 +1,11 @@
 import SwiftUI
 
-@main
-struct IngeniousApp: App {
-    @State private var model = AppModel()
-
-    init() {
-        // Navigation titles are drawn by UIKit, so they only pick up Figtree through the appearance proxy.
-        if let large = UIFont(name: "Figtree-Bold", size: 34), let inline = UIFont(name: "Figtree-SemiBold", size: 17) {
-            let bar = UINavigationBar.appearance()
-            bar.largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large)]
-            bar.titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
-        }
-    }
-
-    var body: some Scene {
-        WindowGroup {
-            RootView()
-                .onAppear { KeyboardDismissal.shared.install() }
-                .environment(model)
-                .tint(.textAccent)
-                .preferredColorScheme(.light)
-        }
-    }
-}
-
-struct RootView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if !model.isSignedIn {
-            WelcomeScreen()
-        } else if model.currentOrgID == nil {
-            NavigationStack { NoOrganizationsScreen() }
-        } else {
-            LoadGate(load: model.loadOrganization) { MainTabs() }
-                .id(model.currentOrgID)
-        }
-    }
-}
-
-struct MainTabs: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        TabView {
-            Tab("Meetings", systemImage: "calendar") { NavigationStack { MeetingsScreen() } }
-                .badge(model.myProblemMeetingCount)
-            Tab("Tasks", systemImage: "checklist") { NavigationStack { TasksScreen() } }
-                .badge(model.unseenAssignmentCount)
-            Tab("Ask", systemImage: "bubble.left.and.bubble.right") { NavigationStack { AskScreen() } }
-            Tab("Organization", systemImage: "building.2") { NavigationStack { OrganizationScreen() } }
-        }
-    }
-}
-
+/// REQUIRES: AppModel in the environment.
+/// MODIFIES: The "server" value in UserDefaults; AppModel session state and sessionNotice through signIn and
+///           createAccount; a new account on the server when creating one.
+/// EFFECTS: Shows a Sign in / Create account picker, name fields when creating, username, password and
+///          server address fields, and a submit button. Submitting calls createAccount or signIn and shows
+///          the error. Switching forms clears the fields and messages. Shows sessionNotice if no error.
 struct WelcomeScreen: View {
     @Environment(AppModel.self) private var model
     @AppStorage("server") private var server = AppModel.defaultServer

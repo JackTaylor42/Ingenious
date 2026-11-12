@@ -152,7 +152,7 @@ A task detail contains every Task list item field plus overview, a string; to_do
 | Field | Type and meaning |
 | --- | --- |
 | task_history_id | Integer snapshot identity. |
-| recorded_ts | Full timezone-aware timestamp from task_history_ts. |
+| task_history_ts | Full timezone-aware timestamp of the snapshot. |
 | task_name | String name in that snapshot. |
 | task_visibility | Snapshot's historical all or executives value. |
 | status | Snapshot's incomplete or complete state. |
@@ -164,7 +164,7 @@ A task detail contains every Task list item field plus overview, a string; to_do
 | editor | Person object for manual history; null for meeting-generated history. Place after meeting_title in the documented projection. |
 | assignees | Ordered Person array representing that historical assignee set. |
 
-Latest task visibility authorizes the entire history. Never filter older entries by their historical visibility. Deleted editors retain their IDs with null names. For inaccessible/deleted source meetings, omit identity/title rather than fabricate a source. The frontend formats recorded_ts and computes differences between complete entries.
+Latest task visibility authorizes the entire history. Never filter older entries by their historical visibility. Deleted editors retain their IDs with null names. For inaccessible/deleted source meetings, omit identity/title rather than fabricate a source. The frontend formats task_history_ts and computes differences between complete entries.
 
 ### Raw meeting record
 
@@ -906,7 +906,7 @@ Delete a task with Executive or Leader authority.
 - **Output:** HTTP 204, no body.
 
 
-incompleted_tasks sorts by due_date ascending, nulls last, then task_id ascending. completed_tasks sorts by due_date descending, nulls last, then task_id ascending. History sorts by task_history_id descending, not recorded_ts. to_dos preserve order. Assignee arrays use the shared person order. Other responses contain no collection.
+incompleted_tasks sorts by due_date ascending, nulls last, then task_id ascending. completed_tasks sorts by due_date descending, nulls last, then task_id ascending. History sorts by task_history_id descending, not task_history_ts. to_dos preserve order. Assignee arrays use the shared person order. Other responses contain no collection.
 
 ### core/handlers/users.py
 

@@ -892,7 +892,7 @@ Require current task access and use the highest task_history_id snapshot. Count 
   "history": [
     {
       "task_history_id": "integer",
-      "recorded_ts": "string (timestamp with timezone)",
+      "task_history_ts": "string (timestamp with timezone)",
       "task_name": "string",
       "task_visibility": "string: all | executives",
       "status": "string: incomplete | complete",
