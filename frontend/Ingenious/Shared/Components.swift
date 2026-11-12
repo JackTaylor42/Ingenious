@@ -1,10 +1,22 @@
 import SwiftUI
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Adds display strings for a date, formatted for the user's locale and time zone.
 extension Date {
+    /// REQUIRES: Nothing.
+    /// MODIFIES: Nothing.
+    /// EFFECTS: Returns the abbreviated month and day, such as "Nov 13".
     var shortDay: String { formatted(.dateTime.month(.abbreviated).day()) }
+    /// REQUIRES: Nothing.
+    /// MODIFIES: Nothing.
+    /// EFFECTS: Returns shortDay, a comma and the short time of day, such as "Nov 13, 2:30 PM".
     var dayAndTime: String { "\(shortDay), \(formatted(date: .omitted, time: .shortened))" }
 }
 
+/// REQUIRES: Placed inside a List, since it sets list row modifiers.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows title as a left-aligned section label on a grouped-surface row with no separator.
 struct Band: View {
     let title: String
     var body: some View {
@@ -18,6 +30,9 @@ struct Band: View {
     }
 }
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows title as a small caption on a rounded tag background.
 struct TagLabel: View {
     let title: String
     var body: some View {
@@ -30,6 +45,9 @@ struct TagLabel: View {
     }
 }
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows detail, an error message, as red text.
 struct FailureLine: View {
     let detail: String
     var body: some View {
@@ -39,6 +57,9 @@ struct FailureLine: View {
     }
 }
 
+/// REQUIRES: lines has no duplicate strings, because the strings are the ForEach ids.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows label as a small heading above one text line per entry of lines, and action at the end.
 struct LabeledValue<Action: View>: View {
     let label: String
     let lines: [String]
@@ -56,6 +77,9 @@ struct LabeledValue<Action: View>: View {
     }
 }
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows title in titleColor, an optional note under it and an optional value at the trailing edge.
 struct ValueRow: View {
     let title: String
     var value: String?
@@ -74,60 +98,9 @@ struct ValueRow: View {
     }
 }
 
-struct TaskRow: View {
-    @Environment(AppModel.self) private var model
-    let task: TaskItem
-    var showsState = false
-
-    private var isOverdue: Bool {
-        task.state == .todo && (task.due.map { $0 < Calendar.current.startOfDay(for: .now) } ?? false)
-    }
-    private var dueText: String? {
-        task.due.map { (isOverdue ? "Overdue " : "Due ") + $0.shortDay }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Text(task.name).font(.bodyStrong).foregroundStyle(Color.textPrimary)
-                if model.isNewToMe(task) { TagLabel(title: "For you") }
-            }
-            HStack(spacing: 5) {
-                if showsState {
-                    Image(systemName: task.state == .completed ? "checkmark.circle.fill" : "circle")
-                        .font(.caption)
-                        .foregroundStyle(Color.textSecondary)
-                }
-                if showsState {
-                    Text(task.state.rawValue + (dueText == nil ? "" : " ·")).font(.metaRegular).foregroundStyle(Color.textSecondary)
-                }
-                if let dueText {
-                    Text(dueText).font(.metaRegular).foregroundStyle(isOverdue ? Color.textDanger : Color.textSecondary)
-                }
-            }
-            HStack(spacing: 7) {
-                Text(task.assignees.isEmpty ? "No one assigned" : model.shortNames(task.assignees))
-                    .font(.caption)
-                    .foregroundStyle(Color.textSecondary)
-                if task.audience == .executives { TagLabel(title: Audience.executives.rawValue) }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-struct StatusLine: View {
-    let phase: MeetingPhase
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: phase.symbol)
-            Text(phase.rawValue)
-        }
-        .font(.metaRegular)
-        .foregroundStyle(phase == .problem ? Color.textDanger : Color.textSecondary)
-    }
-}
-
+/// REQUIRES: Nothing.
+/// MODIFIES: Its own @State offset, which it animates from -1 to 1 repeatedly once the bar appears.
+/// EFFECTS: Shows a 6 pt track with a capsule one third of its width sliding across it in a 1.4 s loop.
 // The API reports only pending, ready or error, so progress can't show a percentage.
 struct IndeterminateBar: View {
     @State private var offset: CGFloat = -1
@@ -149,6 +122,10 @@ struct IndeterminateBar: View {
     }
 }
 
+/// REQUIRES: load returns nil when it succeeds and an APIError when it fails.
+/// MODIFIES: Its own @State (loaded, failure), plus whatever state load changes.
+/// EFFECTS: Runs load when first shown, with a progress view. Shows content once load returns nil;
+/// otherwise shows the APIError detail and a Try again button that runs load again.
 // Loads before showing its content, and offers a retry with the server's explanation when loading fails.
 struct LoadGate<Content: View>: View {
     let load: () async -> APIError?
@@ -182,6 +159,9 @@ struct LoadGate<Content: View>: View {
     }
 }
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Shows an empty-state message saying the item may have been removed or is not accessible.
 struct UnavailableScreen: View {
     var body: some View {
         ContentUnavailableView {
@@ -189,31 +169,5 @@ struct UnavailableScreen: View {
         } description: {
             Text("It may have been removed, or you may not have access to it.").font(.metaRegular)
         }
-    }
-}
-
-// Tapping anywhere outside a text field puts the keyboard away. It sits on the window so it covers every
-// screen and sheet, and lets the tap through so buttons and rows still respond.
-final class KeyboardDismissal: NSObject, UIGestureRecognizerDelegate {
-    static let shared = KeyboardDismissal()
-
-    func install() {
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows where !(window.gestureRecognizers ?? []).contains(where: { $0.delegate === self }) {
-                let tap = UITapGestureRecognizer(target: window, action: #selector(UIView.endEditing(_:)))
-                tap.cancelsTouchesInView = false
-                tap.delegate = self
-                window.addGestureRecognizer(tap)
-            }
-        }
-    }
-
-    // A tap inside a text field moves the cursor there instead of closing the keyboard.
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !sequence(first: touch.view, next: { $0?.superview }).contains { $0 is UITextField || $0 is UITextView }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
     }
 }

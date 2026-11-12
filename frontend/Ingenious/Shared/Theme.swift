@@ -1,6 +1,12 @@
 import SwiftUI
 
+/// REQUIRES: Nothing.
+/// MODIFIES: Nothing.
+/// EFFECTS: Defines the app's named colors (text, icon, surface, control and border) from fixed hex values.
 extension Color {
+    /// REQUIRES: hex holds a 24-bit color in 0xRRGGBB form.
+    /// MODIFIES: Nothing.
+    /// EFFECTS: Creates an opaque color from the red, green and blue bytes of hex.
     private init(hex: UInt32) {
         self.init(
             red: Double(hex >> 16 & 0xFF) / 255,
@@ -21,7 +27,13 @@ extension Color {
     static let borderSeparator = Color(hex: 0xD3D3DE)
 }
 
+/// REQUIRES: The Figtree font file is bundled with the app.
+/// MODIFIES: Nothing.
+/// EFFECTS: Defines the app's named text styles as Figtree faces at fixed sizes that scale with Dynamic Type.
 extension Font {
+    /// REQUIRES: face is a Figtree PostScript weight name, such as "Bold" or "Regular".
+    /// MODIFIES: Nothing.
+    /// EFFECTS: Returns the font "Figtree-<face>" at size points, scaled relative to the given text style.
     // Figtree ships as one variable font, and each weight is reachable by its own PostScript name.
     private static func figtree(_ size: CGFloat, _ face: String, _ style: Font.TextStyle) -> Font {
         .custom("Figtree-\(face)", size: size, relativeTo: style)
