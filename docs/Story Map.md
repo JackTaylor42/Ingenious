@@ -1,8 +1,12 @@
 # Story Map — Meeting-to-Task Assistant for Student Organizations
 
-**Status: v1.** Built from [Exhibit E-H](Exhibit%20E-H.md) (scope), [Exhibit E-I](Exhibit%20E-I.md) (technical proposal), and [Exhibit E-J](Exhibit%20E-J.md) (acceptance criteria, 73 features / 147 scenarios). Tier placement (Skeletal / MVP / Stretch) and sprint dates are *proposals* — the assignment requires the team to make these calls.
+**Status: v2, 2026-11-12, matches the Trello board.** Built from [Exhibit E-H](Exhibit%20E-H.md) (scope), [Exhibit E-I](Exhibit%20E-I.md) (technical proposal), and [Exhibit E-J](Exhibit%20E-J.md) (acceptance criteria, 73 features / 147 scenarios). Tier and sprint are the labels on the board's cards.
 
-Per the assignment, this map **excludes UI** (no screens, buttons, navigation) and starts **after sign-in**, except Zoom authorization, which is inextricable from the value proposition (it is the data source and a scoped feature, `zoom_oauth`). Visual version for the Trello cover: [story-map.png](story-map.png).
+**What changed since v1.** On Nov 10 the team replaced the Zoom webhook and queue pipeline with a manual summary pick (an Executive picks an ended Zoom session and Zoom's summary is saved) and cut several features. The cards were then reorganized: the 16 feature cards of v1 became 24 cards with plain names, and each card's criteria were cut to a single WHEN/THEN. Every v1 id is still traceable in [From v1 to v2](#7-from-v1-to-v2); what was dropped is in [Cut or deferred](#6-cut-or-deferred).
+
+**Card names.** The card names in this document are the Trello card names, word for word, and must stay identical to them. Rename a card on the board and here together, or in neither place.
+
+Per the assignment, this map **excludes UI** (no screens, buttons, navigation). Its scope starts **after sign-in**, except Zoom authentication, which is inextricable from the value proposition (it is the data source and a scoped feature, `zoom_oauth`); the board now also holds account and sign-in cards (CRUD account, Sign-In Check on Requests). Visual version for the Trello cover: [story-map.png](story-map.png) (the v1 picture is kept as [story-map-v1.png](story-map-v1.png)).
 
 **Value proposition (one line):** a student-organization member's Zoom meetings automatically become permission-aware summaries, tracked tasks, and grounded answers — so nobody misses what was decided or who owes what.
 
@@ -10,46 +14,228 @@ Per the assignment, this map **excludes UI** (no screens, buttons, navigation) a
 
 ## 1. The map at a glance
 
-The **backbone** is the journey of one meeting through the system, left to right. Features hang under the stage they serve; rows are release slices. Everything **above the MVP line is the contract** (13 features).
+The **backbone** is the journey of one meeting through the system, left to right. Features hang under the stage they serve; rows are release slices. Everything **above the MVP line is the contract** (21 features: 13 Skeletal Product and 8 MVP). The board has 24 cards in all (3 are Stretch Goals); each appears once.
 
 | | 1 · Connect | 2 · Register | 3 · Capture | 4 · Digest | 5 · Govern | 6 · Track | 7 · Ask |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **User's goal** | "Link my Zoom" | "Tell the app which meeting is the club's" | "Transcript arrives on its own" | "Know what was decided and who owes what" | "Right people see the right things" | "See each task's current state and history" | "Ask what happened, get cited answers" |
-| **SKELETAL PRODUCT** (~6 wks) | **SM-01** Zoom account connection | **SM-02** Meeting registration & org routing | **SM-03** Zoom notice intake · **SM-04** Transcript download & duplicate-safe storage | **SM-05** Structured summary & task chunks | **SM-06** Role-based visibility | — | — |
-| **MVP** (end of term) | — | — | **SM-07** Resilient processing & recovery | **SM-08** Cross-meeting task matching | **SM-09** Executive controls & assignment rules | **SM-10** Task tracking with dated versions | **SM-11** Chunk embedding · **SM-12** Permission-filtered semantic search · **SM-13** Grounded answering |
-| ━━ **MVP LINE** ━━ | | | | | | | |
-| **STRETCH GOALS** | — | — | — | — | **SM-16** Leadership transfer & member removal | **SM-15** Current-task enrichment | **SM-14** Conversation history & budgeting |
+| **User's goal** | "Link my Zoom" | "Tell the app which meeting is the club's" | "Pick the ended Zoom session and its summary is saved" | "Know what was decided and who owes what" | "Right people see the right things" | "See each task's current state and history" | "Ask what happened, get cited answers" |
+| **SKELETAL PRODUCT** (~6 wks) | **CRUD account** · **Zoom Authentication** · **Zoom Token Renewal** | **CRUD meeting** · **Meeting Registration** | **Get Zoom Summary** | **Summary Task and Detail Extraction** | **CRUD organization** · **CRUD people** · **Sign-In Check on Requests** · **Role-Based Visibility** · **Task and Meeting Visibility** | **CRUD task** | — |
+| **MVP** (end of term) | — | — | — | — | **Change Meeting Visibility** · **Change Task Visibility** · **Assign People to Tasks** | **Track Task History** | **Agent Loop** · **RAG** · **Chunk Embedding** · **Cited Chunk Reference** |
+| ━━ **MVP LINE** ━━ |  |  |  |  |  |  |  |
+| **STRETCH GOALS** | — | — | — | — | **Change Membership** · **Remove Member and Leave** | — | **Context Compression** |
 
-### Dependency order (why the Skeletal Product is these six)
+### Dependency order (why the Skeletal Product is these cards)
 
-`SM-06 + SM-01 → SM-02 → SM-03 → SM-04 → SM-05` — one real meeting flows from a registered Zoom connection to a stored, structured, permission-filtered summary. That is the walking skeleton; every MVP feature extends it. Per E-I, the first technical checkpoint is a real Zoom authorization → registered meeting → ready notice → successful transcript retrieval, *before* extensive AI work.
+`Sign-In Check on Requests + Role-Based Visibility + Zoom Authentication (with Zoom Token Renewal) → Meeting Registration → Get Zoom Summary → Summary Task and Detail Extraction` — one real meeting flows from a connected Zoom account to a registered meeting, a saved Zoom summary, and a created summary with tasks, all behind role checks. Task and Meeting Visibility extends Role-Based Visibility, and the five CRUD cards cover the accounts, organizations, people, meetings and tasks these steps create and read. That is the walking skeleton; every MVP card extends it.
 
-### Proposed sprints (confirm against the syllabus — Skeletal code drop is "~6 weeks")
+### Sprints (from the card labels on the board)
 
-| Sprint | Dates (proposed) | Cards |
+| Sprint | Dates (board labels) | Cards |
 | --- | --- | --- |
-| Sprint 1 | Oct 9 – Oct 22 | SM-06, SM-01, SM-02 |
-| Sprint 2 | Oct 23 – Nov 5 | SM-03, SM-04 |
-| Sprint 3 | Nov 6 – Nov 18 | SM-05 + end-to-end integration |
+| Sprint 1 | Oct 9 – Oct 22 | Zoom Authentication, Zoom Token Renewal, Sign-In Check on Requests, Meeting Registration, Role-Based Visibility, Task and Meeting Visibility |
+| Sprint 2 | Oct 23 – Nov 5 | CRUD task, CRUD meeting, CRUD organization, CRUD people, CRUD account |
+| Sprint 3 | Nov 6 – Nov 18 | Summary Task and Detail Extraction, Agent Loop, Get Zoom Summary |
+| Sprint 4 | Nov 19 – Nov 30 | Chunk Embedding, Change Meeting Visibility, Change Task Visibility, Assign People to Tasks |
+| Sprint 5 | Dec 1 – Dec 9 | RAG, Cited Chunk Reference, Context Compression, Track Task History, Change Membership, Remove Member and Leave |
+
+Ben holds 15 cards and Jack 9; both hold Skeletal Product cards.
 
 ---
 
 ## 2. Feature cards
 
-Each card below is formatted for Trello. **Put the tier, sprint, and assignee in Trello labels/members, not in the description** (the assignment withholds credit otherwise). Description = acceptance criteria + implementation steps. Scenario IDs in parentheses point back to E-J. `[Assignee: ___]` = assign in Trello; **every team member must hold at least one card or gets 0.**
+One entry per Trello card, in board order (list by list, cards in the order they sit in each list). A list name is not a tier: the tier is the card's label. Tier, sprint and person are Trello labels, not description text. The acceptance criteria are the card's single WHEN/THEN, copied from the card. Notes and implementation steps are copied from the card as it stands, so a few steps still name old SM ids (explained in [From v1 to v2](#7-from-v1-to-v2)). Scenario ids (F##-S##) point back to E-J.
 
-### — SKELETAL PRODUCT —
+### Project Backlog
+
+#### Summary Task and Detail Extraction
+**Labels:** Skeletal Product · Sprint 3 (Nov 6–Nov 18) · Ben
+
+**Previously:** SM-05
+
+**Acceptance criteria**
+- **WHEN:** an Executive or the Leader taps Create summary on a meeting whose Zoom summary is saved.
+- **THEN:** the meeting gets its topics, decisions, people and new tasks, and Processing details lists tasks created and skipped (a task a Member can't have in an executives-only meeting is skipped); a malformed result or one naming someone outside the organization creates nothing and shows Failed so it can be retried.
+
+**Notes:** How it is built, not a separate check: the saved Zoom summary is read without being fetched again, and the AI is told to treat the summary as evidence, not instructions, and not to invent owners or dates. Each task is created with its name, overview, to-dos, assignees and due date under the meeting's visibility.
+
+**E-J:** none listed on the card. v1 listed F03-S02, F32, F38, F39, F40, F41, F45 and F67 (*proposed*) for SM-05; the SM-05 remainder is cut (see [Cut or deferred](#6-cut-or-deferred)).
 
 ---
 
-#### SM-01 · Zoom account connection
-**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · **Scoping feature:** `zoom_oauth` · **E-J:** F03, F04, F05, F06 · `[Assignee: ___]`
+#### Agent Loop
+**Labels:** MVP · Sprint 3 (Nov 6–Nov 18) · Ben
+
+**Previously:** SM-13, SM-14
 
 **Acceptance criteria**
-- **Given** a person whose app identity is established but Zoom authorization is incomplete **When** Zoom authorization succeeds **Then** account creation can complete and the Zoom connection is associated with that identity. (F04-S01)
-- **Given** authorization is omitted, cancelled, or fails **When** account creation is attempted **Then** the account does not become active, and app sign-in alone is not treated as Zoom authorization. (F04-S02)
-- **Given** the person grants Zoom's consent **When** the backend completes the authorization exchange **Then** credentials are retained securely on the backend, never appear in client responses or queue messages, and authorization alone creates no organization membership or meeting access. (F05-S01, F03-S01)
-- **Given** a Zoom connection needs renewal and renewal is permitted **When** the backend renews it **Then** later content requests use the renewed connection; if renewal or authorization becomes unusable, an identifiable connection problem is reported and no success is fabricated. (F06-S01, F06-S02) — *Skeletal needs this: a meeting ends hours after the member authorized.*
+- **WHEN:** a signed-in user types a question on the Ask tab and taps Ask.
+- **THEN:** the answer streams in as it is written with bold and italic shown, the conversation is saved separately for that person, and a failure shows under the question.
+
+**Not built yet:** the assistant can't look up tasks or meetings. Grounded answers are planned on the RAG card, and limiting the history sent to the assistant on the Context Compression card.
+
+**E-J:** none listed on the card. F01-S01 (named on RAG) and F59 (named on Context Compression) are built here.
+
+---
+
+#### RAG
+**Labels:** MVP · Sprint 5 (Dec 1–Dec 9) · Jack
+
+**Previously:** SM-13
+
+**Acceptance criteria**
+- **WHEN:** a signed-in member asks the assistant a question.
+- **THEN:** its claims rest on tool results and retrieved chunks, not on earlier chat; with too little evidence, or no chunk the member may see, it says so, cites no chunk and invents nothing.
+
+**Notes:** When permissions change between questions, the current permissions apply to each tool call (F58-S01). The streaming answer (F01-S01) is built and sits on the Agent Loop card.
+
+**Implementation steps**
+1. /chat streams the agent's answer over server-sent events (built; see Agent Loop).
+2. The agent calls its tools: read tools for exact facts, semantic search for open questions.
+3. System prompt: answer only from tool results and retrieved chunks, and say when they aren't enough.
+
+_Nov 10: rewritten so grounding comes from tools instead of a queued agent worker; the queue and worker criteria stay dropped because chat runs in the request service. Nov 11: retrieved chunks added back as evidence, with the chunk-reference criterion (F57-S01), now on Cited Chunk Reference. The original criteria are on the backup board, https://trello.com/b/Ng2Fwbqy/ingenious._
+
+**E-J:** F56-S01, F56-S02, F82-S03
+
+---
+
+#### Chunk Embedding
+**Labels:** MVP · Sprint 4 (Nov 19–Nov 30) · Ben
+
+**Previously:** SM-11
+
+**Acceptance criteria**
+- **WHEN:** a valid chunk with a final task and resolved visibility is embedded, or an earlier failed embedding is retried.
+- **THEN:** the vector is saved with its chunk, task, meeting and the embedding settings; a retry reuses the saved chunk and does not regenerate the summary or reapply task changes.
+
+**Notes:** OPEN (O-3): whether embedding failures consume the summarization job's three attempts or have their own limit. Either way, an embedding failure never regenerates the summary or repeats completed steps (F52-S02).
+
+**Implementation steps**
+1. Embedding connection behind a config interface (provider/model open).
+2. pgvector column linked to chunk; store model name + dimension.
+3. Embed only resolved chunks; exclude source-error entries.
+4. Run as its own step after the summary and tasks are saved; separately retryable.
+5. Test that a compatible query vector can be produced from the stored configuration.
+
+**E-J:** F52 · amendments: F52 · scoping feature: `task_chunk_embedding`
+
+---
+
+#### Cited Chunk Reference
+**Labels:** MVP · Sprint 5 (Dec 1–Dec 9) · Jack
+
+**Previously:** SM-13
+
+**Acceptance criteria**
+- **WHEN:** a member follows a cited chunk reference in an answer.
+- **THEN:** the chunk opens under task rules, without opening the full restricted meeting.
+
+**Implementation steps**
+1. Answers carry evidence references so a cited chunk can be opened.
+
+**E-J:** F57-S01
+
+---
+
+#### Context Compression
+**Labels:** Stretch Goals · Sprint 5 (Dec 1–Dec 9) · Ben
+
+**Previously:** SM-14
+
+**Acceptance criteria**
+- **WHEN:** a signed-in member asks a question in a conversation that already has earlier messages.
+- **THEN:** the agent is given that member's own saved earlier messages, limited to the most recent N complete exchanges (N set in backend configuration, no exchange cut partway), so a follow-up is answered in context.
+
+Built so far (Nov 11): each person's chat messages are saved and sent back to the agent as history; the recent-N limit is not built.
+
+**Notes:** Saved history survives a later change to the owner's membership, role or a record's visibility, while any new tool call is permission-checked (F60). The conversation is stored complete, separately from tasks, and readable only by its owner (F59; built, and covered on the Agent Loop card).
+
+**Implementation steps**
+1. Messages are saved per user (built).
+2. Limit the history passed to the agent to the last N complete exchanges.
+
+_Simplified Nov 10: a fixed recent-history limit replaces token budgeting and older-history summaries. The original criteria are on the backup board, https://trello.com/b/Ng2Fwbqy/ingenious._
+
+**E-J:** none listed on the card. Its notes cite F59 and F60; v1 listed F59 to F65 for SM-14.
+
+---
+
+### Skeletal Product Completed
+
+#### CRUD task
+**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · Jack
+
+**Acceptance criteria**
+- **WHEN:** a member uses the Tasks tab to see tasks (All or My) and open one, or an Executive or the Leader creates, edits or deletes a task.
+- **THEN:** they see the tasks they may see in Todo and Completed with overview, due date, to-dos and people; a new task is saved in Todo (an executives-only task only goes to Executives and the Leader); edits to overview, to-dos, due date and status are saved and recorded in the task's history; a deleted task is permanently removed and the app returns to the list.
+
+**E-J:** none listed on the card.
+
+---
+
+#### CRUD meeting
+**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · Jack
+
+**Acceptance criteria**
+- **WHEN:** a member opens the Meetings tab, or an Executive or the Leader registers a Zoom meeting or deletes a meeting.
+- **THEN:** the list shows each meeting they may see with title, time and status (Waiting, Fetching, Needs summary, Ready or Problem); a registered meeting is saved to the organization with its visibility; a deleted meeting is permanently removed and its tasks stay.
+
+**Notes:** Registering a meeting does not save Zoom's summary; Get Zoom Summary saves it in a later step.
+
+**E-J:** none listed on the card.
+
+---
+
+#### CRUD organization
+**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · Jack
+
+**Previously:** SM-06
+
+**Acceptance criteria**
+- **WHEN:** a signed-in user creates, switches to or (as the Leader) deletes an organization from the Organization tab.
+- **THEN:** a new organization (unique name; a taken name shows the server's error) makes them its Leader and the app switches to it; the screen lists their organizations with their role and the app switches to the one picked; deleting removes the organization with its meetings, tasks and history for everyone. Renaming is not built.
+
+**E-J:** none listed on the card. Role-Based Visibility places F11-S01 (the founder becomes Leader) here.
+
+---
+
+#### CRUD people
+**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · Jack
+
+**Previously:** SM-09, SM-16
+
+**Acceptance criteria**
+- **WHEN:** a signed-in user joins an organization, a member opens its People list, or the Leader or an Executive manages or removes people (or a Member or Executive leaves).
+- **THEN:** a joiner is added as a Member; the list shows Leader, Executives and Members with (You) marked; the Leader can change a role (after a preview of the executives-only tasks a demoted person loses, which are then removed in that organization only and not restored if the person is promoted again; a request from anyone but the Leader, or for a person who is not a member, is rejected) or transfer leadership (the former Leader stays an Executive); a Member can be removed, an Executive must be set to Member first, and the Leader cannot leave before transferring.
+
+**E-J:** none listed on the card.
+
+---
+
+#### CRUD account
+**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · Jack
+
+**Acceptance criteria**
+- **WHEN:** a user creates an account, signs in, signs out or deletes their account.
+- **THEN:** a valid sign-up creates the account and signs them in (invalid input shows the server's error); sign-in returns a ticket sent with every request, sign-out ends the session on the server, and a session the server ended returns the app to Welcome; deleting removes them from every organization and deletes their chat history, and is refused while they lead one.
+
+**E-J:** none listed on the card.
+
+---
+
+#### Zoom Authentication
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-01
+
+**Acceptance criteria**
+- **WHEN:** a signed-in user taps Connect Zoom and approves access in Zoom.
+- **THEN:** the server keeps the Zoom connection, its tokens never reach the phone or any response, and connecting grants no organization or meeting access.
+
+*Built as Connect Zoom in the app (see the CRUD account card). Zoom authorization is separate from app sign-in here, so account creation is not gated on it.*
+
+**Notes:** Account creation is not gated on Zoom (F04-S01 and F04-S02 are not built), as the note above says. Renewing the Zoom token (F06) is on Zoom Token Renewal, and the sign-in check on requests (F87-S01) is on Sign-In Check on Requests.
 
 **Implementation steps**
 1. Register the Zoom OAuth app; configure scopes for transcript download and meeting read; load client ID/secret from protected environment config.
@@ -62,16 +248,50 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 8. Bind the Zoom account to the app account (matching email) so a link cannot attach someone else's Zoom.
 9. Validate the flow against one real, authorized Zoom host account.
 
+**E-J:** F03, F04, F05, F06 · amendments: F87 · scoping feature: `zoom_oauth`
+
 ---
 
-#### SM-02 · Meeting registration & organization routing
-**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · **Scoping feature:** prerequisite for `zoom_webhook_ingestion` · **E-J:** F08, F09, F10 · `[Assignee: ___]`
+#### Zoom Token Renewal
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-01
 
 **Acceptance criteria**
-- **Given** a member of the selected organization **When** a valid registration is accepted **Then** the meeting has exactly one owning organization, its Zoom identity, its visibility, and available metadata — and later content is routed by this registration, not by all the member's organizations. (F08-S01)
-- **Given** a person who is not a member of the selected organization **When** they try to register a meeting there **Then** registration is rejected and nothing is created. (F08-S02)
-- **Given** an ordinary member **When** they request executive-only visibility **Then** the request is rejected without creating a registration and without silently downgrading to everyone-visible; executives can register either visibility. (F09-S01, F10-S01, F10-S02)
-- **Confirmed October 13, 2026:** the registration UI starts with Everyone selected; audience is chosen while registering. Executives may retain Everyone or choose Executives only; members register Everyone. (E-J Amendments D-6; E-DA SCR-03)
+- **WHEN:** a request needs Zoom and the saved access token is about to expire.
+- **THEN:** the server renews it and the request uses the renewed connection; if Zoom refuses, a connection problem is reported and no success is faked.
+
+**Notes:** Skeletal needs this: a meeting ends hours after the member authorized. Split from Zoom Authentication (F06-S01, F06-S02).
+
+**E-J:** F06 · scoping feature: `zoom_oauth`
+
+---
+
+#### Sign-In Check on Requests
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-01
+
+**Acceptance criteria**
+- **WHEN:** a request carries no valid sign-in ticket.
+- **THEN:** it is refused, no record is read and nothing is changed.
+
+**Notes:** Split from Zoom Authentication (F87-S01). The app sending the ticket with each request, and signing out on a 401 response, are on the CRUD account card.
+
+**E-J:** amendments: F87 · scoping feature: `zoom_oauth`
+
+---
+
+#### Meeting Registration
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-02
+
+**Acceptance criteria**
+- **WHEN:** an Executive or the Leader registers a Zoom meeting they host, by its number, for their organization.
+- **THEN:** the meeting is saved once, owned only by that organization, with the visibility they chose; a request from a Member or a non-member, or for a Zoom number that already has a pending meeting in that organization, is rejected and nothing changes.
+
+**Notes:** The old wording rejected a meeting already registered by any organization (F92-S01). The code only blocks a second pending meeting with the same Zoom number in the same organization, so the clause follows the code.
 
 **Implementation steps**
 1. Schema: `organizations`, `memberships` (user, org, role = executive | ordinary), `meetings` (org, Zoom meeting identity, visibility, title/time/department/people metadata, created-by).
@@ -82,82 +302,20 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 6. Expose a lookup "Zoom meeting identity → registration → organization" for the webhook intake (SM-03).
 7. Refuse the caller's own personal meeting ID (it is reused for every meeting a host holds), and a meeting the caller does not host.
 
----
-
-#### SM-03 · Zoom notice intake
-**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · **Scoping feature:** `zoom_webhook_ingestion` (receive) · **E-J:** F07, F23, F24, F25 (first handoff) · `[Assignee: ___]`
-
-**Acceptance criteria**
-- **Given** an authentic Zoom notice for a registered meeting **When** the backend receives it **Then** it resolves the owning organization from the registration and prepares download/storage only for that meeting instance. (F23-S01)
-- **Given** a notice fails sender verification or names an unregistered meeting **When** received **Then** no download job is accepted and no routing uses the sender's other organization memberships. (F23-S02)
-- **Given** an eligible notice **When** received **Then** its receipt and publication instruction are saved together *before* Zoom is acknowledged, and acknowledgement does not wait for download or AI work; if they cannot both be saved, the notice is not acknowledged as accepted. (F24-S01, F24-S02)
-- **Given** the queue is down **When** it later recovers **Then** the saved publication instruction is still published. (F25-S01)
-- **Given** a registered meeting hosted by a real authorized account **When** Zoom announces transcript completion **Then** the backend receives the supported notice — OAuth success alone is not treated as proof a transcript exists. (F07-S01)
-
-**Implementation steps**
-1. Public HTTPS webhook endpoint; implement Zoom's endpoint-validation handshake.
-2. Verify the request signature/timestamp against the webhook secret; reject on failure.
-3. Accept only the cloud-recording transcript-completed event; ignore others.
-4. Look up the registration and owning organization (SM-02); drop unregistered meetings.
-5. In **one database transaction**, store the notice receipt and an outbox "publish download job" row; then return success to Zoom.
-6. Outbox publisher: send pending rows to the RabbitMQ download/storage queue, record broker confirmation, retry when the broker is unavailable.
-7. Run the real-host check: authorized account → registered meeting → ready notice received.
+**E-J:** F08, F09, F10 · amendments: F92 · scoping feature: prerequisite for `zoom_webhook_ingestion`
 
 ---
 
-#### SM-04 · Transcript download & duplicate-safe storage
-**Labels:** Skeletal Product · Sprint 2 (Oct 23–Nov 5) · **Scoping feature:** `zoom_webhook_ingestion` (store) · **E-J:** F02, F26, F27, F29, F30, F31, F37-S01, F71, F73-S01 · `[Assignee: ___]`
+#### Role-Based Visibility
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-06
 
 **Acceptance criteria**
-- **Given** a download/storage attempt fails with attempts remaining **When** recovery is scheduled **Then** the retry is eligible 5 seconds later on the same job with its attempt count preserved — three attempts total, then the final error is reported to whoever added the meeting. (F31-S01, F31-S02)
-- **Given** a registered meeting with downloadable transcript content and an unseen meeting-instance UUID **When** download/storage succeeds **Then** the transcript is kept with its UUID, source, organization, and metadata, and one summarization job instruction is saved with it. (F29-S01)
-- **Given** a transcript with that UUID is already stored **When** another automated copy arrives **Then** it is ignored — no replacement, no second summarization job. (F30-S01)
-- **Given** several workers receive the same UUID at once **When** storage overlaps **Then** exactly one transcript is accepted and one summarization job exists. (F30-S02)
-- **Given** the transcript is missing or denied **When** the attempt fails **Then** a source-error entry records the meeting metadata and the *actual* Zoom API error code, and no discussion, chunks, or tasks are invented from it. (F37-S01)
-- **Given** a message is published **When** a worker receives it **Then** it carries IDs only — no transcript text or credentials — and routine logs contain neither. (F27-S01, F71-S01)
+- **WHEN:** a member lists or opens meetings and tasks in an organization.
+- **THEN:** they see only what their current role allows (Executives and the Leader both kinds, Members only everyone-visible ones, outsiders nothing), a change shows on the very next read, and a hidden record looks the same as one that does not exist.
 
-**Implementation steps**
-1. asyncio **transcript worker** (`aio-pika`) consuming the download/storage queue; a separate service from the request API (F02, F73-S01). Skeletal ships the **complete job machinery and the full retry policy** (3 attempts, 5 s apart, lease, heartbeat) — Zoom is documented to answer 401 for a few seconds right after the transcript-ready notice, so one attempt would make the real-host checkpoint flaky.
-2. Message contract: job ID, organization, meeting, Zoom source reference.
-3. Fetch the transcript via the host's stored Zoom connection (SM-01).
-4. Insert into `transcripts` with a **unique constraint on the meeting-instance UUID**; on conflict, treat as duplicate and stop.
-5. In the same transaction, write the outbox row for the summarization job; publisher sends it to the summarization queue (second handoff — F25).
-6. Write a source-error summary entry (metadata + API error code) on unavailable content; never route it to summarization.
-7. Acknowledge only after the outcome is saved; keep transcript text and tokens out of logs.
-
----
-
-#### SM-05 · Structured summary & task chunks
-**Labels:** Skeletal Product · Sprint 3 (Nov 6–Nov 18) · **Scoping feature:** `zoom_webhook_ingestion` (summarize) · **E-J:** F03-S02, F32, F38, F39, F40, F41, F45, F67 (*proposed*) · `[Assignee: ___]`
-
-**Acceptance criteria**
-- **Given** a stored transcript **When** summarization succeeds **Then** a meeting summary captures topics, decisions, and people, and task material is split into chunks without inventing tasks for non-task discussion — read from storage, not re-downloaded. (F32-S01, F38-S01)
-- **Given** task facts mixed with other tasks or unneeded personal/confidential background **When** a chunk is produced **Then** it holds only that task's supported name, actions, assignees, status, deadlines, and necessary decisions; missing or uncertain facts are *not* invented. (F39-S01, F39-S02)
-- **Given** proposed output **When** the backend validates it **Then** every chunk names exactly one task and one source meeting in the same organization; structurally invalid output is rejected and reported. (F40-S01, F40-S02)
-- **Given** transcript text that tries to change permissions or processing rules **When** summarized **Then** it is treated as content, not authority. (F41-S01)
-- **Given** a processing attempt **When** the report is produced **Then** it lists title, time, departments/people (when present), number of new tasks, and any problems — without inventing metadata. (F45-S01)
-
-**Implementation steps**
-1. Summarization worker consuming its queue; load the stored transcript by reference.
-2. LLM connection behind a config interface (provider/model are open decisions); credentials stay server-side.
-3. Prompt + JSON schema for: meeting summary, and a list of per-task facts (name, to-dos, assignees, status, deadlines, decisions).
-4. Instructions to omit unrelated discussion/other tasks, and never invent missing facts; transcript is wrapped as untrusted data.
-5. Backend validation: required fields, one-task-per-chunk, same-organization, member references.
-6. Create a task identity record per extracted task (new ID + initial visibility; default rule is **F67, proposed**: inherit the meeting's visibility, then store independently). *No cross-meeting matching yet — that is SM-08.*
-7. Persist summary + chunks + processing report; mark steps complete.
-
----
-
-#### SM-06 · Role-based visibility
-**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · **Scoping feature:** `rbac_access_filtering` · **E-J:** F11, F16, F17 · `[Assignee: ___]`
-
-**Acceptance criteria**
-- **Given** an executive of the owning organization **When** they read a meeting or task **Then** both executive-only and everyone-visible content is accessible. (F16-S01)
-- **Given** an ordinary member **When** they read **Then** everyone-visible content is accessible and executive-only is denied; department labels, listed meeting people, and executive roles elsewhere grant nothing. (F16-S02)
-- **Given** a person outside the owning organization **When** they request a record **Then** access is denied regardless of membership elsewhere, and no other organization's record is substituted. (F16-S03)
-- **Given** an everyone-visible task from an executive-only meeting **When** an ordinary member reads the task, its history, or its chunks **Then** access is granted under the *task's* visibility — without exposing the full transcript, full summary, or unrelated chunks. (F17-S01)
-- **Given** a task with its own visibility **When** another meeting mentions it or its source meeting's visibility changes **Then** the task keeps its visibility. (F17-S02)
-- **Given** an organization is founded **When** creation completes **Then** the founder is its sole leader and an executive. (F11-S01)
+**Notes:** Test matrix: access is exercised across requester (non-member, ordinary, executive, leader, executive-elsewhere-only, leader-elsewhere-only) × record type × visibility × operation (E-J Amendments §7). Department labels, listed meeting people and roles in other organizations grant nothing. Moved: a task and its meeting having different visibility (F17, F77-S02) is on Task and Meeting Visibility; the founder becomes Leader (F11-S01) is on CRUD organization; two members cannot read each other's conversations (F87-S02) is on Agent Loop.
 
 **Implementation steps**
 1. Schema fields: `meeting.visibility`, `task.visibility` (independent), `membership.role`, organization leader.
@@ -167,64 +325,58 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 5. Route every read (summary, transcript, task, chunk) through the module; cross-organization → deny.
 6. Role-matrix tests: executive / ordinary / outsider / executive-elsewhere × both visibilities × meeting vs task.
 
----
-
-### — MVP —
+**E-J:** F11, F16, F17 · amendments: F76, F77, F87 · scoping feature: `rbac_access_filtering`
 
 ---
 
-#### SM-07 · Resilient processing & recovery
-**Labels:** MVP · **E-J:** F25-S02, F28, F33, F34, F35, F36, F37-S02 · `[Assignee: ___]`
+#### Task and Meeting Visibility
+**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
+
+**Previously:** SM-06
 
 **Acceptance criteria**
-- **Given** a *summarization* job fails with attempts remaining **When** recovery is scheduled **Then** it retries 5 seconds later on the *same* job using the stored transcript and its saved steps (no second download, no second extraction call, no duplicate summaries) — three attempts total, then stop and report the final error to whoever added the meeting. (F33-S01, F33-S02)
-- **Given** a worker dies before acknowledging **When** the queue redelivers **Then** the receiving worker resumes from saved state, never resets attempts, and never repeats completed effects. (F35-S02, F36-S01)
-- **Given** a completed or finally-failed job **When** it is redelivered, or Zoom repeats its notice **Then** it is acknowledged without restarting and attempts are not reset. (F36-S02, F36-S03)
-- **Given** an external call exceeds its timeout **When** the timeout fires **Then** the attempt counts as a failure. (F34-S01)
-- **Given** a member removes the Zoom app **When** Zoom sends its deauthorization notice **Then** the connection is marked revoked (a replayed old notice cannot revoke a re-authorized member). (F06-S02)
-- **Given** a job has finally failed **When** an executive or the registrant re-drives it, or the member re-authorizes Zoom **Then** it runs again with fresh attempts — redeliveries and repeated Zoom notices still never restart it. (F36-S02)
+- **WHEN:** a task and the meeting it came from have different visibility.
+- **THEN:** each follows its own: a Member can read an everyone-visible task from an executives-only meeting (not the meeting), and an everyone-visible meeting without its executives-only tasks.
 
-**Implementation steps**
-1. Job tables for download/storage and summarization: status, attempt count, completed steps, final error.
-2. Summarization-stage recovery: saved extraction and `completed_steps`, per-chunk progress markers, problems persisted between attempts, the report written even when a job finally fails.
-3. Whole-attempt and per-call timeouts proven to become failed attempts (the worker runtime itself ships in SM-04).
-4. Idempotent step execution proven under redelivery and fenced writes (per-claim token) so a stalled worker cannot overwrite its successor.
-5. Distinguish storage / summarization / source-unavailable errors (F37-S02).
-6. Outbox re-publish idempotency and poison-message handling (F25-S02).
-7. Stuck-job sweep (re-publish lost jobs through the outbox) and the human re-drive action; Zoom deauthorization handling.
-8. Failure-injection tests: `kill -9` a worker mid-job, broker outage, duplicate notices, a poison outbox message.
+**Notes:** Split from Role-Based Visibility (F17-S01, F77-S02). Chunk reads named in the old criteria are not built (no chunks exist yet).
+
+**E-J:** F17 · amendments: F77 · scoping feature: `rbac_access_filtering`
 
 ---
 
-#### SM-08 · Cross-meeting task matching
-**Labels:** MVP · **Scoping feature:** `llm_task_versioning` (identity) · **E-J:** F42, F43, F44 · `[Assignee: ___]`
+#### Get Zoom Summary
+**Labels:** Skeletal Product · Sprint 3 (Nov 6–Nov 18) · Ben
+
+**Previously:** SM-04
 
 **Acceptance criteria**
-- **Given** extracted evidence clearly matches an existing task in the same organization **When** matching completes **Then** the chunk uses that task's ID and *its* visibility. (F42-S01)
-- **Given** evidence clearly describes a new task **When** resolution completes **Then** a permanent ID and explicit initial visibility exist before embedding. (F42-S02)
-- **Given** similar tasks in another organization **When** matching runs **Then** they are never used. (F42-S03)
-- **Given** identity or visibility is unresolved **When** processing reaches matching **Then** the material stays under its meeting's rules, is not embedded or retrievable by task, and no temporary everyone-visible task is created; resolved chunks proceed. (F43-S01, F43-S02)
-- **Given** concurrent workers handle the same accepted extraction **When** they finish **Then** no duplicate task identities or versions result. (F44-S01)
+- **WHEN:** an Executive or the Leader taps Get Zoom summary on a registered meeting, sees its ended Zoom sessions from the past month, and picks one.
+- **THEN:** Zoom's summary is saved for that meeting only and its status becomes ready; a session already used by another meeting, or a meeting whose summary is already ready, is rejected with nothing changed; a failed fetch shows an error that can be retried.
 
-**Implementation steps**
-1. Narrow candidates from same-organization tasks using names and existing records.
-2. LLM comparison step returns *match / new / unresolved* per extracted task.
-3. Apply result: reuse task ID + visibility, mint new ID, or mark unresolved.
-4. Save final task association + visibility + chunk together (single transaction).
-5. Uniqueness constraints / row locks to prevent duplicate tasks under concurrency.
-6. Tests: cross-org lookalikes, visibility mismatch (everyone meeting ↔ executive-only task).
+**Notes:** No secrets or summary text appear in routine logs (F71-S01).
+
+**Implementation (built)**
+1. POST /zoom/meeting/sessions lists ended sessions; POST /zoom/meeting/transcript links the chosen session and saves the summary (core/handlers/zoom.py).
+2. App: "Get Zoom summary" on a meeting's screen.
+
+_Rewritten Nov 10: an Executive picks the ended session by hand, replacing the webhook-driven transcript download, its queue and automatic retries (SM-03 and SM-07 were cut). The original criteria are on the backup board, https://trello.com/b/Ng2Fwbqy/ingenious._
+
+**E-J:** none listed on the card. Its notes cite F71-S01; v1 listed F02, F26, F27, F29, F30, F31, F37-S01, F71 and F73-S01 for SM-04, and the rest is cut (see [Cut or deferred](#6-cut-or-deferred)).
 
 ---
 
-#### SM-09 · Executive controls & assignment rules
-**Labels:** MVP · **Scoping feature:** `rbac_access_filtering` (management) · **E-J:** F12, F18, F19, F20, F21 · `[Assignee: ___]`
+### MVP Completed
+
+#### Change Meeting Visibility
+**Labels:** MVP · Sprint 4 (Nov 19–Nov 30) · Ben
+
+**Previously:** SM-09
 
 **Acceptance criteria**
-- **Given** an executive **When** they change a meeting/task visibility **Then** it takes effect; an ordinary member's request is rejected, and being the registrant or assignee grants no such authority. (F18-S01, F18-S02)
-- **Given** an executive-only task and an ordinary proposed assignee (human or automated) **When** assignment is proposed **Then** it is not applied and visibility is not auto-changed. (F19-S01)
-- **Given** an everyone-visible task with ordinary assignees **When** an executive makes it executive-only **Then** ordinary assignees are removed in the same atomic change. (F20-S01)
-- **Given** the leader withdraws a member's executive status **When** the change completes **Then** their executive-only assignments are removed, everyone-visible ones stay, and later promotion/reopening does not restore anything automatically. (F21-S01, F21-S02)
-- **Given** a requester who is not the leader (even another executive) **When** they edit the executive list **Then** it is rejected. (F12-S02)
+- **WHEN:** an Executive or the Leader taps Who can see this on a meeting, picks Everyone or Executives only, optionally applies it to the meeting's tasks, and saves.
+- **THEN:** the meeting's visibility changes, and before saving the app showed which tasks would change and who would be removed from them; a Member's request is rejected.
+
+**Notes:** Test notes for Change Task Visibility (the card after this one), kept from the old criteria: a forced failure after the visibility is saved but before the assignees are removed leaves the task's visibility and assignees exactly as before (F74-S01); making a task executives-only while an eligible Member is being assigned never ends with a Member assigned to an executives-only task, and a demotion racing a visibility change behaves the same (F74-S02, F74-S03).
 
 **Implementation steps**
 1. Visibility-change operation, executive-only.
@@ -234,17 +386,56 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 5. Tests for atomicity (no half-applied states) and no auto-restore.
 6. Meeting visibility change with an optional, executive-initiated "also apply to the tasks this meeting created" choice (repairs tasks created under the wrong visibility when a member-hosted meeting was registered `everyone` first).
 
+**E-J:** F12, F18, F19, F20, F21 · amendments: F74, F84, F85 · scoping feature: `rbac_access_filtering` (management)
+
 ---
 
-#### SM-10 · Task tracking with dated versions
-**Labels:** MVP · **Scoping feature:** `llm_task_versioning` · **E-J:** F46, F47, F48, F49, F50, F51 · `[Assignee: ___]`
+#### Change Task Visibility
+**Labels:** MVP · Sprint 4 (Nov 19–Nov 30) · Ben
+
+**Previously:** SM-09
 
 **Acceptance criteria**
-- **Given** resolved task IDs **When** tracking runs without RAG enabled **Then** it creates/updates task state under those IDs. (F46-S01)
-- **Given** a task **When** it is recorded **Then** its record has ID, name, status, overview, assignees, to-dos, and any *stated* due date — none fabricated. (F47-S01)
-- **Given** a clear valid change **When** tracking processes it **Then** it becomes a new dated version under the same ID and prior versions remain. (F48-S01, F51-S01)
-- **Given** evidence timestamps **When** changes arrive in any order **Then** a newer-or-equal Zoom evidence timestamp becomes current (later-processed wins ties), a strictly older one is history only, and evidence time ≠ processing time. (F49-S01–S05, F44-S02, F44-S03)
-- **Given** an unambiguous, eligible assignee **When** processed **Then** they are recorded without human confirmation; ambiguous, tentative, or ineligible ones are not applied as confirmed and are reported. (F50-S01, F50-S02)
+- **WHEN:** an Executive or the Leader changes who can see a task.
+- **THEN:** the change takes effect, a task made executives-only loses its Member assignees in the same change (the app lists them before saving), and a Member's request is rejected.
+
+**Notes:** Test notes: a forced failure after the visibility is saved but before the assignees are removed leaves the task's visibility and assignees exactly as before (F74-S01); making a task executives-only while an eligible Member is being assigned never ends with a Member assigned to an executives-only task, and a demotion racing a visibility change behaves the same (F74-S02, F74-S03).
+
+**Implementation steps**
+1. Visibility-change operation, executive-only.
+2. Transactional cleanup: executive-only change removes ordinary assignees; demotion removes executive-only assignments.
+3. Tests for atomicity (no half-applied states) and no auto-restore.
+
+**E-J:** F18, F20 · amendments: F74 · scoping feature: `rbac_access_filtering` (management)
+
+---
+
+#### Assign People to Tasks
+**Labels:** MVP · Sprint 4 (Nov 19–Nov 30) · Ben
+
+**Previously:** SM-09
+
+**Acceptance criteria**
+- **WHEN:** an Executive or the Leader adds or removes people on a task.
+- **THEN:** the assignees change; assigning a Member to an executives-only task is refused and the task's visibility stays as it was.
+
+**Implementation steps**
+1. Assignment add/remove operations with one shared **eligibility validator** (member of org + eligible for the task's visibility) — reused by SM-10.
+
+**E-J:** F19 · scoping feature: `rbac_access_filtering` (management)
+
+---
+
+#### Track Task History
+**Labels:** MVP · Sprint 5 (Dec 1–Dec 9) · Ben
+
+**Previously:** SM-10
+
+**Acceptance criteria**
+- **WHEN:** a task is created from a meeting's summary, or changed by an Executive or the Leader.
+- **THEN:** the task's History screen shows a new entry with what it became, its source (the meeting or the editor) and the time; earlier entries stay, and the latest is the task's current state.
+
+**Notes:** Not built, so not part of the clause: a later meeting changing an existing task (every summary task is saved as a new task), evidence-time ordering and equal-time rules (the highest history entry is current regardless of its timestamp), and the open decision O-4 on a change with no usable evidence timestamp. The implementation steps below are the original plan; steps 2 and 3 (updating a task from a later meeting) are not built, and the built version stores complete snapshots in tasks_history.
 
 **Implementation steps**
 1. Schema: `tasks` (current-version pointer), `task_versions` (evidence timestamp, processing timestamp, processing order, status, overview, due date, to-dos, assignees).
@@ -254,119 +445,88 @@ Each card below is formatted for Trello. **Put the tier, sprint, and assignee in
 5. Operations to read the current version and the full history (visibility-checked via SM-06).
 6. Produce the summarized task list: ID, name, due date, assignees, to-dos.
 
+**E-J:** F46, F47, F48, F49, F50, F51 · amendments: F81 · scoping feature: `llm_task_versioning`
+
 ---
 
-#### SM-11 · Chunk embedding
-**Labels:** MVP · **Scoping feature:** `task_chunk_embedding` · **E-J:** F52 · `[Assignee: ___]`
+### Stretch Completed
+
+#### Change Membership
+**Labels:** Stretch Goals · Sprint 5 (Dec 1–Dec 9) · Jack
+
+**Previously:** SM-16
 
 **Acceptance criteria**
-- **Given** a valid chunk with a final task ID and resolved visibility **When** embedding succeeds **Then** the vector is stored with that chunk, task, and meeting, plus the configuration needed for compatible query vectors. (F52-S01)
-- **Given** embedding failed after summary and matching were saved **When** it is retried **Then** it uses the saved chunk without regenerating the summary, rematching, or reapplying task changes. (F52-S02)
+- **WHEN:** the Leader picks another member and confirms Transfer leadership.
+- **THEN:** that member becomes the only Leader and an Executive and the former Leader stays an Executive; a request from anyone else, a transfer to oneself or an outside successor is rejected and nothing changes.
+
+**Notes:** Test notes: two leadership transfers submitted at the same moment end with exactly one succeeding, exactly one Leader who is an Executive, and the former Leader still an Executive (F74-S04); a transfer with a failure forced between ending the old leadership and starting the new fails and the original Leader is still Leader and Executive (F74-S05). A transfer in a one-member organization is rejected and the founder stays Leader (F84-S01). The Leader removing their own executive status is rejected and the Leader is unchanged (F84-S06). Removing and leaving are on Remove Member and Leave, the card after this one.
 
 **Implementation steps**
-1. Embedding connection behind a config interface (provider/model open).
-2. pgvector column linked to chunk; store model name + dimension.
-3. Embed only resolved chunks; exclude source-error entries.
-4. Run as a transcript-worker step after matching; separately retryable.
-5. Test that a compatible query vector can be produced from the stored configuration.
+1. Transactional leadership transfer — exactly one leader at all times.
+2. *E-H states a full membership-management interface is out of scope, so these sit below the MVP line.*
+
+**E-J:** F13 · amendments: F74, F84
 
 ---
 
-#### SM-12 · Permission-filtered semantic search
-**Labels:** MVP · **Scoping feature:** `semantic_vector_search` (+ `rbac_access_filtering`) · **E-J:** F53, F54, F55 · `[Assignee: ___]`
+#### Remove Member and Leave
+**Labels:** Stretch Goals · Sprint 5 (Dec 1–Dec 9) · Jack
+
+**Previously:** SM-16
 
 **Acceptance criteria**
-- **Given** a requester's current membership/role and chunks of differing task visibility **When** retrieval runs **Then** eligibility is applied *before* ranking and inaccessible chunks never reach the LLM. (F53-S01)
-- **Given** a task's visibility changed after embedding **When** a later search runs **Then** the new visibility governs — no re-embedding, no stale copied visibility. (F53-S02)
-- **Given** a query vector **When** exact search runs **Then** candidates come from the nearest vectors across the *whole* permitted set. (F54-S01)
-- **Given** any number of eligible chunks **When** selection completes **Then** at most 20 candidates and 5 unique chunks are used; repeated chunk IDs collapse, distinct meetings about the same task do not. (F55-S01, F55-S02)
+- **WHEN:** an Executive or the Leader removes a Member, or a Member or Executive taps Leave.
+- **THEN:** the person's access and assignments in that organization are removed and other organizations are unchanged; an Executive must be set to Member first, the Leader cannot be removed, and the Leader cannot leave before transferring.
 
 **Implementation steps**
-1. Embed the query with the stored embedding configuration.
-2. SQL: join chunk → task → organization membership and current task visibility; filter, *then* exact nearest-neighbor ordering.
-3. Limit 20, de-duplicate by chunk ID, cap 5 (configurable — F55-S03).
-4. Tests: permitted chunk from a restricted meeting is returned; unrelated restricted chunk never is.
+1. Guard rails on leave / relinquish.
+2. Member-removal operation with access and assignment cleanup limited to that organization.
+3. *E-H states a full membership-management interface is out of scope, so these sit below the MVP line.*
 
----
-
-#### SM-13 · Grounded answering
-**Labels:** MVP · **Scoping feature:** `rag_context_answering` · **E-J:** F01, F56, F57, F58, F73 · `[Assignee: ___]`
-
-**Acceptance criteria**
-- **Given** a signed-in member's request **When** processed **Then** all AI work runs on the backend and the client receives the result through it. (F01-S01)
-- **Given** retrieved chunks support an answer **When** the LLM answers **Then** claims rest on those chunks; prior chat messages are not treated as evidence of current task state. (F56-S01)
-- **Given** no relevant or sufficient evidence **When** answering **Then** the response says so and invents nothing. (F56-S02)
-- **Given** a cited chunk from a restricted meeting **When** the member follows the reference **Then** the chunk is reachable under task rules without opening the full meeting. (F57-S01)
-- **Given** a request waits in the queue and permissions change **When** the agent prepares evidence **Then** current permissions apply; no extra recheck happens before returning. (F73-S06, F58-S01)
-- **Given** the transcript worker is busy **When** an interactive job arrives **Then** the agent worker handles it independently, exactly once per job, with no second LLM call in the request service. (F73-S03, F73-S05, F73-S08, F73-S09)
-
-**Implementation steps**
-1. Question endpoint creates an interactive job on the **agent queue** and returns a job reference.
-2. Separate asyncio **agent worker** (consumes only the agent queue; never transcript queues).
-3. Worker: confirm current membership/role → embed query → SM-12 retrieval → assemble prompt.
-4. Prompt: answer only from supplied chunks; report insufficient evidence otherwise.
-5. Save answer with evidence references; idempotent on redelivery (one completed result per job).
-6. Result-fetch operation returns the saved answer.
-
----
-
-### — STRETCH GOALS (below the MVP line — not part of the contract) —
-
----
-
-#### SM-14 · Conversation history & input budgeting
-**Labels:** Stretch Goals · **E-J:** F59, F60, F61, F62, F63, F64, F65 · `[Assignee: ___]`
-
-**Acceptance criteria (summary)** — owner-only persisted conversations (F59); history survives permission changes while new retrieval stays permission-checked (F60); recent exchanges chosen newest-first within 8,000 tokens, older history summarized within 1,000 tokens, complete exchanges only (F61–F62); combined input fits the model budget (F63); summary-failure fallback (F64); follow-ups resolved from conversation context (F65).
-
-**Implementation steps:** conversation/message tables owned by user + organization → newest-first selection by token count → bounded summarizer → input-budget accounting → fallback path → follow-up query rewriting.
-
----
-
-#### SM-15 · Current-task enrichment for answers
-**Labels:** Stretch Goals · **E-J:** F68, F69, F70 (all *proposed* in E-I) · `[Assignee: ___]`
-
-**Acceptance criteria (summary)** — retrieval determines the tasks used: append one current snapshot per distinct task represented by selected historical chunks (F68), with no fixed/default number of tasks and no padding when fewer tasks are found. The existing five-context-chunk ceiling bounds the possible distinct task count; it is a maximum, not a target. Historical chunks and snapshots come from one consistent view (F69); for present-state questions the identified current record outranks older chunks (F70). Confirmed October 13, 2026: the UI displays a current-state entry for every distinct permitted task used by the answer, with no separate three-entry cap. Long collections wrap/scroll; repeated task evidence is deduplicated.
-
-**Implementation steps:** fetch current version by task ID → append deduplicated snapshots → single consistent read → prompt rule preferring current record. Requires SM-10.
-
----
-
-#### SM-16 · Leadership transfer & member removal
-**Labels:** Stretch Goals · **E-J:** F13, F14, F15, F22 · `[Assignee: ___]`
-
-**Acceptance criteria (summary)** — atomic leadership transfer to an existing member with the previous leader remaining an executive (F13-S01–S06); leader cannot leave before transferring (F14); executives remove ordinary members only, with organization-scoped cleanup (F15, F22).
-
-**Implementation steps:** transactional transfer (exactly one leader at all times) → guard rails on leave/relinquish → member-removal operation with access and assignment cleanup limited to that organization. *E-H states a full membership-management interface is out of scope, so these sit below the line.*
+**E-J:** F14, F15, F22 · amendments: F85
 
 ---
 
 ## 3. Coverage check — every E-J feature has a home
 
-| E-J feature(s) | Card | | E-J feature(s) | Card |
-| --- | --- | --- | --- | --- |
-| F01 | SM-13 | | F42, F43, F44-S01 | SM-08 |
-| F02 | SM-04 | | F45 | SM-05 |
-| F03 | SM-01 (S01), SM-05 (S02) | | F44-S02, S03; F46–F51 | SM-10 |
-| F04, F05 | SM-01 | | F52 | SM-11 |
-| F06 | SM-01 (S01, S02 renewal), SM-07 (deauthorization) | | F53, F54, F55 | SM-12 |
-| F07 | SM-03 | | F56, F57, F58 | SM-13 |
-| F08, F09, F10 | SM-02 | | F59–F65 | SM-14 |
-| F11 | SM-06 | | F66 *(proposed)* | SM-01 (optional step) |
-| F12 | SM-09 | | F67 *(proposed)* | SM-05 |
-| F13, F14, F15 | SM-16 | | F68, F69, F70 *(proposed)* | SM-15 |
-| F16, F17 | SM-06 | | F71 | SM-04 |
-| F18, F19, F20, F21 | SM-09 | | F72 *(scope boundaries — not a feature)* | all cards |
-| F22 | SM-16 | | F73 | SM-04 (S01), SM-13 (S02–S09) |
-| F23, F24 | SM-03 | | | |
-| F25 | SM-03, SM-04, SM-07 | | | |
-| F26, F27, F29, F30 | SM-04 | | | |
-| F28, F33, F34, F35, F36 | SM-07 | | | |
-| F31 | SM-04 | | | |
-| F32, F38–F41 | SM-05 | | | |
-| F37 | SM-04 (S01), SM-07 (S02) | | | |
+| E-J feature(s) | v1 card | Home in v2 |
+| --- | --- | --- |
+| F01 | SM-13 | Agent Loop (F01-S01, the streaming answer) |
+| F02 | SM-04 | cut (SM-04 remainder, see [Cut or deferred](#6-cut-or-deferred)) |
+| F03 | SM-01 (S01), SM-05 (S02) | Zoom Authentication (S01); Summary Task and Detail Extraction (S02) |
+| F04, F05 | SM-01 | Zoom Authentication (F04-S01 and F04-S02 are not built: account creation is not gated on Zoom) |
+| F06 | SM-01 (S01, S02 renewal), SM-07 (deauthorization) | Zoom Token Renewal (renewal); deauthorization: cut (SM-07) |
+| F07 | SM-03 | cut (SM-03) |
+| F08, F09, F10 | SM-02 | Meeting Registration |
+| F11 | SM-06 | CRUD organization (F11-S01; Role-Based Visibility's trace line also lists F11) |
+| F12 | SM-09 | CRUD people (Leader-only role change; Change Meeting Visibility's trace line also lists F12) |
+| F13, F14, F15 | SM-16 | F13: Change Membership; F14, F15: Remove Member and Leave |
+| F16, F17 | SM-06 | F16: Role-Based Visibility; F17: Task and Meeting Visibility (Role-Based Visibility's trace line also lists F17) |
+| F18, F19, F20, F21 | SM-09 | F18: Change Meeting Visibility (meeting) and Change Task Visibility (task); F19: Assign People to Tasks; F20: Change Task Visibility; F21: CRUD people (demotion cleanup; Change Meeting Visibility's trace line also lists F21) |
+| F22 | SM-16 | Remove Member and Leave |
+| F23, F24 | SM-03 | cut (SM-03) |
+| F25 | SM-03, SM-04, SM-07 | cut (SM-03, SM-07 and the SM-04 remainder) |
+| F26, F27, F29, F30 | SM-04 | cut (SM-04 remainder) |
+| F28, F33, F34, F35, F36 | SM-07 | cut (SM-07) |
+| F31 | SM-04 | cut (SM-04 remainder) |
+| F32, F38–F41 | SM-05 | Summary Task and Detail Extraction (the SM-05 remainder is cut; the card lists no F numbers, so this follows its Story map line) |
+| F37 | SM-04 (S01), SM-07 (S02) | cut (SM-04 remainder, SM-07) |
+| F42, F43, F44-S01 | SM-08 | cut (SM-08) |
+| F45 | SM-05 | Summary Task and Detail Extraction (Processing details) |
+| F44-S02, S03; F46–F51 | SM-10 | Track Task History (built part only; see its Notes for what is not built) |
+| F52 | SM-11 | Chunk Embedding |
+| F53, F54, F55 | SM-12 | cut (SM-12) |
+| F56, F57, F58 | SM-13 | F56: RAG; F57: Cited Chunk Reference; F58-S01: RAG (Notes) |
+| F59–F65 | SM-14 | F59: Agent Loop; F60, F65: Context Compression; F61–F64: replaced by Context Compression's fixed recent-N limit (token budgeting and summaries cut) |
+| F66 *(proposed)* | SM-01 (optional step) | Zoom Authentication (optional step 5; not built) |
+| F67 *(proposed)* | SM-05 | Summary Task and Detail Extraction (Notes: tasks are created under the meeting's visibility) |
+| F68, F69, F70 *(proposed)* | SM-15 | cut (SM-15) |
+| F71 | SM-04 | Get Zoom Summary (F71-S01) |
+| F72 *(scope boundaries — not a feature)* | all cards | all cards |
+| F73 | SM-04 (S01), SM-13 (S02–S09) | cut (queued agent worker dropped: chat runs in the request service, see Agent Loop and RAG) |
 
-**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Its §9 maps each new feature to a card (for example F76 → SM-06, F81 → SM-10, F82 → SM-12, F92 → SM-02). When a card is posted to Trello, copy the amendment scenarios for its features into the acceptance criteria. User decisions of October 13, 2026 resolve O-1/O-2: new tasks inherit their creating meeting's audience; processing reports are available to people with current meeting access, while processing errors/source-error and failed-assignment diagnostic details are registrant-only subject to current access (D-4/D-5, F86-S01–S05). New registrations default to Everyone, with audience chosen during registration (D-6). Later task/meeting audiences remain independent. Product acceptance still requires the applicable technical and usability evidence.
+**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Each card's E-J line above lists the amendment features it carries (for example F92 on Meeting Registration, F77 on Task and Meeting Visibility, F81 on Track Task History, F87 on Sign-In Check on Requests); amendment scenarios on cut cards (F24, F26, F78, F80) have no card. Its §9 maps each new feature to a v1 card; use [From v1 to v2](#7-from-v1-to-v2) to find the current card. User decisions of October 13, 2026 resolve O-1/O-2: new tasks inherit their creating meeting's audience; processing reports are available to people with current meeting access, while processing errors/source-error and failed-assignment diagnostic details are registrant-only subject to current access (D-4/D-5, F86-S01–S05). New registrations default to Everyone, with audience chosen during registration (D-6). Later task/meeting audiences remain independent. Product acceptance still requires the applicable technical and usability evidence.
 
 ---
 
@@ -376,8 +536,65 @@ All UI/UX (screens, navigation, chat presentation, mobile streaming); Google Cal
 
 ## 5. Merge-risk notes (assignment: features sharing the same code are merged and counted once)
 
-- **SM-11 / SM-12 / SM-13** are distinct code paths (ingestion embedding vs. retrieval SQL vs. agent worker + prompt) — keep them separate in the repo so they are not judged duplicates.
-- **SM-09 and SM-10** share the assignment-eligibility validator. Keep it a small shared function; each card's own logic (cleanup transactions vs. versioned updates) must be substantial.
-- **SM-03 / SM-04** both use the outbox publisher. Keep the publisher generic, but ensure each card has its own distinct logic (signature + registration lookup vs. UUID-deduplicated storage).
+**Merged on the board.** Under the course rule, the five CRUD cards each hold what were separate create, view, modify and delete cards for one area: CRUD task (4 cards), CRUD meeting (4), CRUD organization (3), CRUD people (4) and CRUD account (4), 19 cards in all, now archived. Each CRUD card is one feature with one WHEN/THEN. Two of the old per-operation cards sit on their own cards instead: modify meeting is Change Meeting Visibility, and connect Zoom is Zoom Authentication.
+
+**Split, not merged.** Chunk Embedding, RAG and Cited Chunk Reference were split from one combined card because their triggers differ (embedding a chunk, answering a question, following a citation). They are different code paths (storing vectors, grounding an answer, opening a chunk under task rules); keep them separate in the repo so they are not judged duplicates.
+
+**Overlaps still on the board.** These pairs list the same code (identical file and line range in their code links). The team should decide for each pair whether it is one feature (merge and count once) or whether each card has its own substantial logic.
+
+- CRUD account and Zoom Authentication: all 8 of Zoom Authentication's code links are also on CRUD account.
+- CRUD people with Remove Member and Leave (7 shared links) and with Change Membership (3).
+- CRUD task with Change Task Visibility (4) and Assign People to Tasks (3); Change Task Visibility and Assign People to Tasks share 2.
+- CRUD meeting with Summary Task and Detail Extraction (6), Meeting Registration (5), Get Zoom Summary (5) and Change Meeting Visibility (5).
+- Role-Based Visibility and Task and Meeting Visibility share 3 links (all of Task and Meeting Visibility's).
+- Assign People to Tasks and Track Task History: their steps name one shared assignment-eligibility validator (v1 SM-09 and SM-10). Keep it a small shared function; each card's own logic (assignment changes vs. history entries) must be substantial.
 
 ---
+
+## 6. Cut or deferred
+
+Features of v1 that have no card on the board. "Tier" is the v1 tier.
+
+| v1 feature | Tier (v1) | Status on the board | Why it is not on the board |
+| --- | --- | --- | --- |
+| SM-03 · Zoom notice intake | Skeletal Product | Cut; card archived | Replaced by the manual summary pick: an Executive picks the ended Zoom session on Get Zoom Summary instead of a Zoom notice starting the download (Get Zoom Summary note: "SM-03 and SM-07 were cut"). |
+| SM-07 · Resilient processing & recovery | MVP | Cut; card archived | Replaced by the manual summary pick, which dropped the webhook-driven download, its queue and its automatic retries (Get Zoom Summary note: "SM-03 and SM-07 were cut"). |
+| SM-08 · Cross-meeting task matching | MVP | Removed from the board; not archived | Removed from the board; reason not recorded. Not built: every summary task is saved as a new task (Track Task History notes). |
+| SM-12 · Permission-filtered semantic search | MVP | Removed from the board; not archived | Removed from the board; reason not recorded. Not built: the assistant cannot yet look up tasks or meetings (Agent Loop). RAG and Chunk Embedding still plan retrieval. |
+| SM-15 · Current-task enrichment for answers | Stretch Goals | Cut; card archived | Removed from the board; reason not recorded. |
+| SM-05 remainder | Skeletal Product | Removed from the board; not archived | Removed from the board; reason not recorded. It covered a chunk that names two tasks or none, and a meeting with no tasks. |
+
+Parts of v1 cards that stayed on the board but are not on it any more, or are not built:
+
+| v1 card | Part not on the board | Source |
+| --- | --- | --- |
+| SM-04 (now Get Zoom Summary) | Webhook-driven transcript download, its queue, automatic retries, duplicate-safe storage and source-error entries (F02, F26, F27, F29, F30, F31, F37-S01, F73-S01). | Get Zoom Summary was rewritten on Nov 10: the Executive picks the ended session by hand, replacing these. |
+| SM-13 (now RAG) | Queued agent worker criteria (F73-S02 to S09). | RAG note: the queue and worker criteria stay dropped because chat runs in the request service. |
+| SM-14 (now Context Compression) | Token budgeting, older-history summaries and the summary-failure fallback (F61–F64). | Context Compression: a fixed recent-history limit replaces them (simplified Nov 10). |
+| SM-01 (now Zoom Authentication) | Account creation gated on Zoom (F04-S01, F04-S02). | Zoom Authentication note: not built. |
+| SM-10 (now Track Task History) | A later meeting changing an existing task, evidence-time ordering and equal-time rules, and open decision O-4. | Track Task History Notes: not built, although the card is ticked complete. |
+
+---
+
+## 7. From v1 to v2
+
+| v1 id | v1 name | v1 tier | v2 card(s) |
+| --- | --- | --- | --- |
+| SM-01 | Zoom account connection | Skeletal Product | Zoom Authentication, Zoom Token Renewal, Sign-In Check on Requests (split) |
+| SM-02 | Meeting registration & organization routing | Skeletal Product | Meeting Registration |
+| SM-03 | Zoom notice intake | Skeletal Product | cut |
+| SM-04 | Transcript download & duplicate-safe storage | Skeletal Product | Get Zoom Summary (manual pick); the rest cut |
+| SM-05 | Structured summary & task chunks | Skeletal Product | Summary Task and Detail Extraction; the remainder cut |
+| SM-06 | Role-based visibility | Skeletal Product | Role-Based Visibility, Task and Meeting Visibility (split); CRUD organization |
+| SM-07 | Resilient processing & recovery | MVP | cut |
+| SM-08 | Cross-meeting task matching | MVP | cut |
+| SM-09 | Executive controls & assignment rules | MVP | Change Meeting Visibility, Change Task Visibility, Assign People to Tasks (split); CRUD people (role change) |
+| SM-10 | Task tracking with dated versions | MVP | Track Task History (built part only) |
+| SM-11 | Chunk embedding | MVP | Chunk Embedding |
+| SM-12 | Permission-filtered semantic search | MVP | cut |
+| SM-13 | Grounded answering | MVP | RAG, Cited Chunk Reference; the streaming answer is on Agent Loop |
+| SM-14 | Conversation history & input budgeting | Stretch Goals | Context Compression; saved history per person is on Agent Loop |
+| SM-15 | Current-task enrichment for answers | Stretch Goals | cut |
+| SM-16 | Leadership transfer & member removal | Stretch Goals | Change Membership, Remove Member and Leave (split); CRUD people (transfer, remove, leave) |
+
+CRUD task, CRUD meeting and CRUD account carry no Story map line on the board. The per-operation cards they replaced (now archived) were tagged SM-06, SM-09 and SM-10 (tasks); SM-02, SM-04, SM-05, SM-06 and SM-09 (meetings); and SM-01 (account).
