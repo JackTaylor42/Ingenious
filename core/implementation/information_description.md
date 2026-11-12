@@ -398,7 +398,7 @@ Require current task access and use the highest task_history_id snapshot. Count 
 | History-entry field | Returned information |
 | --- | --- |
 | task_history_id | Integer snapshot identity |
-| recorded_ts | Full timestamp taken directly from task_history_ts |
+| task_history_ts | Full timestamp of the snapshot, taken directly from the history row |
 | task_name | Name in that snapshot |
 | task_visibility | all or executives in that snapshot |
 | status | incomplete or complete |
@@ -416,7 +416,7 @@ Recheck access using the latest task visibility before returning any entries. On
 
 **Order:** task_history_id descending. The first entry is current; timestamps are not the ordering key. Preserve to-do order and use the shared assignee order.
 
-**Choices removed:** recorded_date, deriving the history date from meeting time, a nested origin object, server-generated change descriptions, and omitting editor information. recorded_ts retains its full precision; the frontend chooses display granularity.
+**Choices removed:** recorded_date, deriving the history date from meeting time, a nested origin object, server-generated change descriptions, and omitting editor information. task_history_ts retains its full precision; the frontend chooses display granularity.
 
 ### POST /tasks/overview
 

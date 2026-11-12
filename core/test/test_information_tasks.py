@@ -97,10 +97,10 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
     status,body=await endpoint.invoke();assert status==200 and set(body)=={'task_id','task_name','history'}
     assert [row['task_history_id'] for row in body['history']]==[105,104,103,102,101]
     for raw,entry in zip(rows,body['history']):
-        assert entry['recorded_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['recorded_ts']==raw['task_history_ts'].isoformat()
+        assert entry['task_history_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['task_history_ts']==raw['task_history_ts'].isoformat()
         allowed=raw['source_meeting_visibility'] is not None and (raw['source_meeting_visibility']=='all' or role!='Member')
         assert ('meeting_id' in entry)==allowed and ('meeting_title' in entry)==allowed
-        assert set(entry)=={'task_history_id','recorded_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
+        assert set(entry)=={'task_history_id','task_history_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
     assert body['history'][-1]['editor']==dict(user_id=99,user_name=None,first_name=None,last_name=None)
     assert body['history'][0]['editor'] is None
     assert endpoint.named('load_people')==[(endpoint.db,[7,8,99])]

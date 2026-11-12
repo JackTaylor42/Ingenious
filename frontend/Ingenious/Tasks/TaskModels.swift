@@ -58,7 +58,7 @@ nonisolated struct TaskItem: Identifiable, Decodable {
     }
 }
 
-/// REQUIRES: JSON object with task_history_id, recorded_ts, task_name, task_visibility, status, overview,
+/// REQUIRES: JSON object with task_history_id, task_history_ts, task_name, task_visibility, status, overview,
 /// to_dos and assignees. due_date, meeting_id, meeting_title and editor may be absent.
 /// MODIFIES: Nothing.
 /// EFFECTS: One recorded version of a task from tasks/history: its name, audience, state, overview, due date,
@@ -78,7 +78,7 @@ nonisolated struct Snapshot: Identifiable, Decodable {
     let assignees: [Person]
 
     enum CodingKeys: String, CodingKey {
-        case id = "task_history_id", recorded = "recorded_ts", name = "task_name", audience = "task_visibility", state = "status"
+        case id = "task_history_id", recorded = "task_history_ts", name = "task_name", audience = "task_visibility", state = "status"
         case overview, due = "due_date", toDos = "to_dos", meetingID = "meeting_id", meetingTitle = "meeting_title", editor, assignees
     }
 }

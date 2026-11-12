@@ -132,7 +132,7 @@ async def handle_read_task_history(request: Request):
         people_by_id = {person['user_id']: person for person in people}
         history = []
         for snapshot in snapshots:
-            entry = dict(task_history_id=snapshot['task_history_id'], recorded_ts=snapshot['task_history_ts'])
+            entry = dict(task_history_id=snapshot['task_history_id'], task_history_ts=snapshot['task_history_ts'])
             entry |= {key: snapshot[key] for key in
                       ('task_name', 'task_visibility', 'status', 'overview', 'due_date', 'to_dos')}
             if snapshot['source_meeting_visibility'] is not None and (
