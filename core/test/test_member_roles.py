@@ -33,3 +33,26 @@ async def test_mismatched_role_lists_reject_before_query(monkeypatch):
     with pytest.raises(ValueError):
         await members.require_member_roles(None, 11, [7, 8], [members.Role.Member])
     query.assert_not_awaited()
+
+
+@pytest.mark.parametrize('name,minimum', [('validate_member', members.Role.Member),
+                                        ('validate_executive', members.Role.Executive),
+                                        ('validate_leader', members.Role.Leader)])
+@pytest.mark.parametrize('role', [None, *members.Role])
+async def test_single_user_role_validators_return_role_or_raise_422(name, minimum, role, monkeypatch):
+    from fastapi import HTTPException
+    rows = [] if role is None else [{'user_id':7, 'position':role.name}]
+    query = AsyncMock(return_value=rows)
+    monkeypatch.setattr(members, 'list_organization_members', query)
+    operation = getattr(members, name)
+    if role is not None and role >= minimum:
+        assert await operation(None, 11, 7) is role
+    else:
+        with pytest.raises(HTTPException) as caught:
+            await operation(None, 11, 7)
+        assert caught.value.status_code == 422
+        expected = ('Leader authority is required.' if name == 'validate_leader' else
+                    'Executive or Leader authority is required.' if role is not None and name == 'validate_executive'
+                    else 'Requested item is unavailable.')
+        assert caught.value.detail == expected
+    query.assert_awaited_once_with(None, 11, [7])

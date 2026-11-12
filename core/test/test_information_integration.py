@@ -36,7 +36,7 @@ async def test_membership_removal_composes_real_assignment_cleanup(monkeypatch):
     patch_dependency(monkeypatch,members,'delete_membership',delete)
     result=await members.remove_membership(connection,11,8)
     assert calls==['read','delete']
-    assert result==[dict(task_id=row['task_id'],snapshot=row|{'assignees':[7]}) for row in rows]
+    assert result==[row|{'assignees':[7]} for row in rows]
 
 
 @pytest.mark.information(7)

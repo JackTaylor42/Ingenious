@@ -140,3 +140,25 @@ async def test_parser_does_not_accept_or_log_verified_identity_when_authenticati
         await parse(request({'user_id': 7, 'args': {}}, ticket=secrets.token_urlsafe(32)))
     assert raised.value is error
     assert not any('API request accepted.' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize('body,status', [
+    ({'user_id':7,'args':{}}, None),
+    (b'{', 400), ([], 400),
+    ({'args':{}}, 422), ({'user_id':True,'args':{}}, 422),
+    ({'user_id':2**31,'args':{}}, 422), ({'user_id':7,'args':[]}, 422),
+])
+async def test_envelope_parsing_never_authenticates_or_changes_sessions(body, status, monkeypatch):
+    module = load('utils.verify.verify')
+    validate = AsyncMock(side_effect=AssertionError('Envelope parsing must not authenticate'))
+    monkeypatch.setattr(module, 'validate_session', validate)
+    db = Database()
+    incoming = request(body, pool=db)
+    if status is None:
+        assert await module.parse_request_envelope(incoming) == body
+    else:
+        with pytest.raises(HTTPException) as raised:
+            await module.parse_request_envelope(incoming)
+        assert raised.value.status_code == status
+    validate.assert_not_awaited()
+    assert not db.events

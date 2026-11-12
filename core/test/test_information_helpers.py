@@ -117,7 +117,7 @@ async def test_remove_user_assignments(visibility,empty,monkeypatch):
     patch_dependency(monkeypatch,module,'load_organization_tasks',query)
     patch_dependency(monkeypatch,module,'require_task',AsyncMock(side_effect=lambda connection,org_id,task_id:deepcopy(next(row for row in rows if row['task_id']==task_id))))
     result=await module.remove_user_assignments(connection,11,8,visibility)
-    assert result==[{'task_id':r['task_id'],'snapshot':r|{'assignees':[i for i in r['assignees'] if i!=8]}} for r in rows]
+    assert result==[r|{'assignees':[i for i in r['assignees'] if i!=8]} for r in rows]
     assert rows==before and query.await_count==1
     assert query.call_args.args[:2]==(connection,11)
     assert query.call_args.kwargs.get('assignee_id')==8
@@ -141,7 +141,7 @@ async def test_task_helper_failure_stops_composition(function,dependency,args,er
 @pytest.mark.information(6)
 @pytest.mark.parametrize('failure',[None,'prepare','delete'])
 async def test_remove_membership_composition(failure,monkeypatch):
-    module=load('utils.information.members');connection=object();calls=[];changes=[{'task_id':21,'snapshot':changing(snapshot())}]
+    module=load('utils.information.members');connection=object();calls=[];changes=[snapshot()]
     async def prepare(*args,**kwargs):
         calls.append(('prepare',args,kwargs))
         if failure=='prepare':raise RuntimeError('prepare')
@@ -150,7 +150,7 @@ async def test_remove_membership_composition(failure,monkeypatch):
         calls.append(('delete',args,{}))
         if failure=='delete':raise RuntimeError('delete')
         return 1
-    patch_dependency(monkeypatch,module,'remove_user_assignments',prepare)
+    patch_dependency(monkeypatch,load('utils.information.tasks'),'remove_user_assignments',prepare)
     patch_dependency(monkeypatch,module,'delete_membership',delete)
     if failure:
         with pytest.raises(RuntimeError):await module.remove_membership(connection,11,8)

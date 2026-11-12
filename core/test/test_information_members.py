@@ -1,6 +1,6 @@
 import pytest
 
-from information_support import Endpoint, api, changing, snapshot
+from information_support import Endpoint, api, snapshot
 
 pytestmark=pytest.mark.information(9)
 
@@ -13,7 +13,7 @@ async def test_join_is_self_only_member_and_never_overwrites(exists,count,status
     endpoint.overrides['insert_membership']=count
     actual,body=await endpoint.invoke()
     assert actual==status and body==({'detail':message} if message else None)
-    if exists:assert endpoint.named('insert_membership')==[(endpoint.db,11,7,'Member')]
+    if exists:assert endpoint.named('insert_membership')==[(endpoint.db,11,7)]
     else:assert not endpoint.named('insert_membership')
 
 
@@ -23,14 +23,15 @@ async def test_join_is_self_only_member_and_never_overwrites(exists,count,status
 async def test_role_target_matrix(route,target,requested,status,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route))
     if target is None:endpoint.positions.pop(8)
-    else:endpoint.positions[8]=target
-    actual,body=await endpoint.invoke({'org_id':11,'member_user_id':8,'position':requested})
+    elif target!='Leader':endpoint.positions[8]=target
+    target_id=7 if target=='Leader' else 8
+    actual,body=await endpoint.invoke({'org_id':11,'member_user_id':target_id,'position':requested})
     assert actual==(status or endpoint.api[4])
     if status:
         assert set(body)=={'detail'} and not endpoint.named('update_member_role') and not endpoint.named('insert_manual_snapshot')
     else:
-        lookup=endpoint.named('list_organization_members')[0]
-        assert set(lookup[2])=={7,8}
+        lookups=endpoint.named('list_organization_members')
+        assert [lookup[2] for lookup in lookups]==[[7],[8]]
         if requested=='Executive':
             if route.endswith('preview'):assert body=={'removed_assignment':[]}
             assert not endpoint.named('remove_user_assignments') and not endpoint.named('load_organization_tasks')
@@ -48,12 +49,12 @@ async def test_role_enum_and_self_target(route,position,monkeypatch):
 
 async def test_demotion_prepares_restricted_changes_before_role_update(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/member-role'))
-    changes=[{'task_id':21,'snapshot':changing(snapshot(status='complete',assignees=[7]))},
-             {'task_id':22,'snapshot':changing(snapshot(task_id=22,assignees=[]))}]
+    changes=[snapshot(status='complete',assignees=[7]),
+             snapshot(task_id=22,assignees=[])]
     endpoint.overrides['remove_user_assignments']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_user_assignments')==[(endpoint.db,11,8,'executives')]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,c['task_id'],7,c['snapshot']) for c in changes]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, c) for c in changes]
     assert endpoint.names().index('insert_manual_snapshot')<endpoint.names().index('update_member_role')
     assert endpoint.named('update_member_role')==[(endpoint.db,11,8,'Member')]
 
@@ -101,11 +102,11 @@ async def test_remove_member_requires_demotion_first(target,status,monkeypatch):
 async def test_departure_records_all_cleanup_with_actor_as_editor(route,departing,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.positions[8]='Member'
     if route.endswith('leave'):endpoint.positions[7]='Executive'
-    changes=[{'task_id':21,'snapshot':changing(snapshot(status='complete',assignees=[]))}]
+    changes=[snapshot(status='complete',assignees=[])]
     endpoint.overrides['remove_membership']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_membership')==[(endpoint.db,11,departing)]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,changes[0]['snapshot'])]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, changes[0])]
     assert not endpoint.named('delete_user')
 
 
@@ -116,8 +117,18 @@ async def test_departure_records_all_cleanup_with_actor_as_editor(route,departin
 async def test_membership_action_failure_rolls_back(route,failure,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.positions[8]='Member' if 'remove-member' in route else 'Executive'
     if route.endswith('leave'):endpoint.positions[7]='Member'
-    changes=[{'task_id':21,'snapshot':changing(snapshot())}]
+    changes=[snapshot()]
     endpoint.overrides['remove_user_assignments']=changes;endpoint.overrides['remove_membership']=changes
     endpoint.errors[failure]=RuntimeError('synthetic failure')
     with pytest.raises(RuntimeError):await endpoint.invoke()
     assert 'rollback' in endpoint.db.events and endpoint.db.released
+
+
+@pytest.mark.parametrize('role', ['Member', 'Executive', 'Leader'])
+async def test_remove_self_directs_caller_to_leave_organization(role, monkeypatch):
+    endpoint=Endpoint(monkeypatch,api('organizations/remove-member'))
+    endpoint.positions[7]=role
+    assert await endpoint.invoke({'org_id':11,'member_user_id':7})==(
+        422, {'detail':'Use leave organization to remove yourself.'})
+    assert endpoint.names()==['parse_api_request']
+    assert not endpoint.db.events

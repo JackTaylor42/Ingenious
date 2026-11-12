@@ -17,7 +17,7 @@ async def test_task_list_group_visibility_and_due_order(role,scope,monkeypatch):
       [(25,'incomplete',None,'all'),(23,'incomplete',date(2026,12,2),'all'),(22,'incomplete',date(2026,12,1),'all'),
        (21,'incomplete',date(2026,12,1),'all'),(26,'complete',None,'all'),(29,'complete',date(2026,12,1),'all'),
        (28,'complete',date(2026,12,2),'all'),(27,'complete',date(2026,12,2),'all'),(30,'complete',None,'executives')]]
-    endpoint.overrides['load_organization_tasks']=rows
+    endpoint.overrides['load_organization_tasks']=rows[:-1] if role=='Member' else rows
     status,body=await endpoint.invoke({'org_id':11,'scope':scope})
     assert status==200 and set(body)=={'completed_tasks','incompleted_tasks'}
     assert [row['task_id'] for row in body['incompleted_tasks']]==[21,22,23,25]
@@ -25,6 +25,7 @@ async def test_task_list_group_visibility_and_due_order(role,scope,monkeypatch):
     assert all(set(row)==TASK_KEYS for group in body.values() for row in group)
     call=next(call for call in endpoint.calls if call[0]=='load_organization_tasks')
     assert call[2].get('assignee_id')==(7 if scope=='mine' else None)
+    assert call[2].get('task_visibility')==('all' if role=='Member' else None)
     assert endpoint.named('load_people')==[(endpoint.db,[7,8])]
 
 
@@ -48,9 +49,10 @@ async def test_create_task_initial_snapshot_and_response(defaults,monkeypatch):
     if not defaults:args|={'task_visibility':'executives','overview':'text','due_date':'2026-12-01','to_dos':['b','a'],'assignee_ids':[8,8,7]}
     assert await endpoint.invoke(args)==(201,{'task_id':21})
     inserted=endpoint.named('insert_manual_snapshot');assert len(inserted)==1
-    connection,task_id,editor,row=inserted[0]
+    connection,editor,row=inserted[0]
+    task_id=row['task_id']
     assert connection is endpoint.db and (task_id,editor)==(21,7)
-    assert row==dict(task_name='Keep CASE',status='incomplete',task_visibility='all' if defaults else 'executives',
+    assert row==dict(task_id=21,task_name='Keep CASE',status='incomplete',task_visibility='all' if defaults else 'executives',
                     overview='' if defaults else 'text',due_date=None if defaults else date(2026,12,1),
                     to_dos=[] if defaults else ['b','a'],assignees=[] if defaults else [8,7])
     assert endpoint.names().index('validate_assignees')<endpoint.names().index('insert_task')<endpoint.names().index('insert_manual_snapshot')
@@ -85,8 +87,8 @@ async def test_unavailable_task_propagates_without_writes(route,monkeypatch):
 async def test_history_full_snapshots_source_access_and_editor_fallback(role,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/history'));endpoint.positions[7]=role
     rows=[snapshot(task_history_id=history,task_visibility=visibility,meeting_id=source,editor=editor,
-                   source_meeting_visibility=meeting_visibility,
-                   source_meeting_title='Source' if org else None,task_history_ts=snapshot()['task_history_ts']+timedelta(days=105-history))
+                   meeting_visibility=meeting_visibility,
+                   meeting_title='Source' if org else None,task_history_ts=snapshot()['task_history_ts']+timedelta(days=105-history))
       for history,visibility,source,editor,org,meeting_visibility in
       [(105,'executives',31,None,11,'all'),(104,'all',32,None,11,'executives'),
        (103,'all',33,None,None,None),(102,'all',34,None,11,'all'),(101,'all',None,99,None,None)]]
@@ -97,13 +99,19 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
     status,body=await endpoint.invoke();assert status==200 and set(body)=={'task_id','task_name','history'}
     assert [row['task_history_id'] for row in body['history']]==[105,104,103,102,101]
     for raw,entry in zip(rows,body['history']):
-        assert entry['recorded_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['recorded_ts']==raw['task_history_ts'].isoformat()
-        allowed=raw['source_meeting_visibility'] is not None and (raw['source_meeting_visibility']=='all' or role!='Member')
+        assert entry['task_history_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['task_history_ts']==raw['task_history_ts'].isoformat()
+        allowed=raw['meeting_visibility'] is not None and (raw['meeting_visibility']=='all' or role!='Member')
         assert ('meeting_id' in entry)==allowed and ('meeting_title' in entry)==allowed
-        assert set(entry)=={'task_history_id','recorded_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
+        assert set(entry)=={'task_history_id','task_history_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
     assert body['history'][-1]['editor']==dict(user_id=99,user_name=None,first_name=None,last_name=None)
     assert body['history'][0]['editor'] is None
     assert endpoint.named('load_people')==[(endpoint.db,[7,8,99])]
+
+
+async def test_empty_task_history_returns_no_entries(monkeypatch):
+    endpoint=Endpoint(monkeypatch,api('tasks/history'))
+    assert await endpoint.invoke()==(200,dict(task_id=21,task_name='Task',history=[]))
+    assert endpoint.named('load_people')==[(endpoint.db,[])]
 
 
 @pytest.mark.parametrize('route,field,value,parsed',[
@@ -112,11 +120,11 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
  ('tasks/due-date','due_date','2028-02-29',date(2028,2,29)),
  ('tasks/status','status','complete','complete'),('tasks/status','status','incomplete','incomplete')])
 async def test_four_field_handlers_delegate_and_insert_once(route,field,value,parsed,monkeypatch):
-    endpoint=Endpoint(monkeypatch,api(route));row=changing(snapshot(status='complete'))|{field:parsed}
+    endpoint=Endpoint(monkeypatch,api(route));row=changing(snapshot(status='complete'))|{'task_id':21,field:parsed}
     endpoint.overrides['change_task_field']=row
     assert await endpoint.invoke({'org_id':11,'task_id':21,field:value})==(204,None)
     assert endpoint.named('change_task_field')==[(endpoint.db,11,21,field,parsed)]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,row)]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, row)]
 
 
 @pytest.mark.parametrize('route',['tasks/overview','tasks/to-dos','tasks/due-date','tasks/status'])
@@ -133,8 +141,8 @@ async def test_task_visibility_is_one_combined_snapshot(current,intended,removed
     endpoint.overrides['require_task']=old;endpoint.overrides['visibility_effects']=removed
     assert await endpoint.invoke({'org_id':11,'task_id':21,'task_visibility':intended})==(204,None)
     assert endpoint.named('visibility_effects')==[(endpoint.db,11,[7,8],current,intended)]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,changing(old)|{
-      'task_visibility':intended,'assignees':[i for i in old['assignees'] if i not in removed]})]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, (changing(old)|{
+      'task_visibility':intended,'assignees':[i for i in old['assignees'] if i not in removed]} | {'task_id': 21}))]
     assert old['assignees']==[7,8]
 
 
@@ -162,9 +170,9 @@ async def test_assignee_add_remove_dedup_and_complete_snapshot(monkeypatch):
     assert await endpoint.invoke({'org_id':11,'task_id':21,'add':[9,9,10],'remove':[8,8]})==(204,None)
     assert endpoint.named('validate_assignees')==[(endpoint.db,11,[9,10],'all')]
     args=endpoint.named('insert_manual_snapshot')[0]
-    assert args[:3]==(endpoint.db,21,7) and set(args[3])==set(FIELDS)
-    assert {key:value for key,value in args[3].items() if key!='assignees'}=={key:value for key,value in changing(old).items() if key!='assignees'}
-    assert set(args[3]['assignees'])=={7,9,10} and len(args[3]['assignees'])==3 and old['assignees']==[7,8]
+    assert args[:2]==(endpoint.db,7) and set(args[2])==set(FIELDS)|{'task_id'}
+    assert {key:value for key,value in args[2].items() if key not in ('assignees','task_id')}=={key:value for key,value in changing(old).items() if key!='assignees'}
+    assert set(args[2]['assignees'])=={7,9,10} and len(args[2]['assignees'])==3 and old['assignees']==[7,8]
 
 
 @pytest.mark.parametrize('failure',['validate_assignees','insert_task','insert_manual_snapshot','delete_task'])
@@ -189,9 +197,9 @@ async def test_batched_people_preserve_order_missing_names_and_per_task_membersh
     missing=dict(user_id=99,user_name=None,first_name=None,last_name=None)
     ordered=[person(8),person(7),missing]
     rows=[snapshot(task_id=21,task_history_id=102,assignees=[99,7,7],editor=8,
-                   source_meeting_visibility=None),
+                   meeting_visibility=None),
           snapshot(task_id=22,task_history_id=101,assignees=[8],editor=None,
-                   source_meeting_visibility=None)]
+                   meeting_visibility=None)]
     endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=rows
     endpoint.overrides['load_people']=ordered
     status,body=await endpoint.invoke()
@@ -204,19 +212,19 @@ async def test_batched_people_preserve_order_missing_names_and_per_task_membersh
 
 
 @pytest.mark.parametrize('route', ['tasks/list', 'tasks/history'])
-async def test_empty_identity_sets_skip_people_query(route, monkeypatch):
+async def test_empty_identity_sets_return_empty_people(route, monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route))
-    row=snapshot(assignees=[],editor=None,source_meeting_visibility=None)
+    row=snapshot(assignees=[],editor=None,meeting_visibility=None)
     endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=[row]
     assert (await endpoint.invoke())[0]==200
-    assert not endpoint.named('load_people')
+    assert endpoint.named('load_people')==[(endpoint.db,[])]
 
 
 @pytest.mark.parametrize('add,remove',[([9],[]),([],[8])])
 async def test_assignee_single_direction_updates(add,remove,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/assignees'))
     assert await endpoint.invoke({'org_id':11,'task_id':21,'add':add,'remove':remove})==(204,None)
-    row=endpoint.named('insert_manual_snapshot')[0][3]
+    row=endpoint.named('insert_manual_snapshot')[0][2]
     assert set(row['assignees'])==(set([7,8])-set(remove))|set(add)
 
 

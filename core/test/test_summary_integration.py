@@ -189,7 +189,7 @@ async def test_native_read_keeps_stored_names_but_returns_latest_task_assignment
         await connection.execute("UPDATE users SET first_name='renamed' WHERE user_id=ANY(%s)", ([w.member, p.user],))
         value = {key: task[key] for key in ('task_name', 'status', 'task_visibility', 'overview', 'due_date', 'to_dos', 'assignees')}
         value.update(task_name='Latest task', assignees=[p.user], status='complete')
-        await load('utils.db.tasks').insert_manual_snapshot(connection, task['task_id'], p.user, value)
+        await load('utils.db.tasks').insert_manual_snapshot(connection, p.user, (value | {'task_id': task['task_id']}))
     async def forbidden(*args, **kwargs):
         raise AssertionError('Meeting read performed a separate person lookup')
     patch_dependency(monkeypatch, w.module, 'load_people', forbidden, required=False)

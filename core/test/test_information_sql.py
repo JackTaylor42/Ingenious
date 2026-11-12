@@ -16,7 +16,7 @@ ONE={'get_organization','find_organization','load_task','load_meeting'}
 IDS={'insert_organization':'org_id','insert_task':'task_id','insert_manual_snapshot':'task_history_id'}
 
 
-def arguments(name,args):return (*args[:-1],changing(snapshot())) if name=='insert_manual_snapshot' else deepcopy(args)
+def arguments(name,args):return (*args[:-1],changing(snapshot())|{'task_id':21}) if name=='insert_manual_snapshot' else deepcopy(args)
 
 
 @pytest.mark.parametrize('module,name,args',CASES)
@@ -76,7 +76,7 @@ async def test_sql_missing_record_result(module,name,args):
 @pytest.mark.information(2)
 async def test_membership_insert_duplicate_does_not_overwrite_role():
     db=Database();db.rowcount=0
-    assert await load('utils.db.members').insert_membership(db,11,7,'Member')==0
+    assert await load('utils.db.members').insert_membership(db,11,7)==0
     sql=' '.join(sql.lower() for sql,_ in db.calls)
     assert 'on conflict' in sql and 'do nothing' in sql and 'do update' not in sql
 
@@ -93,13 +93,31 @@ async def test_organization_lock_and_deferred_constraint_are_separate():
     sql=' '.join(sql.lower() for sql,_ in db.calls)
     assert 'organizations_leader_membership' in sql and 'deferred' in sql
     assert 'constraints all' not in sql
+    assert db.calls[-1][1]==(7,11,'Executive')
+    assert 'INSERT INTO belongs' in db.calls[-1][0]
+
+
+@pytest.mark.information(2)
+async def test_organization_leader_membership_failure_propagates_to_caller():
+    db=Database();db.row={'org_id':11}
+    execute=db.execute
+    failure=RuntimeError('synthetic leader membership failure')
+    async def insert_fails(sql,params=None):
+        if 'INSERT INTO belongs' in sql:
+            raise failure
+        return await execute(sql,params)
+    db.execute=insert_fails
+    with pytest.raises(RuntimeError) as raised:
+        await load('utils.db.organizations').insert_organization(db,'club',7,NOW)
+    assert raised.value is failure and 'commit' not in db.events
 
 
 @pytest.mark.information(3)
 async def test_snapshot_insertion_copies_only_the_seven_changing_fields():
     db=Database();db.row={'task_history_id':102}
-    old=snapshot(meeting_id=31,editor=None);before=deepcopy(old)
-    assert await load('utils.db.tasks').insert_manual_snapshot(db,21,7,old)==102
+    old=snapshot(task_id=654,meeting_id=31,editor=None);before=deepcopy(old)
+    assert await load('utils.db.tasks').insert_manual_snapshot(db,7,old)==102
+    assert db.calls[0][1][0]==654
     sql=' '.join(query.lower() for query,_ in db.calls)
     inserted=sql.split('values',1)[0]
     assert 'task_history_ts' not in inserted and old==before

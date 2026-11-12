@@ -2,7 +2,7 @@
 
 
 async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_id=None, task_visibility=None):
-    """Return task summaries with filters applie."""
+    """Return task summaries with filters applied."""
     # Current state must be selected before testing visibility or assignments.
     cursor = await connection.execute(
         """
@@ -64,8 +64,8 @@ async def load_task_history(connection, task_id):
         SELECT tasks.task_id, tasks.org_id, history.task_history_id, history.task_name, history.status,
             history.task_visibility, history.overview, history.due_date, history.to_dos,
             history.assignees, history.meeting_id, history.editor, history.task_history_ts,
-            meetings.meeting_visibility AS source_meeting_visibility,
-            meetings.meeting_title AS source_meeting_title
+            meetings.meeting_visibility,
+            meetings.meeting_title
         FROM tasks_history AS history
         JOIN tasks ON tasks.task_id = history.task_id
         LEFT JOIN meetings ON meetings.meeting_id = history.meeting_id
@@ -145,7 +145,7 @@ async def insert_task(connection, org_id):
     return (await cursor.fetchone())['task_id']
 
 
-async def insert_manual_snapshot(connection, task_id, editor, snapshot):
+async def insert_manual_snapshot(connection, editor, snapshot):
     """Insert complete manual state with the editor and generated history metadata."""
     cursor = await connection.execute(
         """
@@ -155,7 +155,7 @@ async def insert_manual_snapshot(connection, task_id, editor, snapshot):
         RETURNING task_history_id
         """,
         (
-            task_id,
+            snapshot['task_id'],
             editor,
             snapshot['task_name'],
             snapshot['status'],

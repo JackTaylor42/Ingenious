@@ -99,7 +99,7 @@ async def test_preparation_errors_are_http_without_persistence(backend,body,stat
         # Malformed JSON must use a fixed explanation without parser input or detail.
         if status==400:assert reply=={'detail':'Malformed JSON body.'}
         else:assert reply['detail'] in ('Request body must be a JSON object.',
-                                       'user_id must be an integer.','args must be a JSON object.','Invalid session ticket.')
+                                       'user_id must be a supported integer.','args must be a JSON object.','Invalid session ticket.')
         assert backend.controls.builds==0 and backend.app.state.chat_guards=={}
 
 

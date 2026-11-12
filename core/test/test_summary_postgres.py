@@ -81,5 +81,5 @@ async def test_native_current_assignee_projection_keeps_ids_order_names_and_dele
         assert [person['user_id'] for person in current['assignees']] == [other, p.user, deleted]
         assert current['assignees'][-1] == dict(user_id=deleted, user_name=None, first_name=None, last_name=None)
         await connection.execute("UPDATE users SET first_name='renamed' WHERE user_id=%s", (other,))
-        await tasks.insert_manual_snapshot(connection, task, p.user, changing(snapshot(assignees=[])))
+        await tasks.insert_manual_snapshot(connection, p.user, (changing(snapshot(assignees=[])) | {'task_id': task}))
         assert (await tasks.load_meeting_related_tasks(connection, meeting))[0]['assignees'] == []

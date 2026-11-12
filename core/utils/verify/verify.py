@@ -73,14 +73,8 @@ async def validate_session(pool, user_id, ticket):
         raise HTTPException(401, detail=explanation)
 
 
-async def parse_api_request(request: Request) -> dict:
-    """
-    Validate the common envelope and session, then log metadata without arguments.
-    """
-    # Generate request ID and record timestamp.
-    request.state.request_id = str(uuid.uuid4())
-    request_ts = datetime.now(UTC)
-
+async def parse_request_envelope(request: Request) -> dict:
+    """Parse user_id and args without checking or changing the session."""
     # Assess decoding error.
     try:
         body = await request.json()
@@ -91,14 +85,22 @@ async def parse_api_request(request: Request) -> dict:
 
     user_id = body.get('user_id')
     args = body.get('args')
-    # User ID could only be int and not None.
-    if type(user_id) is not int:
-        raise HTTPException(422, detail='user_id must be an integer.')
     # PostgreSQL int range is smaller than Python.
-    if not -(2 ** 31) <= user_id < 2 ** 31:
-        raise HTTPException(422, detail='user_id is outside the supported integer range.')
+    user_id = validate_id(user_id, 'user_id')
     if not isinstance(args, dict):
         raise HTTPException(422, detail='args must be a JSON object.')
+
+    return {'user_id': user_id, 'args': args}
+
+
+async def parse_api_request(request: Request) -> dict:
+    """Validate the common envelope and session, then log metadata without arguments."""
+    # Generate request ID and record timestamp.
+    request.state.request_id = str(uuid.uuid4())
+    request_ts = datetime.now(UTC)
+
+    parsed = await parse_request_envelope(request)
+    user_id, args = parsed['user_id'], parsed['args']
 
     # Format: { Authorization: Bearer <ticket> } is the standardized ticket format.
     authorization = request.headers.get('Authorization', '').split()

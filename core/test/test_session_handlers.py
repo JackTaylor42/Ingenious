@@ -157,7 +157,7 @@ async def test_logout_checks_and_deletes_only_matching_ticket(account, monkeypat
 
 
 @pytest.mark.parametrize('body,authorization,status', [
-    (b'{', '', 400), ([], '', 422),
+    (b'{', '', 400), ([], '', 400),
     ({'user_id': True, 'args': {}}, '', 422),
     ({'user_id': 2**31, 'args': {}}, '', 422),
     ({'user_id': 7, 'args': []}, '', 422),

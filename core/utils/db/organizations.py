@@ -28,7 +28,7 @@ async def lock_organization(connection, org_id):
 
 
 async def list_user_organizations(connection, user_id):
-    """Return the user's organizations and effective roles in organization-ID order."""
+    """Return the user's organizations ordered by effective role, then organization name."""
     cursor = await connection.execute(
         """
         SELECT organizations.org_id, organizations.org_name,
@@ -40,7 +40,12 @@ async def list_user_organizations(connection, user_id):
         JOIN belongs
             ON belongs.org_id = organizations.org_id
         WHERE belongs.user_id = %s
-        ORDER BY organizations.org_id
+        ORDER BY CASE
+                     WHEN belongs.user_id = organizations.leader_id THEN 1
+                     WHEN belongs.position = 'Executive' THEN 2
+                     ELSE 3
+                 END,
+                 organizations.org_name, organizations.org_id
         """,
         (user_id,),
     )
@@ -88,7 +93,6 @@ async def list_user_led_organizations(connection, user_id):
 
 async def insert_organization(connection, org_name, leader_id, register_ts):
     """Defer the leader-membership constraint, add an org, and return the new organization ID."""
-    # The organization and its leader membership are inserted together despite their circular foreign key.
     await connection.execute(
         """
         SET CONSTRAINTS organizations_leader_membership DEFERRED
@@ -102,7 +106,16 @@ async def insert_organization(connection, org_name, leader_id, register_ts):
         """,
         (org_name, leader_id, register_ts),
     )
-    return (await cursor.fetchone())['org_id']
+    # Insert the leader's belongs row.
+    org_id = (await cursor.fetchone())['org_id']
+    await connection.execute(
+        """
+        INSERT INTO belongs (user_id, org_id, position)
+        VALUES (%s, %s, %s)
+        """,
+        (leader_id, org_id, 'Executive')
+    )
+    return org_id
 
 
 async def update_organization_leader(connection, org_id, leader_id):

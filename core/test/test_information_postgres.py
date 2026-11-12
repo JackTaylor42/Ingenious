@@ -67,9 +67,10 @@ async def test_native_organization_and_membership_catalog(postgres):
     name='information-'+uuid.uuid4().hex
     async with p.pool.connection() as c:
         org=await orgs.insert_organization(c,name,p.user,NOW);p.orgs.append(org)
-        assert await members.insert_membership(c,org,p.user,'Executive')==1
-        assert await members.insert_membership(c,org,p.user,'Member')==0
-        assert await members.insert_membership(c,org,other,'Member')==1
+        assert await members.insert_membership(c,org,p.user)==0
+        leader=await (await c.execute('SELECT position FROM belongs WHERE org_id=%s AND user_id=%s',(org,p.user))).fetchone()
+        assert leader['position']=='Executive'
+        assert await members.insert_membership(c,org,other)==1
     async with p.pool.connection() as c:
         assert await orgs.get_organization(c,org)==dict(org_id=org,org_name=name,leader_id=p.user,register_ts=NOW)
         assert await orgs.get_organization(c,-1) is None
@@ -128,8 +129,8 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,assignee_id=p.user,task_visibility='all')]==[updated]
         history=await tasks.load_task_history(c,task)
         assert [r['task_history_id'] for r in history]==ids[::-1]
-        assert history[-1]['source_meeting_title']=='Meeting'
-        assert history[0]['source_meeting_title'] is None
+        assert history[-1]['meeting_title']=='Meeting'
+        assert history[0]['meeting_title'] is None
         assert await tasks.count_task_history(c,task)==2 and await tasks.count_task_history(c,no_history)==0
         assert await tasks.load_task_history(c,-1)==[]
         related=await tasks.load_meeting_related_tasks(c,meeting)
@@ -138,7 +139,7 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
         assert related[1]['assignees'][0]['user_id']==p.user
         assert await tasks.load_meeting_related_tasks(c,-1)==[]
         manual=changing(current)|{'overview':'manual','assignees':[p.user]}
-        new_id=await tasks.insert_manual_snapshot(c,task,p.user,manual)
+        new_id=await tasks.insert_manual_snapshot(c, p.user, (manual | {'task_id': task}))
         new=(await tasks.load_task_history(c,task))[0]
         assert new_id>ids[-1] and new['editor']==p.user and new['meeting_id'] is None
         assert changing(new)==manual and new['task_history_ts']>NOW-timedelta(days=1)
@@ -170,7 +171,7 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
         assert await meetings.set_meeting_visibility(c,-1,'all')==0
         assert await meetings.delete_meeting(c,first)==1 and await meetings.delete_meeting(c,first)==0
         history=await load('utils.db.tasks').load_task_history(c,task)
-        assert history[0]['meeting_id']==first and history[0]['source_meeting_title'] is None
+        assert history[0]['meeting_id']==first and history[0]['meeting_title'] is None
         await c.execute("INSERT INTO messages (user_id,message_type,message_data,message_ts,error) VALUES (%s,'human',%s,%s,false)",(p.user,'{"type":"human","data":{"content":"synthetic"}}',NOW))
         assert await load('utils.db.organizations').delete_organization(c,org)==1
         assert await meetings.load_organization_meetings(c,org)==[]
@@ -216,7 +217,8 @@ async def test_native_organization_handlers_audit_and_registration_rollback(post
 async def test_native_demotion_transfer_departure_and_account_cascades(postgres):
     p=postgres;org=await create_organization(p);other=await second_user(p);app=app_for(p,9)
     async with p.pool.connection() as c:
-        await load('utils.db.members').insert_membership(c,org,other,'Executive')
+        await load('utils.db.members').insert_membership(c,org,other)
+        await load('utils.db.members').update_member_role(c,org,other,'Executive')
     restricted,_=await add_task(p,org,[dict(task_visibility='executives',assignees=[other,p.user],status='complete')])
     public,_=await add_task(p,org,[dict(assignees=[other])])
     preview=await call(app,p.user,'organizations/member-role-preview',{'org_id':org,'member_user_id':other,'position':'Member'})
@@ -246,7 +248,7 @@ async def test_native_demotion_transfer_departure_and_account_cascades(postgres)
 async def test_native_account_failure_rolls_back_every_org_but_retains_audit(postgres,monkeypatch):
     p=postgres;orgs=[await create_organization(p),await create_organization(p)];other=await second_user(p)
     async with p.pool.connection() as c:
-        for org in orgs:await load('utils.db.members').insert_membership(c,org,other,'Member')
+        for org in orgs:await load('utils.db.members').insert_membership(c,org,other)
     tasks=[(await add_task(p,org,[dict(assignees=[other])]))[0] for org in orgs]
     app=app_for(p,9);module=load('handlers.users')
     from information_support import patch_dependency

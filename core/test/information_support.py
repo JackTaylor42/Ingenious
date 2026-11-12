@@ -3,7 +3,7 @@ import importlib
 import json
 from copy import deepcopy
 from datetime import UTC, date, datetime
-from types import ModuleType
+from types import FunctionType, ModuleType
 from unittest.mock import AsyncMock
 
 import pytest
@@ -55,10 +55,10 @@ SQL={
  'organizations':(2,{'get_organization':(11,), 'lock_organization':(11,), 'list_user_organizations':(7,),
   'find_organization':('club',), 'list_all_organizations':(), 'list_user_led_organizations':(7,),
   'insert_organization':('club',7,NOW), 'update_organization_leader':(11,8), 'delete_organization':(11,)}),
- 'members':(2,{'list_organization_members':(11,[7,8]), 'insert_membership':(11,8,'Member'),
+ 'members':(2,{'list_organization_members':(11,[7,8]), 'insert_membership':(11,8),
   'update_member_role':(11,8,'Executive'), 'delete_membership':(11,8)}),
  'tasks':(3,{'load_organization_tasks':(11,), 'load_task':(11,21), 'load_task_history':(21,), 'count_task_history':(21,),
-  'load_meeting_related_tasks':(31,), 'insert_task':(11,), 'insert_manual_snapshot':(21,7,None), 'delete_task':(21,)}),
+  'load_meeting_related_tasks':(31,), 'insert_task':(11,), 'insert_manual_snapshot':(7,None), 'delete_task':(21,)}),
  'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting':(11,31), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
 
 
@@ -95,6 +95,10 @@ def patch_dependency(monkeypatch,module,name,value,*,required=True):
     for imported in list(vars(module).values()):
         if isinstance(imported,ModuleType) and hasattr(imported,name):
             monkeypatch.setattr(imported,name,value);found=True
+        if (isinstance(imported,FunctionType) and imported.__module__.startswith('utils.information.')
+                and imported.__globals__ is not vars(module)
+                and name in imported.__globals__):
+            monkeypatch.setitem(imported.__globals__,name,value);found=True
     if required:assert found,f'Update binding for {module.__name__}.{name}; preserve behavioral assertions'
 
 
@@ -150,7 +154,7 @@ class Endpoint:
                 return [person(uid) | dict(position=role) for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
             if name=='load_people':return [person(uid) for uid in sorted(set(args[1]))]
             if name=='validate_assignees':return list(dict.fromkeys(args[2]))
-            if name=='change_task_field':return changing(snapshot()) | {args[3]:args[4]}
+            if name=='change_task_field':return changing(snapshot()) | {'task_id':args[2],args[3]:args[4]}
             return deepcopy(defaults.get(name,[]))
         return call
 

@@ -1,8 +1,8 @@
 """Coordinate membership deletion and return assignment changes for caller persistence."""
 
 from enum import IntEnum
+from fastapi import HTTPException
 from utils.db.members import delete_membership, list_organization_members
-from utils.information.tasks import remove_user_assignments
 
 
 class Role(IntEnum):
@@ -32,6 +32,31 @@ async def require_member_roles(connection, org_id, user_ids, required_roles) -> 
     return result
 
 
+async def validate_member(connection, org_id, user_id, detail='Requested item is unavailable.'):
+    """Require current organization membership and return the user's role."""
+    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Member]))[user_id]
+    if not valid:
+        raise HTTPException(422, detail=detail)
+    return role
+
+
+async def validate_executive(connection, org_id, user_id):
+    """Require Executive or Leader authority and return the user's role."""
+    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Executive]))[user_id]
+    if not valid:
+        raise HTTPException(422, detail='Requested item is unavailable.' if role is None
+                            else 'Executive or Leader authority is required.')
+    return role
+
+
+async def validate_leader(connection, org_id, user_id):
+    """Require organization leadership and return the user's role."""
+    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Leader]))[user_id]
+    if not valid:
+        raise HTTPException(422, detail='Leader authority is required.')
+    return role
+
+
 def can_view(position, visibility):
     """Returns is a position can have a certain level of visibility."""
     return position is not None and (visibility == 'all' or position >= Role.Executive)
@@ -39,6 +64,9 @@ def can_view(position, visibility):
 
 async def remove_membership(connection, org_id, member_user_id):
     """Return all related snapshots after assignment removals and delete membership."""
+    # Prevent circular importation.
+    from utils.information.tasks import remove_user_assignments
+
     changes = await remove_user_assignments(connection, org_id, member_user_id, 'all')
     await delete_membership(connection, org_id, member_user_id)
     return changes

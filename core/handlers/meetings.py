@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from starlette.responses import Response
 from utils.verify.verify import parse_api_request, validate_id
-from utils.information import members as member_access
+from utils.information.members import can_view, validate_member, validate_executive
 from utils.db.organizations import lock_organization
 from utils.db.members import list_organization_members
 from utils.db.users import load_people
@@ -35,10 +35,7 @@ async def handle_list_meetings(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Get the caller's position (role) and check if the caller is a member of this org.
-        role, valid = (await member_access.require_member_roles(
-            connection, org_id, [user_id], [member_access.Role.Member]))[user_id]
-        if not valid:
-            raise HTTPException(422, detail='Requested item is unavailable.')
+        role = await validate_member(connection, org_id, user_id)
         
         # select only the keys needed to display on the main meeting screen.
         meeting_keys = ('meeting_id', 'meeting_title', 'meeting_time', 'meeting_visibility',
@@ -46,7 +43,7 @@ async def handle_list_meetings(request: Request):
         meetings = await load_organization_meetings(connection, org_id)
         # List of dict, each dict represent a meeting that the user's role can view.
         meetings = [{key: meeting[key] for key in meeting_keys}
-                    for meeting in meetings if member_access.can_view(role, meeting['meeting_visibility'])]
+                    for meeting in meetings if can_view(role, meeting['meeting_visibility'])]
     return dict(meetings=meetings)
 
 
@@ -60,15 +57,12 @@ async def handle_read_meeting(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Get the caller's position (role) and check if the caller is a member of this org.
-        role, valid = (await member_access.require_member_roles(
-            connection, org_id, [user_id], [member_access.Role.Member]))[user_id]
-        if not valid:
-            raise HTTPException(422, detail='Requested item is unavailable.')
+        role = await validate_member(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
         meeting = await require_meeting(connection, org_id, meeting_id)
         # Check visibility.
-        if not member_access.can_view(role, meeting['meeting_visibility']):
+        if not can_view(role, meeting['meeting_visibility']):
             raise HTTPException(422, detail='Requested item is unavailable.')
         
         # Keys for meeting details except for the summary-extracted items.
@@ -86,7 +80,7 @@ async def handle_read_meeting(request: Request):
                      'status', 'due_date', 'assignees')
         # Check visibility for all tasks.
         for task in linked_tasks:
-            if not member_access.can_view(role, task['task_visibility']):
+            if not can_view(role, task['task_visibility']):
                 continue
             item = {key: task[key] for key in task_keys}
             tasks.append(item)
@@ -114,11 +108,7 @@ async def handle_preview_meeting_visibility(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Get the caller's position (role) and check if the caller is an executive/leader of this org.
-        role, valid = (await member_access.require_member_roles(
-            connection, org_id, [user_id], [member_access.Role.Executive]))[user_id]
-        if not valid:
-            raise HTTPException(422, detail='Requested item is unavailable.' if role is None
-                                else 'Executive or Leader authority is required.')
+        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
         await require_meeting(connection, org_id, meeting_id)
@@ -165,11 +155,7 @@ async def handle_change_meeting_visibility(request: Request):
         # One change related to an org at a time.
         await lock_organization(connection, org_id)
         # Check that caller is an executive/leader of this org.
-        role, valid = (await member_access.require_member_roles(
-            connection, org_id, [user_id], [member_access.Role.Executive]))[user_id]
-        if not valid:
-            raise HTTPException(422, detail='Requested item is unavailable.' if role is None
-                                else 'Executive or Leader authority is required.')
+        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.        
         meeting = await require_meeting(connection, org_id, meeting_id)
@@ -178,7 +164,7 @@ async def handle_change_meeting_visibility(request: Request):
         changed = meeting['meeting_visibility'] != meeting_visibility
         # Keys for task full infos.
         task_keys = (
-            'task_name', 'status', 'task_visibility',
+            'task_id', 'task_name', 'status', 'task_visibility',
             'overview', 'due_date', 'to_dos', 'assignees',
         )
         if apply_to_linked_tasks:
@@ -200,7 +186,7 @@ async def handle_change_meeting_visibility(request: Request):
                 snapshot['task_visibility'] = meeting_visibility
                 snapshot['assignees'] = [user_id for user_id in task['assignees'] if user_id not in removed]
                 # Insert the new task history with caller as the editor
-                await insert_manual_snapshot(connection, task['task_id'], user_id, snapshot)
+                await insert_manual_snapshot(connection, user_id, snapshot)
                 # Any task reassignment is marked as a change
                 changed = True
 
@@ -224,11 +210,7 @@ async def handle_delete_meeting(request: Request):
         # One change related to an org at a time.
         await lock_organization(connection, org_id)
         # Check that caller is an executive/leader of this org.
-        role, valid = (await member_access.require_member_roles(
-            connection, org_id, [user_id], [member_access.Role.Executive]))[user_id]
-        if not valid:
-            raise HTTPException(422, detail='Requested item is unavailable.' if role is None
-                                else 'Executive or Leader authority is required.')
+        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
         await require_meeting(connection, org_id, meeting_id)
@@ -286,11 +268,7 @@ async def handle_generate_meeting_summary(request: Request):
             if meeting is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             # Check that caller is an executive/leader of the org the meeting belongs to.
-            role, valid = (await member_access.require_member_roles(
-                connection, meeting['org_id'], [user_id], [member_access.Role.Executive]))[user_id]
-            if not valid:
-                raise HTTPException(422, detail='Requested item is unavailable.' if role is None
-                                    else 'Executive or Leader authority is required.')            
+            await validate_executive(connection, meeting['org_id'], user_id)
             # Make sure the summary has not been processed and transcript is ready.
             # Processing a transcript with existing summary can cause duplicated tasks.
             if meeting['summary_status'] == 'ready':

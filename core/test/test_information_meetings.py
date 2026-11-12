@@ -102,7 +102,7 @@ async def test_meeting_visibility_change_matrix(meeting_changed,apply,task_chang
     assert len(endpoint.named('visibility_effects'))==int(apply and task_changed)
     assert len(endpoint.named('insert_manual_snapshot'))==int(apply and task_changed)
     if apply and task_changed:
-        assert endpoint.named('insert_manual_snapshot')==[(endpoint.db,21,7,changing(old)|{'task_visibility':'executives','assignees':[7]})]
+        assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, (changing(old)|{'task_visibility':'executives','assignees':[7]} | {'task_id': 21}))]
     assert old==before
 
 
@@ -155,6 +155,5 @@ async def test_reopening_meeting_visibility_also_reopens_restricted_tasks(route,
                                              task_visibility='all', removed_assignees=[])]
     else:
         assert status == 204
-        assert endpoint.named('insert_manual_snapshot') == [(endpoint.db, 21, 7,
-                                                            changing(old) | dict(task_visibility='all'))]
+        assert endpoint.named('insert_manual_snapshot') == [(endpoint.db, 7, (changing(old) | dict(task_visibility='all') | {'task_id': 21}))]
     assert endpoint.named('visibility_effects') == [(endpoint.db, 11, [7, 8], 'executives', 'all')]
