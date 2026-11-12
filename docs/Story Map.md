@@ -2,7 +2,7 @@
 
 **Status: v2, 2026-11-12, matches the Trello board.** Built from [Exhibit E-H](Exhibit%20E-H.md) (scope), [Exhibit E-I](Exhibit%20E-I.md) (technical proposal), and [Exhibit E-J](Exhibit%20E-J.md) (acceptance criteria, 73 features / 147 scenarios). Tier and sprint are the labels on the board's cards.
 
-**What changed since v1.** On Nov 10 the team replaced the Zoom webhook and queue pipeline with a manual summary pick (an Executive picks an ended Zoom session and Zoom's summary is saved) and cut several features. The cards were then reorganized: the 16 feature cards of v1 became 24 cards with plain names, and each card's criteria were cut to a single WHEN/THEN. Every v1 id is still traceable in [From v1 to v2](#7-from-v1-to-v2); what was dropped is in [Cut or deferred](#6-cut-or-deferred).
+**What changed since v1.** On Nov 10 the team replaced the Zoom webhook and queue pipeline with a manual summary pick (an Executive picks an ended Zoom session and Zoom's summary is saved) and cut several features. The cards were then reorganized: the 16 feature cards of v1 became 23 cards with plain names, and each card's criteria were cut to a single WHEN/THEN. Task and Meeting Visibility was then merged into Role-Based Visibility, because every code link on it was already on Role-Based Visibility. Every v1 id is still traceable in [From v1 to v2](#7-from-v1-to-v2); what was dropped is in [Cut or deferred](#6-cut-or-deferred).
 
 **Card names.** The card names in this document are the Trello card names, word for word, and must stay identical to them. Rename a card on the board and here together, or in neither place.
 
@@ -14,31 +14,31 @@ Per the assignment, this map **excludes UI** (no screens, buttons, navigation). 
 
 ## 1. The map at a glance
 
-The **backbone** is the journey of one meeting through the system, left to right. Features hang under the stage they serve; rows are release slices. Everything **above the MVP line is the contract** (21 features: 13 Skeletal Product and 8 MVP). The board has 24 cards in all (3 are Stretch Goals); each appears once.
+The **backbone** is the journey of one meeting through the system, left to right. Features hang under the stage they serve; rows are release slices. Everything **above the MVP line is the contract** (20 features: 12 Skeletal Product and 8 MVP). The board has 23 cards in all (3 are Stretch Goals); each appears once.
 
 | | 1 · Connect | 2 · Register | 3 · Capture | 4 · Digest | 5 · Govern | 6 · Track | 7 · Ask |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **User's goal** | "Link my Zoom" | "Tell the app which meeting is the club's" | "Pick the ended Zoom session and its summary is saved" | "Know what was decided and who owes what" | "Right people see the right things" | "See each task's current state and history" | "Ask what happened, get cited answers" |
-| **SKELETAL PRODUCT** (~6 wks) | **CRUD account** · **Zoom Authentication** · **Zoom Token Renewal** | **CRUD meeting** · **Meeting Registration** | **Get Zoom Summary** | **Summary Task and Detail Extraction** | **CRUD organization** · **CRUD people** · **Sign-In Check on Requests** · **Role-Based Visibility** · **Task and Meeting Visibility** | **CRUD task** | — |
+| **SKELETAL PRODUCT** (~6 wks) | **CRUD account** · **Zoom Authentication** · **Zoom Token Renewal** | **CRUD meeting** · **Meeting Registration** | **Get Zoom Summary** | **Summary Task and Detail Extraction** | **CRUD organization** · **CRUD people** · **Sign-In Check on Requests** · **Role-Based Visibility** | **CRUD task** | — |
 | **MVP** (end of term) | — | — | — | — | **Change Meeting Visibility** · **Change Task Visibility** · **Assign People to Tasks** | **Track Task History** | **Agent Loop** · **RAG** · **Chunk Embedding** · **Cited Chunk Reference** |
 | ━━ **MVP LINE** ━━ |  |  |  |  |  |  |  |
 | **STRETCH GOALS** | — | — | — | — | **Change Membership** · **Remove Member and Leave** | — | **Context Compression** |
 
 ### Dependency order (why the Skeletal Product is these cards)
 
-`Sign-In Check on Requests + Role-Based Visibility + Zoom Authentication (with Zoom Token Renewal) → Meeting Registration → Get Zoom Summary → Summary Task and Detail Extraction` — one real meeting flows from a connected Zoom account to a registered meeting, a saved Zoom summary, and a created summary with tasks, all behind role checks. Task and Meeting Visibility extends Role-Based Visibility, and the five CRUD cards cover the accounts, organizations, people, meetings and tasks these steps create and read. That is the walking skeleton; every MVP card extends it.
+`Sign-In Check on Requests + Role-Based Visibility + Zoom Authentication (with Zoom Token Renewal) → Meeting Registration → Get Zoom Summary → Summary Task and Detail Extraction` — one real meeting flows from a connected Zoom account to a registered meeting, a saved Zoom summary, and a created summary with tasks, all behind role checks. The five CRUD cards cover the accounts, organizations, people, meetings and tasks these steps create and read. That is the walking skeleton; every MVP card extends it.
 
 ### Sprints (from the card labels on the board)
 
 | Sprint | Dates (board labels) | Cards |
 | --- | --- | --- |
-| Sprint 1 | Oct 9 – Oct 22 | Zoom Authentication, Zoom Token Renewal, Sign-In Check on Requests, Meeting Registration, Role-Based Visibility, Task and Meeting Visibility |
+| Sprint 1 | Oct 9 – Oct 22 | Zoom Authentication, Zoom Token Renewal, Sign-In Check on Requests, Meeting Registration, Role-Based Visibility |
 | Sprint 2 | Oct 23 – Nov 5 | CRUD task, CRUD meeting, CRUD organization, CRUD people, CRUD account |
 | Sprint 3 | Nov 6 – Nov 18 | Summary Task and Detail Extraction, Agent Loop, Get Zoom Summary |
 | Sprint 4 | Nov 19 – Nov 30 | Chunk Embedding, Change Meeting Visibility, Change Task Visibility, Assign People to Tasks |
 | Sprint 5 | Dec 1 – Dec 9 | RAG, Cited Chunk Reference, Context Compression, Track Task History, Change Membership, Remove Member and Leave |
 
-Ben holds 15 cards and Jack 9; both hold Skeletal Product cards.
+Ben holds 14 cards and Jack 9; both hold Skeletal Product cards.
 
 ---
 
@@ -313,9 +313,9 @@ _Simplified Nov 10: a fixed recent-history limit replaces token budgeting and ol
 
 **Acceptance criteria**
 - **WHEN:** a member lists or opens meetings and tasks in an organization.
-- **THEN:** they see only what their current role allows (Executives and the Leader both kinds, Members only everyone-visible ones, outsiders nothing), a change shows on the very next read, and a hidden record looks the same as one that does not exist.
+- **THEN:** they see only what their current role allows (Executives and the Leader both kinds, Members only everyone-visible ones, outsiders nothing), a task and the meeting it came from each follow their own visibility (a Member can read an everyone-visible task from an executives-only meeting, but not the meeting), a change shows on the very next read, and a hidden record looks the same as one that does not exist.
 
-**Notes:** Test matrix: access is exercised across requester (non-member, ordinary, executive, leader, executive-elsewhere-only, leader-elsewhere-only) × record type × visibility × operation (E-J Amendments §7). Department labels, listed meeting people and roles in other organizations grant nothing. Moved: a task and its meeting having different visibility (F17, F77-S02) is on Task and Meeting Visibility; the founder becomes Leader (F11-S01) is on CRUD organization; two members cannot read each other's conversations (F87-S02) is on Agent Loop.
+**Notes:** Merged on Nov 12 with the former Task and Meeting Visibility card (F17-S01, F77-S02); the chunk reads named in its old criteria are not built (no chunks exist yet). Test matrix: access is exercised across requester (non-member, ordinary, executive, leader, executive-elsewhere-only, leader-elsewhere-only) × record type × visibility × operation (E-J Amendments §7). Department labels, listed meeting people and roles in other organizations grant nothing. Moved: the founder becomes Leader (F11-S01) is on CRUD organization; two members cannot read each other's conversations (F87-S02) is on Agent Loop.
 
 **Implementation steps**
 1. Schema fields: `meeting.visibility`, `task.visibility` (independent), `membership.role`, organization leader.
@@ -326,21 +326,6 @@ _Simplified Nov 10: a fixed recent-history limit replaces token budgeting and ol
 6. Role-matrix tests: executive / ordinary / outsider / executive-elsewhere × both visibilities × meeting vs task.
 
 **E-J:** F11, F16, F17 · amendments: F76, F77, F87 · scoping feature: `rbac_access_filtering`
-
----
-
-#### Task and Meeting Visibility
-**Labels:** Skeletal Product · Sprint 1 (Oct 9–Oct 22) · Ben
-
-**Previously:** SM-06
-
-**Acceptance criteria**
-- **WHEN:** a task and the meeting it came from have different visibility.
-- **THEN:** each follows its own: a Member can read an everyone-visible task from an executives-only meeting (not the meeting), and an everyone-visible meeting without its executives-only tasks.
-
-**Notes:** Split from Role-Based Visibility (F17-S01, F77-S02). Chunk reads named in the old criteria are not built (no chunks exist yet).
-
-**E-J:** F17 · amendments: F77 · scoping feature: `rbac_access_filtering`
 
 ---
 
@@ -502,7 +487,7 @@ _Rewritten Nov 10: an Executive picks the ended session by hand, replacing the w
 | F11 | SM-06 | CRUD organization (F11-S01; Role-Based Visibility's trace line also lists F11) |
 | F12 | SM-09 | CRUD people (Leader-only role change; Change Meeting Visibility's trace line also lists F12) |
 | F13, F14, F15 | SM-16 | F13: Change Membership; F14, F15: Remove Member and Leave |
-| F16, F17 | SM-06 | F16: Role-Based Visibility; F17: Task and Meeting Visibility (Role-Based Visibility's trace line also lists F17) |
+| F16, F17 | SM-06 | Role-Based Visibility (F17, a task and its meeting having different visibility, is merged in from the former Task and Meeting Visibility card) |
 | F18, F19, F20, F21 | SM-09 | F18: Change Meeting Visibility (meeting) and Change Task Visibility (task); F19: Assign People to Tasks; F20: Change Task Visibility; F21: CRUD people (demotion cleanup; Change Meeting Visibility's trace line also lists F21) |
 | F22 | SM-16 | Remove Member and Leave |
 | F23, F24 | SM-03 | cut (SM-03) |
@@ -526,7 +511,7 @@ _Rewritten Nov 10: an Executive picks the ended session by hand, replacing the w
 | F72 *(scope boundaries — not a feature)* | all cards | all cards |
 | F73 | SM-04 (S01), SM-13 (S02–S09) | cut (queued agent worker dropped: chat runs in the request service, see Agent Loop and RAG) |
 
-**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Each card's E-J line above lists the amendment features it carries (for example F92 on Meeting Registration, F77 on Task and Meeting Visibility, F81 on Track Task History, F87 on Sign-In Check on Requests); amendment scenarios on cut cards (F24, F26, F78, F80) have no card. Its §9 maps each new feature to a v1 card; use [From v1 to v2](#7-from-v1-to-v2) to find the current card. User decisions of October 13, 2026 resolve O-1/O-2: new tasks inherit their creating meeting's audience; processing reports are available to people with current meeting access, while processing errors/source-error and failed-assignment diagnostic details are registrant-only subject to current access (D-4/D-5, F86-S01–S05). New registrations default to Everyone, with audience chosen during registration (D-6). Later task/meeting audiences remain independent. Product acceptance still requires the applicable technical and usability evidence.
+**E-J v2 Amendments.** [Exhibit E-J Amendments](Exhibit%20E-J%20Amendments.md) adds F74–F92 and amends some existing scenarios; E-J's own F-numbers are unchanged. Each card's E-J line above lists the amendment features it carries (for example F92 on Meeting Registration, F77 on Role-Based Visibility, F81 on Track Task History, F87 on Sign-In Check on Requests); amendment scenarios on cut cards (F24, F26, F78, F80) have no card. Its §9 maps each new feature to a v1 card; use [From v1 to v2](#7-from-v1-to-v2) to find the current card. User decisions of October 13, 2026 resolve O-1/O-2: new tasks inherit their creating meeting's audience; processing reports are available to people with current meeting access, while processing errors/source-error and failed-assignment diagnostic details are registrant-only subject to current access (D-4/D-5, F86-S01–S05). New registrations default to Everyone, with audience chosen during registration (D-6). Later task/meeting audiences remain independent. Product acceptance still requires the applicable technical and usability evidence.
 
 ---
 
@@ -536,7 +521,7 @@ All UI/UX (screens, navigation, chat presentation, mobile streaming); Google Cal
 
 ## 5. Merge-risk notes (assignment: features sharing the same code are merged and counted once)
 
-**Merged on the board.** Under the course rule, the five CRUD cards each hold what were separate create, view, modify and delete cards for one area: CRUD task (4 cards), CRUD meeting (4), CRUD organization (3), CRUD people (4) and CRUD account (4), 19 cards in all, now archived. Each CRUD card is one feature with one WHEN/THEN. Two of the old per-operation cards sit on their own cards instead: modify meeting is Change Meeting Visibility, and connect Zoom is Zoom Authentication.
+**Merged on the board.** Under the course rule, the five CRUD cards each hold what were separate create, view, modify and delete cards for one area: CRUD task (4 cards), CRUD meeting (4), CRUD organization (3), CRUD people (4) and CRUD account (4), 19 cards in all, now archived. Each CRUD card is one feature with one WHEN/THEN. Two of the old per-operation cards sit on their own cards instead: modify meeting is Change Meeting Visibility, and connect Zoom is Zoom Authentication. Task and Meeting Visibility was merged into Role-Based Visibility on Nov 12 because all three of its code links were already on Role-Based Visibility; its card is archived.
 
 **Split, not merged.** Chunk Embedding, RAG and Cited Chunk Reference were split from one combined card because their triggers differ (embedding a chunk, answering a question, following a citation). They are different code paths (storing vectors, grounding an answer, opening a chunk under task rules); keep them separate in the repo so they are not judged duplicates.
 
@@ -546,7 +531,6 @@ All UI/UX (screens, navigation, chat presentation, mobile streaming); Google Cal
 - CRUD people with Remove Member and Leave (7 shared links) and with Change Membership (3).
 - CRUD task with Change Task Visibility (4) and Assign People to Tasks (3); Change Task Visibility and Assign People to Tasks share 2.
 - CRUD meeting with Summary Task and Detail Extraction (6), Meeting Registration (5), Get Zoom Summary (5) and Change Meeting Visibility (5).
-- Role-Based Visibility and Task and Meeting Visibility share 3 links (all of Task and Meeting Visibility's).
 - Assign People to Tasks and Track Task History: their steps name one shared assignment-eligibility validator (v1 SM-09 and SM-10). Keep it a small shared function; each card's own logic (assignment changes vs. history entries) must be substantial.
 
 ---
@@ -585,7 +569,7 @@ Parts of v1 cards that stayed on the board but are not on it any more, or are no
 | SM-03 | Zoom notice intake | Skeletal Product | cut |
 | SM-04 | Transcript download & duplicate-safe storage | Skeletal Product | Get Zoom Summary (manual pick); the rest cut |
 | SM-05 | Structured summary & task chunks | Skeletal Product | Summary Task and Detail Extraction; the remainder cut |
-| SM-06 | Role-based visibility | Skeletal Product | Role-Based Visibility, Task and Meeting Visibility (split); CRUD organization |
+| SM-06 | Role-based visibility | Skeletal Product | Role-Based Visibility (merged with the former Task and Meeting Visibility); CRUD organization |
 | SM-07 | Resilient processing & recovery | MVP | cut |
 | SM-08 | Cross-meeting task matching | MVP | cut |
 | SM-09 | Executive controls & assignment rules | MVP | Change Meeting Visibility, Change Task Visibility, Assign People to Tasks (split); CRUD people (role change) |
