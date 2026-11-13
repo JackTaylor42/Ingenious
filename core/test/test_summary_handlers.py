@@ -75,6 +75,7 @@ async def test_unavailable_ready_transcript_marks_only_transcript_error(mode, tm
         monkeypatch.setattr(Path, 'open', opened)
     await endpoint.failure()
     assert endpoint.statuses('set_zoom_transcript_status') == ['error']
+    assert endpoint.named('set_zoom_transcript_status')[0][0][1:] == (31, 'error')
     assert not endpoint.statuses() and not endpoint.named('run_summary_agent')
     assert 'commit' in endpoint.db.events and not endpoint.named('insert_task')
 

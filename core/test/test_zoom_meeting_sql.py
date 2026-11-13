@@ -9,7 +9,7 @@ CALLS=[
     pytest.param('load_meeting_row',(31,),marks=pytest.mark.zoom(9)),
     pytest.param('insert_zoom_meeting',(11,7,'User title','all',98765432101,None,NOW,'https://example.invalid/fresh'),marks=pytest.mark.zoom(9)),
     pytest.param('associate_zoom_meeting_session',(11,31,'actual',NOW),marks=pytest.mark.zoom(11)),
-    pytest.param('set_zoom_transcript_status',([31],'ready'),marks=pytest.mark.zoom(12)),
+    pytest.param('set_zoom_transcript_status',(31,'ready'),marks=pytest.mark.zoom(12)),
 ]
 
 
@@ -39,11 +39,12 @@ async def test_load_zoom_meeting_uses_internal_id_and_returns_native_row(row):
 
 @pytest.mark.zoom(12)
 @pytest.mark.parametrize('status',['ready','error'])
-@pytest.mark.parametrize('count',[0,1,2])
+@pytest.mark.parametrize('count',[0,1])
 async def test_status_update_returns_affected_count_without_committing(status,count):
     call=function(load('utils.db.meetings'),'set_zoom_transcript_status');db=database();db.rowcount=count
-    assert await call(db,[31,32],status)==count
-    assert len(db.calls)==1
+    assert await call(db,31,status)==count
+    assert len(db.calls)==1 and db.calls[0][1]==(status,31)
+    assert 'WHERE meeting_id = %s' in db.calls[0][0]
     assert not {'commit','lease_enter','transaction_enter'} & set(db.events)
 
 

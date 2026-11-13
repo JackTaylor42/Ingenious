@@ -122,16 +122,16 @@ async def test_native_competing_meetings_cannot_both_claim_same_session(postgres
 
 
 @pytest.mark.zoom(12)
-async def test_native_status_update_changes_only_selected_ids_and_rolls_back(postgres):
+async def test_native_status_update_changes_only_selected_id_and_rolls_back(postgres):
     call=function(load('utils.db.meetings'),'set_zoom_transcript_status')
     p=postgres;org=await create_organization(p)
     selected=await add_meeting(p,org);untouched=await add_meeting(p,org)
     async with p.pool.connection() as c:
-        assert await call(c,[selected],'ready')==1
-        assert await call(c,[-1],'error')==0
+        assert await call(c,selected,'ready')==1
+        assert await call(c,-1,'error')==0
         with pytest.raises(RuntimeError):
             async with c.transaction():
-                assert await call(c,[selected],'error')==1
+                assert await call(c,selected,'error')==1
                 raise RuntimeError('synthetic rollback')
         rows=await (await c.execute('SELECT meeting_id,transcript_status,summary_status FROM meetings WHERE org_id=%s ORDER BY meeting_id',(org,))).fetchall()
         assert rows==[{'meeting_id':selected,'transcript_status':'ready','summary_status':'pending'},

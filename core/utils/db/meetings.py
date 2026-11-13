@@ -140,15 +140,15 @@ async def associate_zoom_meeting_session(connection, org_id, meeting_id, uuid, s
     return cursor.rowcount
 
 
-async def set_zoom_transcript_status(connection, meeting_ids, status):
+async def set_zoom_transcript_status(connection, meeting_id, status):
     """Update the status of a meeting's transcript."""
     cursor = await connection.execute(
         """
         UPDATE meetings
         SET transcript_status = %s
-        WHERE meeting_id = ANY(%s::integer[])
+        WHERE meeting_id = %s
         """,
-        (status, meeting_ids),
+        (status, meeting_id),
     )
     return cursor.rowcount
 

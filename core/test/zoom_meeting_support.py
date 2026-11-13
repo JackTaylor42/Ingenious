@@ -42,8 +42,9 @@ class Endpoint:
             assert 'associate' in self.events and 'commit' in self.events[self.events.index('associate')+1:]
             self.events.append('summary')
             return {'meeting_uuid':'actual','summary_content':'# Original\nZoom summary text\n'}
-        async def status(*args,**kwargs):
-            self.events.append('status:'+str(args[-1]))
+        async def status(connection,meeting_id,status):
+            assert meeting_id==31
+            self.events.append('status:'+status)
             return 1
         self.dependencies={
             'validate_api_request':AsyncMock(side_effect=parse),

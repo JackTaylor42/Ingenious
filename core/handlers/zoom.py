@@ -228,7 +228,7 @@ async def handle_zoom_meeting_transcript(request: Request):
         await shield_operation(save_zoom_transcript, directory, meeting_id, content)
         # Claim readiness only after the complete source file is available.
         async with pool.connection() as connection:
-            if await set_zoom_transcript_status(connection, [meeting_id], 'ready') != 1:
+            if await set_zoom_transcript_status(connection, meeting_id, 'ready') != 1:
                 raise HTTPException(500, detail='Internal server error.')
         return Response(status_code=204)
     except Exception:

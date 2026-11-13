@@ -281,7 +281,7 @@ async def handle_generate_meeting_summary(request: Request):
         except (OSError, UnicodeError):
             async with pool.connection() as connection:
                 # A return that is not 1 indicates a DB error.
-                if await set_zoom_transcript_status(connection, [meeting_id], 'error') != 1:
+                if await set_zoom_transcript_status(connection, meeting_id, 'error') != 1:
                     raise HTTPException(500, detail='Internal server error.') from None
             raise HTTPException(500, detail='Meeting transcript is unavailable.') from None
 
