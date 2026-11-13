@@ -32,39 +32,49 @@ struct OverviewSheet: View {
 
 /// REQUIRES: AppModel in the environment; task exists and the user can edit it (Executive or Leader).
 /// MODIFIES: Server task to-dos via model.changeTask(task.id, "to-dos", ...); model task lists, meetings.
-/// EFFECTS: Form listing the to-dos with delete, reorder and add. Save is enabled when the list differs from
-/// task.toDos; the sheet dismisses on success, else shows the error.
+/// EFFECTS: Form listing the to-dos as text fields to edit in place, with delete (swipe, or Edit), reorder
+/// (Edit) and add. Save is enabled when the list without blank entries differs from task.toDos; it sends
+/// that list, and the sheet dismisses on success, else shows the error.
 struct ToDosSheet: View {
     @Environment(AppModel.self) private var model
     let task: TaskItem
-    @State private var toDos: [String]
+    // Each row keeps its own id so editing, deleting or repeating a text never changes which row it is.
+    @State private var toDos: [(id: UUID, text: String)]
     @State private var newToDo = ""
     @State private var failure: String?
 
     /// REQUIRES: Nothing.
     /// MODIFIES: Nothing.
-    /// EFFECTS: Stores task and starts the to-do list with task.toDos.
+    /// EFFECTS: Stores task and starts the to-do list with task.toDos, one new row id per entry.
     init(task: TaskItem) {
         self.task = task
-        _toDos = State(initialValue: task.toDos)
+        _toDos = State(initialValue: task.toDos.map { (UUID(), $0) })
     }
 
     var body: some View {
-        EditSheet(title: "To-dos", canSubmit: toDos != task.toDos, failure: failure) {
-            failure = await model.changeTask(task.id, "to-dos", ["to_dos": toDos])?.detail
+        let submitted = toDos.map(\.text).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        EditSheet(title: "To-dos", canSubmit: submitted != task.toDos, failure: failure) {
+            failure = await model.changeTask(task.id, "to-dos", ["to_dos": submitted])?.detail
             return failure == nil
         } content: {
-            Section(task.name) {
-                ForEach(toDos, id: \.self) { Text($0) }
+            Section {
+                ForEach($toDos, id: \.id) { $toDo in TextField("To-do", text: $toDo.text) }
                     .onDelete { toDos.remove(atOffsets: $0) }
                     .onMove { toDos.move(fromOffsets: $0, toOffset: $1) }
                 HStack {
                     TextField("Add a to-do", text: $newToDo)
                     Button("Add") {
-                        toDos.append(newToDo)
+                        toDos.append((UUID(), newToDo))
                         newToDo = ""
                     }
                     .disabled(newToDo.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } header: {
+                // Rows move only in edit mode, which also shows their delete buttons; swiping a row deletes it too.
+                HStack {
+                    Text(task.name)
+                    Spacer()
+                    EditButton()
                 }
             }
         }
