@@ -61,7 +61,7 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
 
 async def stored(p, meeting):
     async with p.pool.connection() as connection:
-        row = await load('utils.db.meetings').load_zoom_meeting(connection, meeting)
+        row = await load('utils.db.meetings').load_meeting_row(connection, meeting)
         tasks = await (await connection.execute(
             'SELECT tasks.task_id,tasks.org_id,history.* FROM tasks JOIN tasks_history AS history '
             'ON history.task_id=tasks.task_id WHERE history.meeting_id=%s ORDER BY tasks.task_id',
@@ -119,7 +119,7 @@ async def test_native_failure_rolls_back_all_tasks_then_retry_creates_once(
         return await original_status(connection, meeting_id, value)
     with monkeypatch.context() as patch:
         if failure == 'second-history':
-            patch_dependency(patch, w.module, 'insert_meeting_snapshot', insert)
+            patch_dependency(patch, task_module, 'insert_meeting_snapshot', insert)
         elif failure == 'ready-status':
             patch_dependency(patch, w.module, 'set_meeting_summary_status', status)
         else:
@@ -189,10 +189,10 @@ async def test_native_read_keeps_stored_names_but_returns_latest_task_assignment
         await connection.execute("UPDATE users SET first_name='renamed' WHERE user_id=ANY(%s)", ([w.member, p.user],))
         value = {key: task[key] for key in ('task_name', 'status', 'task_visibility', 'overview', 'due_date', 'to_dos', 'assignees')}
         value.update(task_name='Latest task', assignees=[p.user], status='complete')
-        await load('utils.db.tasks').insert_manual_snapshot(connection, p.user, (value | {'task_id': task['task_id']}))
+        await load('utils.db.tasks').insert_manual_snapshot(connection, task['task_id'], p.user, value)
     async def forbidden(*args, **kwargs):
         raise AssertionError('Meeting read performed a separate person lookup')
-    patch_dependency(monkeypatch, w.module, 'load_people', forbidden, required=False)
+    patch_dependency(monkeypatch, w.module, 'load_users', forbidden, required=False)
     status, detail = await w.call('meetings/read', {'org_id': w.org, 'meeting_id': w.meeting})
     assert status == 200
     assert detail['people_mentioned'] == final['people_mentioned']

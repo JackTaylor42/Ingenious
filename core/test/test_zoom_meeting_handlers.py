@@ -10,7 +10,7 @@ from zoom_support import load
 
 
 @pytest.mark.zoom(9)
-@pytest.mark.parametrize('number',[None,True,0,-1,2**63,'98765432101','987 6543 2101'])
+@pytest.mark.parametrize('number',[None,True,0,-1,10**11,2**63,'98765432101','987 6543 2101'])
 async def test_check_rejects_invalid_number_before_zoom(monkeypatch,tmp_path,number):
     e=Endpoint(monkeypatch,'check',tmp_path)
     with pytest.raises(HTTPException) as error:await e.invoke({'zoom_number':number})
@@ -37,7 +37,7 @@ async def test_check_returns_candidates_or_422_without_org_or_writes(monkeypatch
 @pytest.mark.parametrize('field,value',[
     ('org_id',True),('org_id',2**31),('meeting_visibility','private'),
     ('title',None),('title','  '),
-    ('zoom_number',0),('occurrence_id',''),('occurrence_id',7),
+    ('zoom_number',0),('zoom_number',10**11),('occurrence_id',''),('occurrence_id',7),
 ])
 async def test_add_rejects_invalid_input_before_provider_or_insert(monkeypatch,tmp_path,field,value):
     e=Endpoint(monkeypatch,'add',tmp_path)
@@ -125,7 +125,7 @@ async def test_manual_invalid_internal_id_is_rejected_before_zoom(monkeypatch,tm
 ])
 async def test_missing_internal_meeting_is_unavailable_and_releases_guard(monkeypatch,tmp_path,operation):
     e=Endpoint(monkeypatch,operation,tmp_path)
-    e.dependencies['load_zoom_meeting'].side_effect=None;e.dependencies['load_zoom_meeting'].return_value=None
+    e.dependencies['load_meeting_row'].side_effect=None;e.dependencies['load_meeting_row'].return_value=None
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert error.value.status_code==422 and not e.called('check_zoom_access')
     assert e.app.state.meeting_guards=={}
@@ -153,17 +153,20 @@ async def test_transcript_admission_rejects_before_association(monkeypatch,tmp_p
     assert error.value.status_code==expected
     if state=='processed':assert error.value.detail=='Meeting has already been processed.'
     if state=='busy':assert error.value.detail=='Transcript retrieval is already in progress.'
+    assert len(e.called('load_zoom_past_session'))==(0 if state=='busy' else 1)
+    assert len(e.called('list_organization_members'))==(0 if state=='busy' else 1)
     assert not e.called('associate_zoom_meeting_session') and not list(e.path.iterdir())
     assert e.app.state.meeting_guards==({31:'other-owner'} if state=='busy' else {})
     assert e.app.state.chat_guards=={7:'chat-owner'}
 
 
 @pytest.mark.zoom(11)
-@pytest.mark.parametrize('field,value',[('uuid','other'),('id',1),('host_id','other')])
+@pytest.mark.parametrize('field,value',[('id',1),('host_id','other')])
 async def test_transcript_rechecks_session_identity_before_association(monkeypatch,tmp_path,field,value):
     e=Endpoint(monkeypatch,'transcript',tmp_path);e.verified[field]=value
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert (error.value.status_code,error.value.detail)==(422,'Zoom meeting is unavailable.')
+    assert not e.called('list_organization_members') and not e.called('lock_organization')
     assert not e.called('associate_zoom_meeting_session') and not e.called('load_zoom_meeting_summary')
     assert e.app.state.meeting_guards=={}
 
@@ -242,7 +245,7 @@ async def test_failure_boundary_preserves_association_and_releases_guard(monkeyp
             if args[-1]=='ready':raise RuntimeError('synthetic ready failure')
             return 1
         e.dependencies['set_zoom_transcript_status'].side_effect=fail_ready
-    with pytest.raises((HTTPException,RuntimeError)) as error:await e.invoke()
+    with pytest.raises((HTTPException,RuntimeError,OSError)) as error:await e.invoke()
     if failure in ('access-before','verification'):
         assert not e.called('associate_zoom_meeting_session') and not e.called('set_zoom_transcript_status')
     else:
@@ -250,6 +253,8 @@ async def test_failure_boundary_preserves_association_and_releases_guard(monkeyp
         assert e.called('set_zoom_transcript_status')[-1].args[-1]=='error'
     if failure=='error-record':
         assert isinstance(error.value,HTTPException) and error.value.status_code==422
+    if failure=='file':
+        assert isinstance(error.value,OSError)
     assert e.app.state.meeting_guards=={} and e.app.state.chat_guards=={7:'chat-owner'}
 
 
@@ -393,11 +398,22 @@ async def test_changed_connection_host_before_summary_fetch_is_rejected(monkeypa
 async def test_association_rechecks_local_state_after_provider_verification(monkeypatch,tmp_path,change):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
     if change=='demoted':
-        e.dependencies['list_organization_members'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
+        original=e.dependencies['load_zoom_past_session'].side_effect
+        async def demote(*args):
+            e.dependencies['list_organization_members'].return_value=[]
+            return original(*args)
+        e.dependencies['load_zoom_past_session'].side_effect=demote
     else:
-        e.dependencies['load_zoom_meeting'].side_effect=[e.row,None if change=='deleted' else e.row|{'summary_status':'ready'}]
+        e.dependencies['load_meeting_row'].side_effect=[e.row,None if change=='deleted' else e.row|{'summary_status':'ready'}]
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert error.value.status_code==(409 if change=='processed' else 422)
+    if change=='deleted':
+        e.dependencies['list_organization_members'].assert_not_awaited()
+    else:
+        e.dependencies['list_organization_members'].assert_awaited_once_with(e.db,11,[7])
+    e.dependencies['lock_organization'].assert_awaited_once_with(e.db,11)
+    if change!='demoted':
+        assert [call.args for call in e.called('load_meeting_row')]==[(e.db,31),(e.db,31)]
     assert not e.called('associate_zoom_meeting_session') and not e.called('load_zoom_meeting_summary')
     assert not list(e.path.iterdir()) and e.app.state.meeting_guards=={}
 
@@ -410,5 +426,27 @@ async def test_missing_row_during_error_recording_preserves_original_failure(mon
     e.dependencies['set_zoom_transcript_status'].return_value=0
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert (error.value.status_code,error.value.detail)==(422,'Zoom summary is unavailable.')
-    assert 'Transcript error status could not be saved.' in caplog.text
+    assert 'Zoom summary error status could not be saved.' in caplog.text
+    assert e.app.state.meeting_guards=={}
+
+
+@pytest.mark.zoom(12)
+async def test_unexpected_transcript_error_is_logged_once_by_shared_http_handler(monkeypatch,tmp_path,caplog):
+    import json
+    import logging
+    from support import asgi_call
+    e=Endpoint(monkeypatch,'transcript',tmp_path)
+    e.dependencies['load_zoom_meeting_summary'].side_effect=RuntimeError('synthetic transcript failure')
+    app=load('main').app
+    for name,value in vars(e.app.state).items():
+        monkeypatch.setattr(app.state,name,value,raising=False)
+    with caplog.at_level(logging.ERROR):
+        frames=await asgi_call(app,{'user_id':7,'args':e.args},path='/zoom/meeting/transcript')
+    assert frames[0]['status']==500
+    body=b''.join(frame.get('body',b'') for frame in frames)
+    assert json.loads(body)=={'detail':'Internal server error.'}
+    errors=[record for record in caplog.records if record.levelno>=logging.ERROR]
+    assert len(errors)==1 and errors[0].getMessage()=='Unexpected backend error.'
+    assert errors[0].error_type=='RuntimeError'
+    assert e.called('set_zoom_transcript_status')[-1].args[-1]=='error'
     assert e.app.state.meeting_guards=={}

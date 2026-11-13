@@ -20,8 +20,8 @@ async def test_native_generated_history_uses_meeting_source_complete_state_and_d
     insert = function(tasks, 'insert_meeting_snapshot')
     value = changing(snapshot(due_date=date(2026, 11, 9), to_dos=['Second', 'First'], assignees=[p.user]))
     async with p.pool.connection() as connection:
-        task = await tasks.insert_task(connection, org)
-        history_id = await insert(connection, task, meeting, value)
+        task = await tasks.insert_task(connection, org, True, meeting, value)
+        history_id = (await tasks.load_task_detail(connection, task))['task_history_id']
         stored = await (await connection.execute('SELECT * FROM tasks_history WHERE task_history_id=%s',
                                                 (history_id,))).fetchone()
         assert stored['meeting_id'] == meeting and stored['editor'] is None
@@ -48,18 +48,17 @@ async def test_native_status_updates_only_selected_row_and_rolls_back_with_task_
     task = None
     with pytest.raises(Rollback):
         async with p.pool.connection() as connection:
-            task = await load('utils.db.tasks').insert_task(connection, org)
-            await insert(connection, task, first, changing(snapshot()))
+            task = await load('utils.db.tasks').insert_task(connection, org, True, first, changing(snapshot()))
             assert await status(connection, first, 'ready') == 1
             raise Rollback()
     async with p.pool.connection() as connection:
-        assert (await meetings.load_zoom_meeting(connection, first))['summary_status'] == 'pending'
+        assert (await meetings.load_meeting_row(connection, first))['summary_status'] == 'pending'
         assert await (await connection.execute('SELECT task_id FROM tasks WHERE task_id=%s', (task,))).fetchone() is None
         assert await status(connection, first, 'error') == 1
         assert await status(connection, -1, 'ready') == 0
     async with p.pool.connection() as connection:
-        assert (await meetings.load_zoom_meeting(connection, first))['summary_status'] == 'error'
-        assert (await meetings.load_zoom_meeting(connection, other))['summary_status'] == 'pending'
+        assert (await meetings.load_meeting_row(connection, first))['summary_status'] == 'error'
+        assert (await meetings.load_meeting_row(connection, other))['summary_status'] == 'pending'
 
 
 @pytest.mark.zoom(17)
@@ -73,13 +72,12 @@ async def test_native_current_assignee_projection_keeps_ids_order_names_and_dele
     async with p.pool.connection() as connection:
         await connection.execute("UPDATE users SET first_name='z' WHERE user_id=%s", (p.user,))
         await connection.execute("UPDATE users SET first_name='a' WHERE user_id=%s", (other,))
-        task = await tasks.insert_task(connection, org)
-        await tasks.insert_meeting_snapshot(connection, task, meeting,
-                                            changing(snapshot(assignees=[p.user, deleted, other, other])))
+        task = await tasks.insert_task(connection, org, True, meeting,
+                                       changing(snapshot(assignees=[p.user, deleted, other, other])))
         await connection.execute('DELETE FROM users WHERE user_id=%s', (deleted,))
         current = (await tasks.load_meeting_related_tasks(connection, meeting))[0]
         assert [person['user_id'] for person in current['assignees']] == [other, p.user, deleted]
         assert current['assignees'][-1] == dict(user_id=deleted, user_name=None, first_name=None, last_name=None)
         await connection.execute("UPDATE users SET first_name='renamed' WHERE user_id=%s", (other,))
-        await tasks.insert_manual_snapshot(connection, p.user, (changing(snapshot(assignees=[])) | {'task_id': task}))
+        await tasks.insert_manual_snapshot(connection, task, p.user, changing(snapshot(assignees=[])))
         assert (await tasks.load_meeting_related_tasks(connection, meeting))[0]['assignees'] == []

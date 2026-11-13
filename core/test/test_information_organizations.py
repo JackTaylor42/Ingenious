@@ -52,7 +52,7 @@ async def test_register_normalization_and_atomic_leader_membership(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/register'))
     assert await endpoint.invoke({'org_name':'  New CLUB  '})==(201,{'org_id':11,'org_name':'new club'})
     assert endpoint.named('insert_organization')[0][1:3]==('new club',7)
-    assert not endpoint.named('insert_membership')
+    assert not endpoint.named('insert_member')
     assert endpoint.db.committed and endpoint.db.released
 
 
@@ -60,13 +60,13 @@ async def test_register_normalization_and_atomic_leader_membership(monkeypatch):
 async def test_register_blank_name(name,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/register'))
     status,body=await endpoint.invoke({'org_name':name})
-    assert status==422 and set(body)=={'detail'} and endpoint.names()==['parse_api_request']
+    assert status==422 and set(body)=={'detail'} and endpoint.names()==['validate_api_request']
 
 
 async def test_register_duplicate_name_is_409(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/register'));endpoint.errors['insert_organization']=UniqueViolation('synthetic duplicate')
     status,body=await endpoint.invoke()
-    assert status==409 and set(body)=={'detail'} and not endpoint.named('insert_membership')
+    assert status==409 and set(body)=={'detail'} and not endpoint.named('insert_member')
     assert 'rollback' in endpoint.db.events
 
 

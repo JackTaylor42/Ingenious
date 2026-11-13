@@ -38,8 +38,19 @@ async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_
     return await cursor.fetchall()
 
 
-async def load_task(connection, org_id, task_id):
-    """Return a task's full latest snapshot within its organization, or None."""
+async def load_task_row(connection, task_id):
+    """Return the task's stored identity and organization, or None."""
+    cursor = await connection.execute(
+        """
+        SELECT * FROM tasks WHERE task_id = %s
+        """,
+        (task_id,),
+    )
+    return await cursor.fetchone()
+
+
+async def load_task_detail(connection, task_id):
+    """Return the latest snapshot with its task ID and organization, or None."""
     cursor = await connection.execute(
         """
         SELECT tasks.task_id, tasks.org_id, history.task_history_id,
@@ -48,11 +59,11 @@ async def load_task(connection, org_id, task_id):
                history.meeting_id, history.editor, history.task_history_ts
         FROM tasks
         JOIN tasks_history AS history ON history.task_id = tasks.task_id
-        WHERE tasks.org_id = %s AND tasks.task_id = %s
+        WHERE tasks.task_id = %s
         ORDER BY history.task_history_id DESC
         LIMIT 1
         """,
-        (org_id, task_id),
+        (task_id,),
     )
     return await cursor.fetchone()
 
@@ -132,8 +143,8 @@ async def load_meeting_related_tasks(connection, meeting_id):
     return await cursor.fetchall()
 
 
-async def insert_task(connection, org_id):
-    """Insert task and return its generated ID."""
+async def insert_task(connection, org_id, by_meeting, source_id, snapshot):
+    """Insert task with first snapshot and return its generated ID."""
     cursor = await connection.execute(
         """
         INSERT INTO tasks (org_id)
@@ -142,10 +153,15 @@ async def insert_task(connection, org_id):
         """,
         (org_id,),
     )
-    return (await cursor.fetchone())['task_id']
+    task_id = (await cursor.fetchone())['task_id']
+    if by_meeting:
+        await insert_meeting_snapshot(connection, task_id, source_id, snapshot)
+    else:
+        await insert_manual_snapshot(connection, task_id, source_id, snapshot)
+    return task_id
 
 
-async def insert_manual_snapshot(connection, editor, snapshot):
+async def insert_manual_snapshot(connection, task_id, editor, snapshot):
     """Insert complete manual state with the editor and generated history metadata."""
     cursor = await connection.execute(
         """
@@ -155,7 +171,7 @@ async def insert_manual_snapshot(connection, editor, snapshot):
         RETURNING task_history_id
         """,
         (
-            snapshot['task_id'],
+            task_id,
             editor,
             snapshot['task_name'],
             snapshot['status'],

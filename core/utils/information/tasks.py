@@ -1,16 +1,34 @@
-"""Validate assignment eligibility and prepare complete task snapshots without writes."""
+"""Validate task access and assignments, then prepare snapshots for authorized changes."""
 
 from datetime import date
 from fastapi import HTTPException
 from utils.db.members import list_organization_members
-from utils.db.tasks import load_organization_tasks, load_task
-from utils.verify.verify import validate_id
-from utils.information.members import Role, require_member_roles
+from utils.db.tasks import load_organization_tasks, load_task_detail, load_task_row
+from utils.db.organizations import lock_organization
+from utils.common.verify import validate_id
+from utils.information.members import Role, require_member_roles, validate_member, validate_executive, can_view
 
 
-async def require_task(connection, org_id, task_id):
-    """Return current task full snapshot or raise the unavailable error."""
-    task = await load_task(connection, org_id, task_id)
+async def validate_read_task(connection, user_id, task_id):
+    """Return task details and the caller's role."""
+    task = await load_task_detail(connection, task_id)
+    if task is None:
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    role = await validate_member(connection, task['org_id'], user_id)
+    if not can_view(role, task['task_visibility']):
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    return task, role
+
+
+async def validate_change_task(connection, user_id, org_id, task_id):
+    """Lock the supplied organization, verify ownership and authority, and return the latest snapshot."""
+    # The caller owns the transaction, so this lock also covers its subsequent writes.
+    await lock_organization(connection, org_id)
+    task = await load_task_row(connection, task_id)
+    if task is None or task['org_id'] != org_id:
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    await validate_executive(connection, org_id, user_id)
+    task = await load_task_detail(connection, task_id)
     if task is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
     return task
@@ -97,10 +115,9 @@ async def visibility_effects(connection, org_id, current_assignee_ids, current_v
                   if positions_by_user_id.get(user_id) == 'Member')
 
 
-async def change_task_field(connection, org_id, task_id, field, value):
-    """Prepare snapshot with only one field changed from the current latest version, rejecting an unchanged value."""
-    snapshot = await require_task(connection, org_id, task_id)
-    # Directly modify the snapshot. Timestamp, editor, row ID will not be selected in the db function.
+async def change_task_field(snapshot, field, value):
+    """Change one field in an already authorized snapshot, rejecting an unchanged value."""
+    # Reuse the handler's locked snapshot instead of loading the same task again.
     if snapshot[field] == value:
         raise HTTPException(409, detail='Task field is unchanged.')
     snapshot[field] = value
@@ -119,7 +136,9 @@ async def remove_user_assignments(connection, org_id, member_user_id, visibility
     changes = []
     for task in tasks:
         # Directly modify the snapshot assignees.
-        snapshot = await require_task(connection, org_id, task['task_id'])
+        snapshot = await load_task_detail(connection, task['task_id'])
+        if snapshot is None or snapshot['org_id'] != org_id:
+            raise HTTPException(422, detail='Requested item is unavailable.')
         snapshot['assignees'] = [
             user_id for user_id in snapshot['assignees'] if user_id != member_user_id
         ]

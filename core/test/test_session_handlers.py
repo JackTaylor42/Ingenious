@@ -25,8 +25,8 @@ def account(monkeypatch):
     db, calls = Database(), {}
     password = secrets.token_hex(8)
     args = dict(user_name='MiXeD', first_name='FiRsT', last_name='LaSt', password=password)
-    for name, result in [('parse_api_request', {'args': args}), ('insert_user', 7),
-                         ('load_user_login', {'user_id': 7, 'password_hash': password_hash()}), ('upsert_session', None)]:
+    for name, result in [('validate_api_request', {'args': args}), ('insert_user', 7),
+                         ('load_user_password', {'user_id': 7, 'password_hash': password_hash()}), ('upsert_session', None)]:
         calls[name] = AsyncMock(return_value=result)
         monkeypatch.setattr(module, name, calls[name])
     calls['hash_password'] = Mock(return_value=password_hash())
@@ -47,12 +47,12 @@ def account(monkeypatch):
 async def test_create_normalizes_names_hashes_off_loop_and_commits_without_login(account):
     a = account
     assert await a.module.handle_create_user(a.incoming) == {'user_id': 7}
-    a.calls['parse_api_request'].assert_not_awaited()
+    a.calls['validate_api_request'].assert_not_awaited()
     a.calls['hash_password'].assert_called_once_with(a.args['password'])
     a.calls['insert_user'].assert_awaited_once_with(a.db, 'mixed', 'first', 'last', password_hash(), NOW)
     assert a.offloads == [a.calls['hash_password']] and a.db.committed and a.db.released
     a.calls['upsert_session'].assert_not_awaited()
-    a.calls['load_user_login'].assert_not_awaited()
+    a.calls['load_user_password'].assert_not_awaited()
 
 
 async def test_create_duplicate_username_is_controlled_conflict_without_session(account):
@@ -99,8 +99,8 @@ async def test_login_returns_ticket_only_after_upsert_commits(account, monkeypat
     generation = Mock(return_value=ticket)
     monkeypatch.setattr(a.module.secrets, 'token_urlsafe', generation)
     result = await a.module.handle_login_user(a.incoming)
-    a.calls['parse_api_request'].assert_not_awaited()
-    a.calls['load_user_login'].assert_awaited_once_with(a.db, 'mixed')
+    a.calls['validate_api_request'].assert_not_awaited()
+    a.calls['load_user_password'].assert_awaited_once_with(a.db, 'mixed')
     a.calls['verify_password'].assert_called_once_with(a.args['password'], password_hash())
     a.calls['upsert_session'].assert_awaited_once_with(a.db, 7, digest(ticket), NOW, NOW + timedelta(hours=1))
     generation.assert_called_once_with(32)
@@ -114,7 +114,7 @@ async def test_login_returns_ticket_only_after_upsert_commits(account, monkeypat
 async def test_invalid_login_is_401_without_creating_or_replacing_session(account, reason):
     a = account
     if reason == 'unknown':
-        a.calls['load_user_login'].return_value = None
+        a.calls['load_user_password'].return_value = None
     else:
         a.calls['verify_password'].return_value = False
     with pytest.raises(HTTPException) as raised:
@@ -148,7 +148,7 @@ async def test_logout_checks_and_deletes_only_matching_ticket(account, monkeypat
         assert raised.value.detail == ('Session ticket is incorrect or replaced.' if state == 'mismatch'
                                        else 'User is already logged out.')
     lookup.assert_awaited_once_with(a.db, 7)
-    a.calls['parse_api_request'].assert_not_awaited()
+    a.calls['validate_api_request'].assert_not_awaited()
     if state in {'valid', 'expired'}:
         delete.assert_awaited_once_with(a.db, 7)
         assert a.db.committed and 'rollback' not in a.db.events
@@ -187,7 +187,7 @@ async def test_handlers_preserve_parser_errors_and_control_database_unavailabili
     assert not a.db.events and not a.offloads
 
 
-@pytest.mark.parametrize('stage', ['hash_password', 'insert_user', 'verify_password', 'load_user_login', 'upsert_session'])
+@pytest.mark.parametrize('stage', ['hash_password', 'insert_user', 'verify_password', 'load_user_password', 'upsert_session'])
 @pytest.mark.parametrize('cancel', [False, True])
 async def test_handler_work_failure_does_not_return_success_or_leave_lease(account, stage, cancel):
     a = account
@@ -198,7 +198,7 @@ async def test_handler_work_failure_does_not_return_success_or_leave_lease(accou
         await handler(a.incoming)
     assert raised.value is error
     assert a.db.events.count('lease_enter') == a.db.events.count('lease_exit')
-    if stage in {'insert_user', 'load_user_login', 'upsert_session'}:
+    if stage in {'insert_user', 'load_user_password', 'upsert_session'}:
         assert 'rollback' in a.db.events
 
 
@@ -293,7 +293,7 @@ def public_account(account):
     async def invoke(incoming, api):
         incoming.scope['app'] = account.incoming.app
         return await getattr(account.module, 'handle_create_user' if api == 'users/create' else 'handle_login_user')(incoming)
-    return invoke, account.calls['parse_api_request']
+    return invoke, account.calls['validate_api_request']
 
 @pytest.mark.parametrize('api', ['users/create', 'users/login'])
 @pytest.mark.parametrize('length', [8, 20])
@@ -307,7 +307,7 @@ async def test_public_handler_accepts_boundaries_without_identity_or_ticket(publ
     validation.assert_not_awaited()
     assert UUID(incoming.state.request_id)
     assert password not in caplog.text
-    records = [record for record in caplog.records if getattr(record, 'operation', None) == api]
+    records = [record for record in caplog.records if f'operation={api}' in record.getMessage()]
     assert len(records) == 1 and not hasattr(records[0], 'user_id')
 
 

@@ -15,7 +15,7 @@ from support import Database
 
 @pytest.fixture
 def validation(monkeypatch):
-    module = load('utils.verify.verify')
+    module = load('utils.common.credential')
     operation = function(module, 'validate_session')
     freeze(monkeypatch, module)
     calls = {}
@@ -101,11 +101,11 @@ async def test_authentication_failure_and_cancellation_do_not_report_success(val
 
 @pytest.fixture
 def parser(monkeypatch):
-    module = load('utils.verify.verify')
+    module = load('utils.common.credential')
     function(module, 'validate_session')
     validation = AsyncMock()
     monkeypatch.setattr(module, 'validate_session', validation)
-    return module.parse_api_request, validation
+    return module.validate_api_request, validation
 
 
 @pytest.mark.parametrize('authorization', ['', 'Bearer', 'Bearer ', 'Basic ignored', 'Bearer one two'])
@@ -149,7 +149,7 @@ async def test_parser_does_not_accept_or_log_verified_identity_when_authenticati
     ({'user_id':2**31,'args':{}}, 422), ({'user_id':7,'args':[]}, 422),
 ])
 async def test_envelope_parsing_never_authenticates_or_changes_sessions(body, status, monkeypatch):
-    module = load('utils.verify.verify')
+    module = load('utils.common.credential')
     validate = AsyncMock(side_effect=AssertionError('Envelope parsing must not authenticate'))
     monkeypatch.setattr(module, 'validate_session', validate)
     db = Database()

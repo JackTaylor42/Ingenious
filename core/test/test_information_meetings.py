@@ -27,7 +27,7 @@ async def test_meeting_list_projection_visibility_statuses_and_registrant(role,m
 @pytest.mark.parametrize('visibility',['all','executives'])
 async def test_meeting_detail_access(role,visibility,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('meetings/read'));endpoint.positions[7]=role
-    endpoint.overrides['require_meeting']=meeting(meeting_visibility=visibility)
+    endpoint.overrides['load_meeting_detail']=meeting(meeting_visibility=visibility)
     status,body=await endpoint.invoke()
     denied=role=='Member' and visibility=='executives'
     assert status==(422 if denied else 200)
@@ -42,7 +42,7 @@ async def test_meeting_detail_access(role,visibility,monkeypatch):
 
 @pytest.mark.parametrize('route',['meetings/read','meetings/visibility-preview','meetings/visibility','meetings/delete'])
 async def test_unavailable_meeting_has_same_422(route,monkeypatch):
-    endpoint=Endpoint(monkeypatch,api(route));endpoint.errors['require_meeting']=HTTPException(422,'Requested item is unavailable.')
+    endpoint=Endpoint(monkeypatch,api(route));endpoint.errors['load_meeting_detail' if route in ('meetings/read','meetings/visibility-preview') else 'load_meeting_row']=HTTPException(422,'Requested item is unavailable.')
     assert await endpoint.invoke()==(422,{'detail':'Requested item is unavailable.'})
     assert not endpoint.named('insert_manual_snapshot') and not endpoint.named('delete_meeting') and not endpoint.named('set_meeting_visibility')
 
@@ -66,7 +66,7 @@ async def test_meeting_detail_latest_tasks_counts_and_stored_visibility_skips(mo
     assert body['tasks_created_count']==body['tasks_updated_count']==1
     assert body['not_applied']==entries and body['people_mentioned']==[person(9)]
     assert 'error_reason' not in body
-    assert not endpoint.named('load_people') and not endpoint.named('filter_not_applied')
+    assert not endpoint.named('load_users') and not endpoint.named('filter_not_applied')
     assert not endpoint.named('load_organization_tasks')
     assert endpoint.named('load_meeting_related_tasks')==[(endpoint.db,31)]
     assert len(endpoint.named('list_organization_members'))==1
@@ -89,9 +89,9 @@ async def test_meeting_visibility_preview_skips_matching_and_includes_completed(
 @pytest.mark.parametrize('task_changed',[False,True])
 async def test_meeting_visibility_change_matrix(meeting_changed,apply,task_changed,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('meetings/visibility'))
-    endpoint.overrides['require_meeting']=meeting(meeting_visibility='all' if meeting_changed else 'executives')
+    endpoint.overrides['load_meeting_row']=meeting(meeting_visibility='all' if meeting_changed else 'executives')
     old=snapshot(status='complete',task_visibility='all' if task_changed else 'executives')
-    endpoint.overrides['load_organization_tasks']=[old];endpoint.overrides['require_task']=old
+    endpoint.overrides['load_organization_tasks']=[old];endpoint.overrides['load_task_detail']=old
     endpoint.overrides['visibility_effects']=[8]
     before=deepcopy(old)
     status,body=await endpoint.invoke({'org_id':11,'meeting_id':31,'meeting_visibility':'executives','apply_to_linked_tasks':apply})
@@ -102,7 +102,7 @@ async def test_meeting_visibility_change_matrix(meeting_changed,apply,task_chang
     assert len(endpoint.named('visibility_effects'))==int(apply and task_changed)
     assert len(endpoint.named('insert_manual_snapshot'))==int(apply and task_changed)
     if apply and task_changed:
-        assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, (changing(old)|{'task_visibility':'executives','assignees':[7]} | {'task_id': 21}))]
+        assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, old['task_id'], 7, (changing(old)|{'task_visibility':'executives','assignees':[7]} | {'task_id': 21}))]
     assert old==before
 
 
@@ -119,7 +119,7 @@ async def test_meeting_visibility_default_does_not_touch_tasks(monkeypatch):
 async def test_meeting_values_are_validated_before_action(route,key,bad,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route));args=deepcopy(endpoint.api[5]);args[key]=bad
     status,_=await endpoint.invoke(args)
-    assert status==422 and endpoint.names()==['parse_api_request']
+    assert status==422 and endpoint.names()==['validate_api_request']
 
 
 @pytest.mark.parametrize('failure',['insert_manual_snapshot','set_meeting_visibility','delete_meeting'])
@@ -142,10 +142,10 @@ async def test_meeting_preview_all_linked_tasks_already_match(monkeypatch):
 @pytest.mark.parametrize('route', ['meetings/visibility-preview', 'meetings/visibility'])
 async def test_reopening_meeting_visibility_also_reopens_restricted_tasks(route, monkeypatch):
     endpoint = Endpoint(monkeypatch, api(route))
-    endpoint.overrides['require_meeting'] = meeting(meeting_visibility='executives')
+    endpoint.overrides['load_meeting_row'] = meeting(meeting_visibility='executives')
     old = snapshot(task_visibility='executives')
     endpoint.overrides['load_organization_tasks'] = [old]
-    endpoint.overrides['require_task'] = old
+    endpoint.overrides['load_task_detail'] = old
     endpoint.overrides['visibility_effects'] = []
     status, body = await endpoint.invoke(dict(org_id=11, meeting_id=31, meeting_visibility='all',
                                             apply_to_linked_tasks=True))
@@ -155,5 +155,5 @@ async def test_reopening_meeting_visibility_also_reopens_restricted_tasks(route,
                                              task_visibility='all', removed_assignees=[])]
     else:
         assert status == 204
-        assert endpoint.named('insert_manual_snapshot') == [(endpoint.db, 7, (changing(old) | dict(task_visibility='all') | {'task_id': 21}))]
+        assert endpoint.named('insert_manual_snapshot') == [(endpoint.db, old['task_id'], 7, (changing(old) | dict(task_visibility='all') | {'task_id': 21}))]
     assert endpoint.named('visibility_effects') == [(endpoint.db, 11, [7, 8], 'executives', 'all')]

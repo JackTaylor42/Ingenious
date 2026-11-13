@@ -10,11 +10,11 @@ pytestmark=pytest.mark.information(9)
 async def test_join_is_self_only_member_and_never_overwrites(exists,count,status,message,monkeypatch):
     endpoint=Endpoint(monkeypatch,api('organizations/add-member'));endpoint.positions={}
     if not exists:endpoint.overrides['get_organization']=None
-    endpoint.overrides['insert_membership']=count
+    endpoint.overrides['insert_member']=count
     actual,body=await endpoint.invoke()
     assert actual==status and body==({'detail':message} if message else None)
-    if exists:assert endpoint.named('insert_membership')==[(endpoint.db,11,7)]
-    else:assert not endpoint.named('insert_membership')
+    if exists:assert endpoint.named('insert_member')==[(endpoint.db,11,7)]
+    else:assert not endpoint.named('insert_member')
 
 
 @pytest.mark.parametrize('route',['organizations/member-role','organizations/member-role-preview'])
@@ -42,7 +42,7 @@ async def test_role_target_matrix(route,target,requested,status,monkeypatch):
 async def test_role_enum_and_self_target(route,position,monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route))
     status,_=await endpoint.invoke({'org_id':11,'member_user_id':8,'position':position})
-    assert status==422 and endpoint.names()==['parse_api_request']
+    assert status==422 and endpoint.names()==['validate_api_request']
     status,_=await endpoint.invoke({'org_id':11,'member_user_id':7,'position':'Member'})
     assert status==422 and not endpoint.named('update_member_role')
 
@@ -54,7 +54,7 @@ async def test_demotion_prepares_restricted_changes_before_role_update(monkeypat
     endpoint.overrides['remove_user_assignments']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_user_assignments')==[(endpoint.db,11,8,'executives')]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, c) for c in changes]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, c['task_id'], 7, c) for c in changes]
     assert endpoint.names().index('insert_manual_snapshot')<endpoint.names().index('update_member_role')
     assert endpoint.named('update_member_role')==[(endpoint.db,11,8,'Member')]
 
@@ -106,7 +106,7 @@ async def test_departure_records_all_cleanup_with_actor_as_editor(route,departin
     endpoint.overrides['remove_membership']=changes
     assert await endpoint.invoke()==(204,None)
     assert endpoint.named('remove_membership')==[(endpoint.db,11,departing)]
-    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, 7, changes[0])]
+    assert endpoint.named('insert_manual_snapshot')==[(endpoint.db, changes[0]['task_id'], 7, changes[0])]
     assert not endpoint.named('delete_user')
 
 
@@ -130,5 +130,5 @@ async def test_remove_self_directs_caller_to_leave_organization(role, monkeypatc
     endpoint.positions[7]=role
     assert await endpoint.invoke({'org_id':11,'member_user_id':7})==(
         422, {'detail':'Use leave organization to remove yourself.'})
-    assert endpoint.names()==['parse_api_request']
+    assert endpoint.names()==['validate_api_request']
     assert not endpoint.db.events

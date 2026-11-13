@@ -11,7 +11,7 @@ pytestmark = pytest.mark.zoom(6)
 
 
 def access(monkeypatch, *, seconds=3600, locked=None, replacement=None):
-    module=load('utils.zoom.zoom'); function(module,'check_zoom_access'); freeze(monkeypatch,module)
+    module=load('utils.zoom.credential'); function(module,'check_zoom_access'); freeze(monkeypatch,module)
     db=database(); original=credential(seconds=seconds)
     read=AsyncMock(return_value=original)
     lock=AsyncMock(return_value=[original] if locked is None else locked)
@@ -117,7 +117,7 @@ async def test_other_users_locked_row_is_not_callers_identity(monkeypatch):
 ])
 async def test_real_refresh_classification_controls_shared_deletion(monkeypatch,canary,status,payload,expected,removed):
     import httpx
-    module=load('utils.zoom.zoom');protocol=function(module,'_exchange_zoom_refresh_token')
+    module=load('utils.zoom.credential');protocol=function(module,'_exchange_zoom_refresh_token')
     module,db,row,read,lock,refresh,update,delete=access(monkeypatch,seconds=0)
     bind(monkeypatch,module,'_exchange_zoom_refresh_token',protocol)
     for name in ('ZOOM_CLIENT_ID','ZOOM_CLIENT_SECRET'):monkeypatch.setenv(name,canary)
@@ -157,7 +157,7 @@ async def test_explicit_refresh_uses_current_pair_even_after_replacement(monkeyp
 
 
 async def test_direct_refresh_missing_credentials_stops_before_lock_or_http(monkeypatch):
-    module=load('utils.zoom.zoom');db=database()
+    module=load('utils.zoom.credential');db=database()
     read=AsyncMock(return_value=None);lock=AsyncMock();exchange=AsyncMock()
     bind(monkeypatch,module,'load_credential',read)
     bind(monkeypatch,module,'lock_issuer_credentials',lock)

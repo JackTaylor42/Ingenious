@@ -133,7 +133,7 @@ async def test_api_parser_rejects_before_database_work(modules,preparation,body,
     from starlette.exceptions import HTTPException
     p=preparation;request=request_for(p.app,body)
     with pytest.raises(HTTPException) as raised:
-        await modules('verify').parse_api_request(request)
+        await modules('verify').validate_api_request(request)
     # An invalid envelope cannot acquire an API identity or guard.
     assert raised.value.status_code==status and not p.order and not any('insert' in query.lower() for query, _ in p.db.calls)
     assert UUID(request.state.request_id) and not p.guards
@@ -145,7 +145,7 @@ async def test_api_parser_preserves_arguments_and_records_identity(modules,prepa
     p=preparation
     body={'user_id':7,'args':args,'request_id':999,'request_api_name':'frontend'}
     request=request_for(p.app,body)
-    parsed=await modules('verify').parse_api_request(request)
+    parsed=await modules('verify').validate_api_request(request)
     # The caller owns API naming, while the helper returns only the common envelope.
     assert parsed=={'user_id':7,'args':args} and UUID(request.state.request_id)
     record=next(record for record in caplog.records if 'operation=chat' in record.getMessage())
@@ -158,7 +158,7 @@ async def test_api_parser_preserves_arguments_and_records_identity(modules,prepa
 @pytest.mark.parametrize('user_id',[-(2**31),2**31-1])
 async def test_api_parser_accepts_integer_boundaries(modules,preparation,user_id):
     p=preparation;request=request_for(p.app,{'user_id':user_id,'args':{}})
-    parsed=await modules('verify').parse_api_request(request)
+    parsed=await modules('verify').validate_api_request(request)
     assert parsed['user_id']==user_id and not any('insert' in query.lower() for query, _ in p.db.calls)
 
 
@@ -171,8 +171,8 @@ async def test_api_parser_waits_for_connection_exit(modules,preparation,phase,ca
     p.db.error=error
     request=request_for(p.app,{'user_id':7,'args':{}})
     with pytest.raises(type(error)) as raised:
-        await modules('verify').parse_api_request(request)
-    # Failed or cancelled context exit must not publish an unconfirmed request ID.
+        await modules('verify').validate_api_request(request)
+    # Failed or cancelled context exit must not save_zoom_transcript an unconfirmed request ID.
     assert raised.value is error and UUID(request.state.request_id)
     assert not p.saved and not p.guards
     if phase!='lease_enter':assert p.db.released

@@ -16,7 +16,7 @@ pytestmark = pytest.mark.zoom(16)
 async def test_summary_invalid_internal_id_stops_before_lookup(value, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
     assert (await endpoint.invoke({'meeting_id': value, 'timezone': TIMEZONE}))[0] == 422
-    assert [name for name, _, _ in endpoint.calls] == ['parse_api_request']
+    assert [name for name, _, _ in endpoint.calls] == ['validate_api_request']
 
 
 async def test_summary_missing_internal_id_is_rejected(tmp_path, monkeypatch):
@@ -100,24 +100,24 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
     async def status(*args, **kwargs):
         if args[-1] == 'ready':
             assert (endpoint.paths.summary / '31.json').exists()
-            assert len(endpoint.named('insert_meeting_snapshot')) == 2
+            assert len(endpoint.named('insert_task')) == 2
         return await original(*args, **kwargs)
     from information_support import patch_dependency
     patch_dependency(monkeypatch, endpoint.module, 'set_meeting_summary_status', status)
     result = await endpoint.invoke({'meeting_id': 31, 'org_id': 999, 'timezone': TIMEZONE, 'meeting_date': '1900-01-01',
                                     'prompt': 'ignored', 'transcript': 'ignored', 'members': []})
     assert result == (204, None) and endpoint.payload == before
-    assert len(endpoint.named('insert_task')) == len(endpoint.named('insert_meeting_snapshot')) == 2
+    assert len(endpoint.named('insert_task')) == 2
     assert all(args[1] == 11 for name in ('list_organization_members',)
                for args, _ in endpoint.named(name))
     for args, _ in endpoint.named('insert_task'):
-        assert args == (endpoint.db, 11)
-    histories = [args[-1] for args, _ in endpoint.named('insert_meeting_snapshot')]
+        assert args[:4] == (endpoint.db, 11, True, 31)
+    histories = [args[-1] for args, _ in endpoint.named('insert_task')]
     assert histories[0] == dict(task_name=before['tasks'][0]['task_name'], overview=before['tasks'][0]['overview'],
                                to_dos=before['tasks'][0]['to_dos'], assignees=[8],
                                due_date=date(2026, 11, 9), status='incomplete', task_visibility='all')
     assert histories[1]['due_date'] is None
-    assert all(args[2] == 31 for args, _ in endpoint.named('insert_meeting_snapshot'))
+    assert all(args[3] == 31 for args, _ in endpoint.named('insert_task'))
     assert endpoint.statuses() == ['ready'] and endpoint.db.events[-2:] == ['commit', 'lease_exit']
     assert not (endpoint.paths.temporary / '31.json').exists()
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
@@ -147,7 +147,7 @@ async def test_visibility_skips_whole_individual_task_without_failing_meeting(vi
         assert task['overview'] == source['overview'] and task['to_dos'] == source['to_dos']
         assert {person['user_id'] for person in task['assignees']} == set(source['assignees'])
         assert all(set(person) == {'user_id', 'user_name', 'first_name', 'last_name'} for person in task['assignees'])
-    assert all(args[-1]['task_visibility'] == visibility for args, _ in endpoint.named('insert_meeting_snapshot'))
+    assert all(args[-1]['task_visibility'] == visibility for args, _ in endpoint.named('insert_task'))
 
 
 BAD_RESULTS = [
@@ -167,7 +167,7 @@ async def test_invalid_result_rejects_entire_batch_and_cleans_requested_file(fie
     endpoint = Endpoint(monkeypatch, tmp_path)
     endpoint.payload[field] = bad
     await endpoint.failure()
-    assert not endpoint.named('insert_task') and not endpoint.named('insert_meeting_snapshot')
+    assert not endpoint.named('insert_task') and not endpoint.named('insert_task')
     assert endpoint.statuses() == ['error']
     assert not (endpoint.paths.temporary / '31.json').exists()
 
@@ -224,7 +224,7 @@ async def test_model_or_tool_failure_cannot_be_recovered_by_a_file(file_written,
     assert not (endpoint.paths.temporary / '31.json').exists()
 
 
-@pytest.mark.parametrize('failure', ['insert_task', 'insert_meeting_snapshot'])
+@pytest.mark.parametrize('failure', ['insert_task'])
 async def test_task_database_failure_rolls_back_then_records_summary_error(failure, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
     endpoint.errors[failure] = RuntimeError('synthetic database boundary')
@@ -280,7 +280,7 @@ async def test_error_recording_failure_preserves_original_model_failure(tmp_path
 
 async def test_cancellation_does_not_publish_ready_or_leave_partial_transaction(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    endpoint.errors['insert_meeting_snapshot'] = asyncio.CancelledError()
+    endpoint.errors['insert_task'] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await endpoint.invoke()
     assert 'rollback' in endpoint.db.events and 'ready' not in endpoint.statuses()
@@ -438,7 +438,7 @@ async def test_grouped_outcomes_keep_actions_and_combined_assignees_without_spli
         proposed(task_name='Code review', to_dos=['Review backend code', 'Review frontend code'],
                  assignees=[8, 7], due_date=None)])
     assert await endpoint.invoke() == (204, None)
-    histories = [args[-1] for args, _ in endpoint.named('insert_meeting_snapshot')]
+    histories = [args[-1] for args, _ in endpoint.named('insert_task')]
     assert len(endpoint.named('insert_task')) == len(histories) == 2
     assert histories[0]['task_name'] == 'Develop Zoom features' and histories[0]['to_dos'] == actions
     assert set(histories[0]['assignees']) == {7, 8} and histories[0]['due_date'] is None
@@ -452,7 +452,7 @@ async def test_summary_rejects_existing_meeting_guard_before_lookup(owner, tmp_p
     endpoint.app.state.meeting_guards[31] = owner
     status, body = await endpoint.invoke()
     assert (status, body) == (409, {'detail': 'Meeting processing is already in progress.'})
-    assert not endpoint.named('load_zoom_meeting') and not endpoint.named('run_summary_agent')
+    assert not endpoint.named('load_meeting_row') and not endpoint.named('run_summary_agent')
     assert endpoint.app.state.meeting_guards == {31: owner}
 
 

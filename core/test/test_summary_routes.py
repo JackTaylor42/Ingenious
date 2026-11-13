@@ -33,7 +33,7 @@ async def test_registered_summary_uses_real_parser_and_rejects_before_model(body
     main = load('main')
     pool = Database()
     monkeypatch.setattr(main.app.state, 'pool', pool, raising=False)
-    verify = load('utils.verify.verify')
+    verify = load('utils.common.credential')
     function(verify, 'validate_session')
     patch_dependency(monkeypatch, verify, 'validate_session', AsyncMock())
     runner = AsyncMock(side_effect=AssertionError('Invalid request reached the model'))

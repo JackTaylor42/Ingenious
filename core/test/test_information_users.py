@@ -35,7 +35,7 @@ async def test_account_departures_lock_sorted_then_cleanup_and_delete_last(monke
     names=endpoint.names();last_lock=max(i for i,n in enumerate(names) if n=='lock_organization')
     assert last_lock<names.index('list_organization_members')<names.index('remove_membership')
     assert names[-1]=='delete_user' and len(endpoint.named('insert_manual_snapshot'))==2
-    assert all(args[1]==7 for args in endpoint.named('insert_manual_snapshot'))
+    assert all(args[2]==7 for args in endpoint.named('insert_manual_snapshot'))
     assert endpoint.app.state.chat_guards=={} and endpoint.db.released
 
 

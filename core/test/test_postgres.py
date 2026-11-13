@@ -102,12 +102,12 @@ async def test_creation_leaves_leader_position_to_api(postgres,position):
     assert await create_organization(postgres,position)
 
 
-@pytest.mark.parametrize('operation',['delete_membership','delete_leader'])
+@pytest.mark.parametrize('operation',['delete_member','delete_leader'])
 async def test_leader_foreign_keys_immediate(postgres,operation):
     import psycopg
     p=postgres;org=await create_organization(p)
     sql,params={
-        'delete_membership':('DELETE FROM belongs WHERE user_id=%s AND org_id=%s',(p.user,org)),
+        'delete_member':('DELETE FROM belongs WHERE user_id=%s AND org_id=%s',(p.user,org)),
         'delete_leader':('DELETE FROM users WHERE user_id=%s',(p.user,))}[operation]
     with pytest.raises(psycopg.IntegrityError):
         async with p.pool.connection() as c:await c.execute(sql,params)

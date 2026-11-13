@@ -45,7 +45,7 @@ async def test_pending_uniqueness_is_org_number_not_occurrence_api_or_global(pos
 @pytest.mark.zoom(9)
 async def test_native_registration_insert_and_load_round_trip_preserve_user_title(postgres):
     module=load('utils.db.meetings')
-    insert=function(module,'insert_zoom_meeting');read=function(module,'load_zoom_meeting')
+    insert=function(module,'insert_zoom_meeting');read=function(module,'load_meeting_row')
     p=postgres;org=await create_organization(p)
     async with p.pool.connection() as c:
         result=await insert(c,org,p.user,'User Defined Title','executives',NUMBER,'opaque',NOW,'https://example.invalid/fresh')

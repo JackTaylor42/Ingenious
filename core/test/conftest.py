@@ -48,7 +48,7 @@ def no_external_network(monkeypatch, request):
 def modules(request):
     names = dict(chat='handlers.chat', agent='utils.harness.agent', runners='utils.harness.runners',
                  toolbox='utils.harness.toolbox', db='utils.db.harness_db', main='main',
-                 verify='utils.verify.verify')
+                 verify='utils.common.credential')
     names['users']='utils.db.users' if request.config.getoption('--information-step') or (Path(__file__).resolve().parents[1]/'utils/db/users.py').is_file() else 'utils.db.common'
     def load(name):
         try:

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.zoom(3)
 
 
 async def test_request_parser_logs_metadata_without_code_or_sql_insert(monkeypatch,canary,caplog):
-    module=load('utils.verify.verify');parse=function(module,'parse_api_request')
+    module=load('utils.common.credential');parse=function(module,'validate_api_request')
     db=database();check=AsyncMock(return_value=True);bind(monkeypatch,module,'validate_session',check)
     incoming=request(dict(user_id=7,args={'code':canary,'extra':canary}),
                      app=SimpleNamespace(state=SimpleNamespace(pool=db)))
@@ -31,7 +31,7 @@ async def test_request_parser_logs_metadata_without_code_or_sql_insert(monkeypat
 
 
 async def test_request_identity_exists_before_body_parsing():
-    module=load('utils.verify.verify');parse=function(module,'parse_api_request')
+    module=load('utils.common.credential');parse=function(module,'validate_api_request')
     incoming=request()
     import json
     async def malformed():
@@ -43,7 +43,7 @@ async def test_request_identity_exists_before_body_parsing():
 
 
 async def test_request_ids_are_unique_and_args_no_longer_need_jsonb(monkeypatch,canary):
-    module=load('utils.verify.verify');parse=function(module,'parse_api_request')
+    module=load('utils.common.credential');parse=function(module,'validate_api_request')
     db=database();bind(monkeypatch,module,'validate_session',AsyncMock(return_value=True))
     requests=[request(dict(user_id=7,args={'unused':'\u0000','code':canary}),
                       app=SimpleNamespace(state=SimpleNamespace(pool=db))) for _ in range(2)]

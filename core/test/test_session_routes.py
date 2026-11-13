@@ -37,10 +37,9 @@ def test_session_catalog_requires_all_planned_functions():
     import ast
     root = Path(__file__).resolve().parents[1]
     expected = {
-        'utils/verify/passwords.py': {'hash_password', 'verify_password'},
-        'utils/db/users.py': {'insert_user', 'load_user_login', 'check_user'},
+        'utils/common/credential.py': {'hash_password', 'verify_password', 'validate_api_request', 'validate_session'},
+        'utils/db/users.py': {'insert_user', 'load_user_password', 'check_user'},
         'utils/db/sessions.py': {'load_session', 'upsert_session', 'refresh_session', 'delete_session'},
-        'utils/verify/verify.py': {'parse_api_request', 'validate_session'},
         'handlers/users.py': {'handle_create_user', 'handle_login_user', 'handle_logout_user', 'handle_delete_user'},
     }
     for filename, names in expected.items():

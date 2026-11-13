@@ -6,7 +6,7 @@ from session_support import function, load
 
 
 def test_hash_format_salt_and_independent_utf8_verification():
-    module = load('utils.verify.passwords')
+    module = load('utils.common.credential')
     hashing = function(module, 'hash_password')
     checking = function(module, 'verify_password')
     password = secrets.token_hex(5) + 'É界'
@@ -27,7 +27,7 @@ def test_hash_format_salt_and_independent_utf8_verification():
 
 
 def test_hash_and_verify_use_exact_work_settings_and_constant_time_comparison(monkeypatch):
-    module = load('utils.verify.passwords')
+    module = load('utils.common.credential')
     hashing = function(module, 'hash_password')
     checking = function(module, 'verify_password')
     password, salt, result = secrets.token_hex(8), secrets.token_bytes(16), secrets.token_bytes(64)

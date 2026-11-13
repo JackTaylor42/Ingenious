@@ -35,8 +35,8 @@ APIS=[
  (9,'users','handle_delete_user','users/delete',204,{}),
  (10,'tasks','handle_list_tasks','tasks/list',200,{'org_id':11,'scope':'all'}),
  (10,'tasks','handle_create_task','tasks/create',201,{'org_id':11,'task_name':'Task'}),
- (10,'tasks','handle_read_task','tasks/read',200,{'org_id':11,'task_id':21}),
- (10,'tasks','handle_read_task_history','tasks/history',200,{'org_id':11,'task_id':21}),
+ (10,'tasks','handle_read_task','tasks/read',200,{'task_id':21}),
+ (10,'tasks','handle_read_task_history','tasks/history',200,{'task_id':21}),
  (10,'tasks','handle_change_task_overview','tasks/overview',204,{'org_id':11,'task_id':21,'overview':'new'}),
  (10,'tasks','handle_change_task_to_dos','tasks/to-dos',204,{'org_id':11,'task_id':21,'to_dos':['new']}),
  (10,'tasks','handle_change_task_due_date','tasks/due-date',204,{'org_id':11,'task_id':21,'due_date':'2026-12-01'}),
@@ -45,21 +45,21 @@ APIS=[
  (10,'tasks','handle_change_task_assignees','tasks/assignees',204,{'org_id':11,'task_id':21,'add':[9],'remove':[8]}),
  (10,'tasks','handle_delete_task','tasks/delete',204,{'org_id':11,'task_id':21}),
  (11,'meetings','handle_list_meetings','meetings/list',200,{'org_id':11}),
- (11,'meetings','handle_read_meeting','meetings/read',200,{'org_id':11,'meeting_id':31}),
- (11,'meetings','handle_preview_meeting_visibility','meetings/visibility-preview',200,{'org_id':11,'meeting_id':31,'meeting_visibility':'executives'}),
+ (11,'meetings','handle_read_meeting','meetings/read',200,{'meeting_id':31}),
+ (11,'meetings','handle_preview_meeting_visibility','meetings/visibility-preview',200,{'meeting_id':31,'meeting_visibility':'executives'}),
  (11,'meetings','handle_change_meeting_visibility','meetings/visibility',204,{'org_id':11,'meeting_id':31,'meeting_visibility':'executives'}),
  (11,'meetings','handle_delete_meeting','meetings/delete',204,{'org_id':11,'meeting_id':31}),
 ]
 SQL={
- 'users':(1,{'check_user':(7,), 'load_people':([7,8],), 'delete_user':(7,)}),
+ 'users':(1,{'check_user':(7,), 'load_users':([7,8],), 'delete_user':(7,)}),
  'organizations':(2,{'get_organization':(11,), 'lock_organization':(11,), 'list_user_organizations':(7,),
   'find_organization':('club',), 'list_all_organizations':(), 'list_user_led_organizations':(7,),
   'insert_organization':('club',7,NOW), 'update_organization_leader':(11,8), 'delete_organization':(11,)}),
- 'members':(2,{'list_organization_members':(11,[7,8]), 'insert_membership':(11,8),
-  'update_member_role':(11,8,'Executive'), 'delete_membership':(11,8)}),
- 'tasks':(3,{'load_organization_tasks':(11,), 'load_task':(11,21), 'load_task_history':(21,), 'count_task_history':(21,),
-  'load_meeting_related_tasks':(31,), 'insert_task':(11,), 'insert_manual_snapshot':(7,None), 'delete_task':(21,)}),
- 'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting':(11,31), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
+ 'members':(2,{'list_organization_members':(11,[7,8]), 'insert_member':(11,8),
+  'update_member_role':(11,8,'Executive'), 'delete_member':(11,8)}),
+ 'tasks':(3,{'load_organization_tasks':(11,), 'load_task_row':(21,), 'load_task_detail':(21,), 'load_task_history':(21,), 'count_task_history':(21,),
+  'load_meeting_related_tasks':(31,), 'insert_task':(11,False,7,None), 'insert_manual_snapshot':(21,7,None), 'delete_task':(21,)}),
+ 'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting_row':(31,), 'load_meeting_detail':(31,), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
 
 
 def load(name):
@@ -118,14 +118,14 @@ class Endpoint:
         self.monkeypatch=monkeypatch
         async def parse(request):
             api_name=api[3]
-            self.calls.append(('parse_api_request',(request,api_name),{}))
+            self.calls.append(('validate_api_request',(request,api_name),{}))
             assert api_name==api[3]
             request.state.request_id=41
             body=await request.json()
             return {'user_id':body['user_id'],'args':body['args']}
-        patch_dependency(monkeypatch,self.module,'parse_api_request',parse)
+        patch_dependency(monkeypatch,self.module,'validate_api_request',parse)
         names=set().union(*(set(functions) for _,functions in SQL.values())) | {
-          'require_task','require_meeting','validate_assignees','visibility_effects','change_task_field',
+          'validate_assignees','visibility_effects','change_task_field',
           'remove_user_assignments','remove_membership','load_meeting_summary','filter_not_applied'}
         for name in names:
             patch_dependency(monkeypatch,self.module,name,AsyncMock(side_effect=self.operation(name)),required=False)
@@ -144,17 +144,18 @@ class Endpoint:
                 value=self.overrides[name]
                 return value(*args,**kwargs) if callable(value) else deepcopy(value)
             defaults={'get_organization':dict(org_id=11,org_name='club',leader_id=7,register_ts=NOW),
-              'find_organization':dict(org_id=11,org_name='club'),'require_task':snapshot(),'require_meeting':meeting(),
+              'find_organization':dict(org_id=11,org_name='club'),'load_task_row':dict(task_id=21,org_id=11),'load_task_detail':snapshot(),
+              'load_meeting_row':meeting(),'load_meeting_detail':meeting(),
               'count_task_history':3,'insert_task':21,'insert_manual_snapshot':102,'insert_organization':11,
-              'insert_membership':1,'update_member_role':1,'delete_user':1,'delete_task':1,'delete_meeting':1,
-              'delete_organization':1,'delete_membership':1,'update_organization_leader':1,'set_meeting_visibility':1,
+              'insert_member':1,'update_member_role':1,'delete_user':1,'delete_task':1,'delete_meeting':1,
+              'delete_organization':1,'delete_member':1,'update_organization_leader':1,'set_meeting_visibility':1,
               'lock_organization':None,'check_user':True,'load_meeting_summary':dict.fromkeys(SUMMARY_KEYS)}
             if name=='list_organization_members':
                 ids=kwargs.get('user_ids',args[2] if len(args)>2 else None)
                 return [person(uid) | dict(position=role) for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
-            if name=='load_people':return [person(uid) for uid in sorted(set(args[1]))]
+            if name=='load_users':return [person(uid) for uid in sorted(set(args[1]))]
             if name=='validate_assignees':return list(dict.fromkeys(args[2]))
-            if name=='change_task_field':return changing(snapshot()) | {'task_id':args[2],args[3]:args[4]}
+            if name=='change_task_field':return args[0] | {args[1]:args[2]}
             return deepcopy(defaults.get(name,[]))
         return call
 

@@ -9,7 +9,7 @@ from fastapi import Request
 from starlette.exceptions import HTTPException
 from sse_starlette.sse import EventSourceResponse
 from langchain_core.messages import HumanMessage
-from utils.verify.verify import parse_api_request
+from utils.common.credential import validate_api_request
 from utils.db.harness_db import load_user_messages, save_messages
 from utils.db.users import check_user
 from utils.harness.agent import build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def parse_chat_input(request: Request) -> dict:
     """Verify the caller and return the original nonblank prompt without frontend overrides."""
-    body = await parse_api_request(request)
+    body = await validate_api_request(request)
 
     prompt = body['args'].get('prompt')
     if not isinstance(prompt, str) or not prompt.strip():

@@ -81,7 +81,7 @@ async def test_native_schema_required_password_session_unique_owner_and_foreign_
 @pytest.mark.parametrize('logout', [False, True])
 async def test_native_expired_deletion_commits_despite_401(sessions, monkeypatch, logout):
     p, sql = sessions.p, sessions.sql
-    verify = load('utils.verify.verify')
+    verify = load('utils.common.credential')
     operation = function(verify, 'validate_session')
     now, ticket = datetime.now(UTC), secrets.token_urlsafe(32)
     freeze(monkeypatch, verify, now)
@@ -102,7 +102,7 @@ async def test_native_expired_deletion_commits_despite_401(sessions, monkeypatch
 
 async def test_native_replacement_login_waits_for_authenticated_row_then_invalidates_old_ticket(sessions, monkeypatch):
     p, sql = sessions.p, sessions.sql
-    verify = load('utils.verify.verify')
+    verify = load('utils.common.credential')
     validate = function(verify, 'validate_session')
     now = datetime.now(UTC)
     old, new = secrets.token_urlsafe(32), secrets.token_urlsafe(32)

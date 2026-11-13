@@ -1,4 +1,4 @@
-"""Read stored summary fields and visibility-skipped tasks without refreshing saved names."""
+"""Validate meeting access and read stored summary fields without refreshing saved names."""
 
 import json
 import os
@@ -6,14 +6,30 @@ from asyncio import to_thread
 from pathlib import Path
 from datetime import date
 from fastapi import HTTPException
-from utils.db.meetings import load_meeting
+from utils.db.meetings import load_meeting_detail, load_meeting_row
+from utils.db.organizations import lock_organization
+from utils.information.members import validate_member, validate_executive, can_view
 
 
-async def require_meeting(connection, org_id, meeting_id):
-    """Return the meeting in the requested organization or raise the generic unavailable error."""
-    meeting = await load_meeting(connection, org_id, meeting_id)
+async def validate_read_meeting(connection, user_id, meeting_id):
+    """Return meeting details and the caller's role."""
+    meeting = await load_meeting_detail(connection, meeting_id)
     if meeting is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
+    role = await validate_member(connection, meeting['org_id'], user_id)
+    if not can_view(role, meeting['meeting_visibility']):
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    return meeting, role
+
+
+async def validate_change_meeting(connection, user_id, org_id, meeting_id):
+    """Lock the supplied organization and return its meeting after checking Executive authority."""
+    # Match the item to the locked organization before authorizing any change.
+    await lock_organization(connection, org_id)
+    meeting = await load_meeting_row(connection, meeting_id)
+    if meeting is None or meeting['org_id'] != org_id:
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    await validate_executive(connection, org_id, user_id)
     return meeting
 
 

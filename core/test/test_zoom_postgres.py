@@ -122,7 +122,7 @@ async def test_native_access_holds_group_locks_and_commits_before_return(zoom_da
     from psycopg_pool import AsyncConnectionPool
     from zoom_support import freeze
     observer, dsn, users = zoom_database
-    module = load('utils.zoom.zoom'); sql = load('utils.db.credentials'); freeze(monkeypatch, module)
+    module = load('utils.zoom.credential'); sql = load('utils.db.credentials'); freeze(monkeypatch, module)
     old, new, latest = tokens(0 if operation == 'check_zoom_access' else 3600), tokens(), tokens()
     for user_id, identity in zip(users, ['shared', 'shared', 'other']):
         await sql.upsert_credential(observer, user_id, 'zoom', identity, old)
@@ -187,7 +187,7 @@ async def test_native_connect_rollback_and_deleted_actor(zoom_database, monkeypa
     from zoom_support import request
     observer, dsn, users = zoom_database
     handler, sql = load('handlers.zoom'), load('utils.db.credentials')
-    protocol = load('utils.zoom.zoom')
+    protocol = load('utils.zoom.credential')
     old, new = tokens(), tokens()
     for user_id in users[:2]:
         await sql.upsert_credential(observer, user_id, 'zoom', 'shared', old)
@@ -200,9 +200,9 @@ async def test_native_connect_rollback_and_deleted_actor(zoom_database, monkeypa
         return 'shared'
     async def fail(*args):
         raise RuntimeError('Synthetic shared update failure')
-    for name, value in [('parse_api_request', parse), ('exchange_zoom_code', exchange),
+    for name, value in [('validate_api_request', parse), ('exchange_zoom_code', exchange),
                         ('load_zoom_user_id', identity), ('update_issuer_credentials', fail)]:
-        monkeypatch.setattr(handler if name == 'parse_api_request' else protocol, name, value)
+        monkeypatch.setattr(handler if name == 'validate_api_request' else protocol, name, value)
     async with AsyncConnectionPool(dsn, open=False, kwargs={'row_factory': dict_row}) as pool:
         incoming = request(app=SimpleNamespace(state=SimpleNamespace(pool=pool, zoom_client=object())))
         with pytest.raises(RuntimeError):
@@ -220,36 +220,23 @@ async def test_native_connect_rollback_and_deleted_actor(zoom_database, monkeypa
 
 
 @pytest.mark.zoom(5)
-async def test_native_code_only_callback_commits_shared_tokens(monkeypatch, zoom_database):
+async def test_native_code_only_callback_preserves_credentials(monkeypatch, zoom_database):
     from urllib.parse import urlencode
-    import httpx
-    from psycopg_pool import AsyncConnectionPool
+    from unittest.mock import AsyncMock
     from support import asgi_call
     observer, dsn, users = zoom_database
     handler, sql = load('handlers.zoom'), load('utils.db.credentials')
-    old, new = tokens(), tokens()
+    old = tokens()
     for user_id, identity in zip(users, ['shared', 'shared', 'previous']):
         await sql.upsert_credential(observer, user_id, 'zoom', identity, old)
-    created_at = (await sql.load_credential(observer, users[2], 'zoom'))['created_at']
+    before = await (await observer.execute('SELECT * FROM credentials WHERE user_id=ANY(%s) ORDER BY user_id', (users,))).fetchall()
     await observer.commit()
-    code = secrets.token_urlsafe(24)
     monkeypatch.setenv('ZOOM_TEST_USER_ID', str(users[2]))
-    monkeypatch.setenv('ZOOM_CLIENT_ID', secrets.token_urlsafe(24))
-    monkeypatch.setenv('ZOOM_CLIENT_SECRET', secrets.token_urlsafe(24))
-    monkeypatch.setenv('ZOOM_REDIRECT_URL', 'https://callback.example.test/oauth/zoom/callback')
-    calls = []
-    def respond(incoming):
-        calls.append(incoming)
-        return httpx.Response(200, json=dict(access_token=new['access_token'], refresh_token=new['refresh_token'], expires_in=3600)) if incoming.url.host == 'zoom.us' else httpx.Response(200, json={'id': 'shared'})
-    async with AsyncConnectionPool(dsn, open=False, kwargs={'row_factory': dict_row}) as pool:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            app = load('main').app
-            monkeypatch.setattr(app.state, 'pool', pool, raising=False)
-            monkeypatch.setattr(app.state, 'zoom_client', client, raising=False)
-            frames = await asgi_call(app, {}, path='/oauth/zoom/callback', method='GET', query=urlencode({'code': code}).encode())
-    assert frames[0]['status'] == 204 and b''.join(frame.get('body', b'') for frame in frames) == b'' and len(calls) == 2
-    rows = await (await observer.execute('SELECT * FROM credentials WHERE user_id=ANY(%s) ORDER BY user_id', (users,))).fetchall()
-    assert len(rows) == 3 and all(row['issuer_user_id'] == 'shared' for row in rows)
-    assert all(row['access_token'] == new['access_token'] and row['refresh_token'] == new['refresh_token'] for row in rows)
-    assert len({row['access_token_expires_at'] for row in rows}) == 1
-    assert next(row for row in rows if row['user_id'] == users[2])['created_at'] > created_at
+    connection = AsyncMock()
+    monkeypatch.setattr(handler, 'connect_zoom', connection)
+    frames = await asgi_call(load('main').app, {}, path='/oauth/zoom/callback', method='GET',
+                             query=urlencode({'code': secrets.token_urlsafe(24)}).encode())
+    assert frames[0]['status'] == 422
+    connection.assert_not_awaited()
+    after = await (await observer.execute('SELECT * FROM credentials WHERE user_id=ANY(%s) ORDER BY user_id', (users,))).fetchall()
+    assert after == before

@@ -6,7 +6,7 @@ import pytest
 from zoom_support import NOW, database, function, load
 
 CALLS=[
-    pytest.param('load_zoom_meeting',(31,),marks=pytest.mark.zoom(9)),
+    pytest.param('load_meeting_row',(31,),marks=pytest.mark.zoom(9)),
     pytest.param('insert_zoom_meeting',(11,7,'User title','all',98765432101,None,NOW,'https://example.invalid/fresh'),marks=pytest.mark.zoom(9)),
     pytest.param('associate_zoom_meeting_session',(11,31,'actual',NOW),marks=pytest.mark.zoom(11)),
     pytest.param('set_zoom_transcript_status',([31],'ready'),marks=pytest.mark.zoom(12)),
@@ -31,7 +31,7 @@ async def test_meeting_sql_failures_propagate_without_transaction_or_http_owners
 @pytest.mark.zoom(9)
 @pytest.mark.parametrize('row',[None,{'meeting_id':31,'org_id':11,'summary_status':'pending'}])
 async def test_load_zoom_meeting_uses_internal_id_and_returns_native_row(row):
-    call=function(load('utils.db.meetings'),'load_zoom_meeting');db=database();db.row=row
+    call=function(load('utils.db.meetings'),'load_meeting_row');db=database();db.row=row
     assert await call(db,31)==row
     assert len(db.calls)==1 and db.calls[0][1]==(31,)
     assert not {'commit','lease_enter'} & set(db.events)

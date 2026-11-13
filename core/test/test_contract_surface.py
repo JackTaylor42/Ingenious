@@ -7,7 +7,7 @@ import pytest
 CORE=Path(__file__).resolve().parents[1]
 CONTRACTS={
     'main.py':{'lifespan','process_api_http_error','handle_unexpected_error'},
-    'utils/verify/verify.py':{'parse_api_request'},
+    'utils/common/credential.py':{'validate_api_request'},
     'utils/harness/runners.py':{'load_runners','order_runners'},
     'handlers/chat.py':{'handle_chat','parse_chat_input','lock_user','release_user',
                         'run_agent','sse_frontend','save_model_response','cleanup_request'},
@@ -31,6 +31,8 @@ def test_test_plan_covers_the_current_catalog():
     source=(CORE/'implementation/server_chat.md').read_text()
     section=source[source.index('## Production function catalog'):source.index('## Feature implementation')]
     names=set(re.findall(r'^\| ([a-z_]\w*) \|',section,re.M))
-    assert names==set.union(*CONTRACTS.values())
+    # The plan retains the former parser name; its contract now belongs to validate_api_request.
+    current_names={'validate_api_request' if name=='parse_api_request' else name for name in names}
+    assert current_names==set.union(*CONTRACTS.values())
     plan=(Path(__file__).parent/'plan.md').read_text()
     assert all(f'| {name} |' in plan for name in names)

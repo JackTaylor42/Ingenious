@@ -9,7 +9,7 @@ from support import Database
 
 
 CASES = [
-    ('users', 'insert_user'), ('users', 'load_user_login'),
+    ('users', 'insert_user'), ('users', 'load_user_password'),
     ('sessions', 'load_session'),
     ('sessions', 'upsert_session'), ('sessions', 'refresh_session'), ('sessions', 'delete_session'),
 ]
@@ -19,7 +19,7 @@ def arguments(name):
     ticket = digest(secrets.token_urlsafe(32))
     return {
         'insert_user': ('account', '', '', password_hash(), NOW),
-        'load_user_login': ('account',),
+        'load_user_password': ('account',),
         'load_session': (7,),
         'upsert_session': (7, ticket, NOW, NOW + timedelta(hours=1)),
         'refresh_session': (7, NOW + timedelta(hours=1)), 'delete_session': (7,),
@@ -48,7 +48,7 @@ async def test_sql_results_parameterization_and_caller_ownership(module, name, f
     if name == 'insert_user':
         assert 'on conflict (user_name) do nothing' in sql and 'returning user_id' in sql
         assert args[3] not in query
-    if name == 'load_user_login':
+    if name == 'load_user_password':
         assert 'password_hash' in sql and 'where user_name = %s' in sql and 'select *' not in sql
     if name == 'load_session':
         assert 'for update' in sql and 'user_id = %s' in sql and 'ticket = %s' not in sql
@@ -77,7 +77,7 @@ async def test_sql_failure_and_cancellation_propagate_without_owning_transaction
 
 
 @pytest.mark.parametrize('module,name', [case for case in CASES if case[1] in
-                                        {'insert_user', 'load_user_login', 'load_session'}])
+                                        {'insert_user', 'load_user_password', 'load_session'}])
 @pytest.mark.parametrize('cancel', [False, True])
 async def test_sql_fetch_failures_do_not_become_missing_rows(module, name, cancel):
     operation = function(load('utils.db.' + module), name)

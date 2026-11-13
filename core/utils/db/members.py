@@ -32,7 +32,7 @@ async def list_organization_members(connection, org_id, user_ids=None):
     return await cursor.fetchall()
 
 
-async def insert_membership(connection, org_id, user_id):
+async def insert_member(connection, org_id, user_id):
     """Insert membership without overwriting a conflict and return the affected row count."""
     cursor = await connection.execute(
         """
@@ -58,7 +58,7 @@ async def update_member_role(connection, org_id, user_id, position):
     return cursor.rowcount
 
 
-async def delete_membership(connection, org_id, user_id):
+async def delete_member(connection, org_id, user_id):
     """Delete an approved membership and return the affected row count."""
     cursor = await connection.execute(
         """

@@ -46,11 +46,12 @@ class Endpoint:
             self.events.append('status:'+str(args[-1]))
             return 1
         self.dependencies={
-            'parse_api_request':AsyncMock(side_effect=parse),
+            'validate_api_request':AsyncMock(side_effect=parse),
             'check_zoom_access':AsyncMock(return_value={'access_token':self.access,'issuer_user_id':'connected-host'}),
             'list_organization_members':AsyncMock(return_value=[{'user_id':7,'position':'Leader'}]),
             'lock_organization':AsyncMock(return_value=None),
-            'load_zoom_meeting':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
+            'load_meeting_row':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
+            'load_meeting_detail':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
             'load_zoom_meeting_candidates':AsyncMock(return_value=[{'title':'Zoom title','start_time':NOW,
                 'zoom_number':NUMBER,'occurrence_id':None}]),
             'load_zoom_registration':AsyncMock(return_value={'zoom_number':NUMBER,

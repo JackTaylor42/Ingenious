@@ -27,14 +27,14 @@ async def test_each_handler_success_shape_and_connection_boundary(item,monkeypat
     if status==204:assert body is None
     else:
         assert isinstance(body,dict) and not {'success','err_msg'} & body.keys()
-    names=endpoint.names();assert names[0]=='parse_api_request'
+    names=endpoint.names();assert names[0]=='validate_api_request'
     existing_mutation=item[3] in MUTATIONS-{'organizations/register','tasks/create','users/delete'}
     if existing_mutation or item[3]=='tasks/create':
         assert names.index('lock_organization')<min(names.index(name) for name in
           ('list_organization_members','get_organization') if name in names)
     else:assert 'lock_organization' not in names
     for name,args,_ in endpoint.calls:
-        if name not in {'parse_api_request','load_meeting_summary','filter_not_applied'}:
+        if name not in {'validate_api_request','load_meeting_summary','filter_not_applied','change_task_field'}:
             assert args[0] is endpoint.db,f'{name} must share the caller-owned connection'
     assert endpoint.db.released and 'commit' in endpoint.db.events
 
@@ -48,7 +48,7 @@ async def test_missing_required_argument_is_recorded_before_422(item,key,monkeyp
     endpoint=Endpoint(monkeypatch,item);args=deepcopy(item[5]);del args[key]
     status,body=await endpoint.invoke(args)
     assert status==422 and set(body)=={'detail'} and isinstance(body['detail'],str)
-    assert endpoint.names()==['parse_api_request'] and not endpoint.db.events
+    assert endpoint.names()==['validate_api_request'] and not endpoint.db.events
 
 
 INVALID=[]
@@ -67,7 +67,7 @@ async def test_argument_types_and_database_integer_range(item,key,bad,monkeypatc
     endpoint=Endpoint(monkeypatch,item);args=deepcopy(item[5]);args[key]=bad
     status,body=await endpoint.invoke(args)
     assert status==422 and set(body)=={'detail'} and isinstance(body['detail'],str)
-    assert endpoint.names()==['parse_api_request'] and not endpoint.db.events
+    assert endpoint.names()==['validate_api_request'] and not endpoint.db.events
 
 
 PERMISSIONS=[pytest.param(item,role,marks=pytest.mark.information(item[0]),id=f'{item[3]}:{role}')
@@ -88,7 +88,7 @@ async def test_actor_permission_matrix(item,role,monkeypatch):
     if status>=400:
         assert set(body)=={'detail'} and isinstance(body['detail'],str)
         assert not set(endpoint.names()) & {'insert_manual_snapshot','insert_task','update_member_role','update_organization_leader',
-          'delete_membership','remove_membership','delete_organization','delete_task','delete_meeting','set_meeting_visibility'}
+          'delete_member','remove_membership','delete_organization','delete_task','delete_meeting','set_meeting_visibility'}
         if route.startswith(('tasks/','meetings/')) and (role is None):assert body['detail']=='Requested item is unavailable.'
 
 
@@ -96,7 +96,7 @@ async def test_actor_permission_matrix(item,role,monkeypatch):
 async def test_shared_verifier_error_stops_each_handler(item,monkeypatch):
     endpoint=Endpoint(monkeypatch,item)
     async def rejected(*args):raise HTTPException(422,'Caller rejected.')
-    patch_dependency(monkeypatch,endpoint.module,'parse_api_request',rejected)
+    patch_dependency(monkeypatch,endpoint.module,'validate_api_request',rejected)
     assert await endpoint.invoke()==(422,{'detail':'Caller rejected.'})
     assert endpoint.calls==[] and endpoint.db.events==[]
 
@@ -112,7 +112,7 @@ async def test_action_exception_rolls_back_and_propagates(item,cancel,monkeypatc
     endpoint.db.fail='lease_enter';endpoint.db.error=error
     with pytest.raises(type(error)) as caught:await endpoint.invoke()
     assert caught.value is error
-    assert endpoint.names()==['parse_api_request']
+    assert endpoint.names()==['validate_api_request']
 
 
 @pytest.mark.parametrize('item',ALL)
@@ -129,7 +129,7 @@ async def test_database_unavailability_is_controlled_503(item,boundary,failure,m
     error=(PoolTimeout if failure=='pool-timeout' else ConnectionFailure)('synthetic private database detail')
     if boundary=='verify':
         async def unavailable(*args):raise error
-        patch_dependency(monkeypatch,endpoint.module,'parse_api_request',unavailable)
+        patch_dependency(monkeypatch,endpoint.module,'validate_api_request',unavailable)
     elif boundary in {'acquire','commit'}:
         endpoint.db.fail='lease_enter' if boundary=='acquire' else 'commit';endpoint.db.error=error
     else:
@@ -149,7 +149,7 @@ async def test_non_connection_database_error_propagates(item,monkeypatch):
     endpoint=Endpoint(monkeypatch,item)
     error=SerializationFailure('synthetic database operation failure')
     async def failed(*args):raise error
-    patch_dependency(monkeypatch,endpoint.module,'parse_api_request',failed)
+    patch_dependency(monkeypatch,endpoint.module,'validate_api_request',failed)
     with pytest.raises(SerializationFailure) as caught:await endpoint.invoke()
     assert caught.value is error and endpoint.db.events==[]
 
@@ -170,3 +170,31 @@ async def test_cancellation_inside_action_is_not_http_error(item,boundary,monkey
     with pytest.raises(asyncio.CancelledError):await endpoint.invoke()
     assert endpoint.db.released
     if item[3]=='users/delete':assert endpoint.app.state.chat_guards=={}
+
+
+@pytest.mark.parametrize('route', ['tasks/read','tasks/history','meetings/read','meetings/visibility-preview'])
+@pytest.mark.parametrize('supplied_org', [None, True, 999])
+async def test_item_reads_authorize_stored_org_and_ignore_frontend_org(route,supplied_org,monkeypatch):
+    from information_support import api
+    endpoint=Endpoint(monkeypatch,api(route))
+    args=deepcopy(endpoint.api[5])
+    if supplied_org is not None:
+        args['org_id']=supplied_org
+    assert (await endpoint.invoke(args))[0]==200
+    assert all(call[1]==11 for call in endpoint.named('list_organization_members'))
+    assert not endpoint.named('lock_organization')
+
+
+@pytest.mark.parametrize('route', [
+    'tasks/overview','tasks/to-dos','tasks/due-date','tasks/status','tasks/visibility','tasks/assignees','tasks/delete',
+    'meetings/visibility','meetings/delete',
+])
+async def test_item_changes_reject_wrong_org_before_authority_and_writes(route,monkeypatch):
+    from information_support import api
+    endpoint=Endpoint(monkeypatch,api(route))
+    loader='load_task_row' if route.startswith('tasks/') else 'load_meeting_row'
+    endpoint.overrides[loader]={'org_id':22}
+    assert await endpoint.invoke()==(422,{'detail':'Requested item is unavailable.'})
+    assert endpoint.named('lock_organization')==[(endpoint.db,11)]
+    assert not endpoint.named('list_organization_members')
+    assert not set(endpoint.names()) & {'insert_manual_snapshot','set_meeting_visibility','delete_task','delete_meeting'}

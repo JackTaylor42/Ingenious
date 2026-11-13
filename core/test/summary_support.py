@@ -100,11 +100,11 @@ class Endpoint:
         async def parse(request):
             operation = 'meetings/summary'
             request.state.request_id = 'summary-request'
-            self.calls.append(('parse_api_request', (operation,), {}))
+            self.calls.append(('validate_api_request', (operation,), {}))
             return await request.json()
-        patch_dependency(monkeypatch, self.module, 'parse_api_request', parse)
-        for name in ('load_zoom_meeting', 'list_organization_members', 'lock_organization',
-                     'insert_task', 'insert_meeting_snapshot', 'set_meeting_summary_status',
+        patch_dependency(monkeypatch, self.module, 'validate_api_request', parse)
+        for name in ('load_meeting_row', 'list_organization_members', 'lock_organization',
+                     'insert_task', 'set_meeting_summary_status',
                      'set_zoom_transcript_status'):
             patch_dependency(monkeypatch, self.module, name, AsyncMock(side_effect=self.operation(name)), required=False)
         patch_dependency(monkeypatch, self.module, 'run_summary_agent', self.run_model, required=False)
@@ -115,7 +115,7 @@ class Endpoint:
             self.db.events.append(name)
             if name in self.errors:
                 raise self.errors[name]
-            if name == 'load_zoom_meeting':
+            if name == 'load_meeting_row':
                 return deepcopy(self.meeting)
             if name == 'list_organization_members':
                 if len(args) > 2:
@@ -124,8 +124,6 @@ class Endpoint:
                                 and len(self.named(name)) > 1 else self.roster)
             if name == 'insert_task':
                 return 20 + len(self.named(name))
-            if name == 'insert_meeting_snapshot':
-                return 100 + len(self.named(name))
             return 1
         return execute
 

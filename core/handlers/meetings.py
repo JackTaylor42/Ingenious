@@ -8,19 +8,21 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from starlette.responses import Response
-from utils.verify.verify import parse_api_request, validate_id
-from utils.information.members import can_view, validate_member, validate_executive
+from utils.common.credential import validate_api_request
+from utils.common.verify import validate_id
+from utils.information.members import Role, can_view, validate_member, validate_executive
 from utils.db.organizations import lock_organization
 from utils.db.members import list_organization_members
-from utils.db.users import load_people
+from utils.db.users import load_users
 from utils.db.tasks import (load_organization_tasks, load_meeting_related_tasks, insert_manual_snapshot,
-                            insert_task, insert_meeting_snapshot)
+                            insert_task, load_task_detail)
 from utils.db.meetings import (load_organization_meetings, set_meeting_visibility, delete_meeting,
-                               load_zoom_meeting, set_zoom_transcript_status, set_meeting_summary_status)
-from utils.information.tasks import require_task, visibility_effects
-from utils.information.meetings import (require_meeting, load_meeting_summary,
+                               load_meeting_row, set_zoom_transcript_status, set_meeting_summary_status)
+from utils.information.tasks import visibility_effects
+from utils.information.meetings import (validate_read_meeting, validate_change_meeting, load_meeting_summary,
                                         validate_summary_submission, prepare_summary_result)
-from utils.harness.summary import run_summary_agent, finish_summary_file_operation
+from utils.harness.summary import run_summary_agent
+from utils.common.guards import shield_operation
 
 
 logger = logging.getLogger(__name__)
@@ -28,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 async def handle_list_meetings(request: Request):
     """Return currently accessible meeting metadata in descending meeting-time order."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -49,21 +51,17 @@ async def handle_list_meetings(request: Request):
 
 async def handle_read_meeting(request: Request):
     """Combine accessible meeting metadata, current task outcomes, and optional summary fields."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
-    org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
 
     async with request.app.state.pool.connection() as connection:
         # Get the caller's position (role) and check if the caller is a member of this org.
-        role = await validate_member(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
-        meeting = await require_meeting(connection, org_id, meeting_id)
-        # Check visibility.
-        if not can_view(role, meeting['meeting_visibility']):
-            raise HTTPException(422, detail='Requested item is unavailable.')
+        meeting, role = await validate_read_meeting(connection, user_id, meeting_id)
+        # Visibility is checked by the read helper before any linked information is returned.
         
         # Keys for meeting details except for the summary-extracted items.
         meeting_keys = ('meeting_id', 'meeting_title', 'meeting_time', 'meeting_visibility',
@@ -97,10 +95,9 @@ async def handle_read_meeting(request: Request):
 
 async def handle_preview_meeting_visibility(request: Request):
     """Preview changed linked-task visibility and removed assignees without changing DB."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
-    org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
     meeting_visibility = args.get('meeting_visibility')
     if meeting_visibility not in ('all', 'executives'):
@@ -108,10 +105,12 @@ async def handle_preview_meeting_visibility(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Get the caller's position (role) and check if the caller is an executive/leader of this org.
-        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
-        await require_meeting(connection, org_id, meeting_id)
+        meeting, role = await validate_read_meeting(connection, user_id, meeting_id)
+        if role < Role.Executive:
+            raise HTTPException(422, detail='Executive or Leader authority is required.')
+        org_id = meeting['org_id']
         # Get all meeting's related tasks.
 
         tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id)
@@ -132,14 +131,14 @@ async def handle_preview_meeting_visibility(request: Request):
                 task_status=task['status'],
                 task_visibility=meeting_visibility,
                 # Get removed users' information
-                removed_assignees=await load_people(connection, removed)
+                removed_assignees=await load_users(connection, removed)
             ))
     return dict(modified_tasks=modified_tasks)
 
 
 async def handle_change_meeting_visibility(request: Request):
     """Apply meeting and optional linked-task visibility changes."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -153,12 +152,10 @@ async def handle_change_meeting_visibility(request: Request):
     
     async with request.app.state.pool.connection() as connection:
         # One change related to an org at a time.
-        await lock_organization(connection, org_id)
         # Check that caller is an executive/leader of this org.
-        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.        
-        meeting = await require_meeting(connection, org_id, meeting_id)
+        meeting = await validate_change_meeting(connection, user_id, org_id, meeting_id)
 
         # Check if anything has changed from this request. Start with if the visibility has changed.
         changed = meeting['meeting_visibility'] != meeting_visibility
@@ -181,12 +178,14 @@ async def handle_change_meeting_visibility(request: Request):
                     task_visibility, meeting_visibility,
                 )
                 # Get the full task info and change assignees to the modified version.
-                task = await require_task(connection, org_id, task['task_id'])
+                task = await load_task_detail(connection, task['task_id'])
+                if task is None or task['org_id'] != org_id:
+                    raise HTTPException(422, detail='Requested item is unavailable.')
                 snapshot = {key: task[key] for key in task_keys}
                 snapshot['task_visibility'] = meeting_visibility
                 snapshot['assignees'] = [user_id for user_id in task['assignees'] if user_id not in removed]
                 # Insert the new task history with caller as the editor
-                await insert_manual_snapshot(connection, user_id, snapshot)
+                await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
                 # Any task reassignment is marked as a change
                 changed = True
 
@@ -201,25 +200,23 @@ async def handle_change_meeting_visibility(request: Request):
 
 async def handle_delete_meeting(request: Request):
     """Delete a meeting."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
     async with request.app.state.pool.connection() as connection:
         # One change related to an org at a time.
-        await lock_organization(connection, org_id)
         # Check that caller is an executive/leader of this org.
-        await validate_executive(connection, org_id, user_id)
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
-        await require_meeting(connection, org_id, meeting_id)
+        await validate_change_meeting(connection, user_id, org_id, meeting_id)
         await delete_meeting(connection, meeting_id)
     return Response(status_code=204)
 
 
 async def handle_generate_meeting_summary(request: Request):
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     validate_id(meeting_id, 'meeting_id')
@@ -264,7 +261,7 @@ async def handle_generate_meeting_summary(request: Request):
 
         # Check if summary can be processed.
         async with pool.connection() as connection:
-            meeting = await load_zoom_meeting(connection, meeting_id)
+            meeting = await load_meeting_row(connection, meeting_id)
             if meeting is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
             # Check that caller is an executive/leader of the org the meeting belongs to.
@@ -312,14 +309,13 @@ async def handle_generate_meeting_summary(request: Request):
                 members = await list_organization_members(connection, meeting['org_id'])
                 applicable, summary = prepare_summary_result(result, members, meeting['meeting_visibility'])
                 # Save the summary.
-                await finish_summary_file_operation(summary_folder_path.mkdir, parents=True, exist_ok=True)
-                await finish_summary_file_operation(summary_path.write_text,
+                await shield_operation(summary_folder_path.mkdir, parents=True, exist_ok=True)
+                await shield_operation(summary_path.write_text,
                                                     json.dumps(summary, ensure_ascii=False), encoding='utf-8')
                 
                 # Update applicable tasks by adding the task row and the first task history row.
                 for task in applicable:
-                    task_id = await insert_task(connection, meeting['org_id'])
-                    await insert_meeting_snapshot(connection, task_id, meeting_id, task)
+                    await insert_task(connection, meeting['org_id'], True, meeting_id, task)
                 # Update meeting summary status at last.
                 if await set_meeting_summary_status(connection, meeting_id, 'ready') != 1:
                     raise HTTPException(500, detail='Internal server error.')
@@ -338,7 +334,7 @@ async def handle_generate_meeting_summary(request: Request):
         finally:
             # Close file write.
             try:
-                await finish_summary_file_operation(tmp_path.unlink, missing_ok=True)
+                await shield_operation(tmp_path.unlink, missing_ok=True)
             except Exception as error:
                 logger.error('Meeting submission cleanup failed.', extra=dict(operation='meetings/summary',
                              request_id=request.state.request_id, error_type=type(error).__name__))

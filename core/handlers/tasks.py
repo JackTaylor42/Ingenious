@@ -3,19 +3,21 @@
 from datetime import date
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
-from utils.verify.verify import parse_api_request, validate_id
+from utils.common.credential import validate_api_request
+from utils.common.verify import validate_id
 from utils.information.members import Role, can_view, validate_member, validate_executive
 from utils.information.tasks import validate_task_fields
 from utils.db.organizations import lock_organization
-from utils.db.users import load_people
+from utils.db.users import load_users
 from utils.db.tasks import (load_organization_tasks, load_task_history, count_task_history,
                             insert_task, insert_manual_snapshot, delete_task)
-from utils.information.tasks import require_task, validate_assignees, visibility_effects, change_task_field
+from utils.information.tasks import (validate_read_task, validate_change_task, validate_assignees,
+                                      visibility_effects, change_task_field)
 
 
 async def handle_list_tasks(request: Request):
     """Return accessible current tasks grouped by completion and ordered by due date."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -38,7 +40,7 @@ async def handle_list_tasks(request: Request):
 
         # Get the information of all related users.
         user_ids = {user_id for task in tasks for user_id in task['assignees']}
-        people = await load_people(connection, sorted(user_ids))
+        people = await load_users(connection, sorted(user_ids))
         completed_tasks, incompleted_tasks = [], []
         for task in tasks:
             item = {key: task[key] for key in task_keys}
@@ -57,7 +59,7 @@ async def handle_list_tasks(request: Request):
 
 async def handle_create_task(request: Request):
     """Manually create task and its initial manual snapshot."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Validate all fields.
     org_id, task_name, task_visibility, overview, due_date, to_dos, assignee_ids = await validate_task_fields(args)
@@ -69,59 +71,50 @@ async def handle_create_task(request: Request):
         await validate_executive(connection, org_id, user_id)
         # Check assginees to see if all matches the task's visibility and insert task with first task history.
         assignees = await validate_assignees(connection, org_id, assignee_ids, task_visibility)
-        task_id = await insert_task(connection, org_id)
-        snapshot = dict(task_id=task_id, task_name=task_name, status='incomplete', task_visibility=task_visibility,
+        snapshot = dict(task_name=task_name, status='incomplete', task_visibility=task_visibility,
                         overview=overview, due_date=due_date, to_dos=to_dos, assignees=assignees)
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        task_id = await insert_task(connection, org_id, False, user_id, snapshot)
     return JSONResponse(dict(task_id=task_id), status_code=201)
 
 
 async def handle_read_task(request: Request):
     """Return current task details and history count."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
-    org_id = validate_id(args.get('org_id'), 'org_id')
     task_id = validate_id(args.get('task_id'), 'task_id')
 
     async with request.app.state.pool.connection() as connection:
         # Check user's membership to match task visibility
-        role = await validate_member(connection, org_id, user_id)
-        current = await require_task(connection, org_id, task_id)
-        if not can_view(role, current['task_visibility']):
-            raise HTTPException(422, detail='Requested item is unavailable.')
+        current, _ = await validate_read_task(connection, user_id, task_id)
 
         # Keys for a task detail page.
         task_keys = ('task_id', 'task_name', 'task_visibility',
                      'status', 'overview', 'due_date', 'to_dos')
         detail = {key: current[key] for key in task_keys}
         # Get the names of the assignees and conut history.
-        detail['assignees'] = await load_people(connection, current['assignees'])
+        detail['assignees'] = await load_users(connection, current['assignees'])
         detail['history_count'] = await count_task_history(connection, task_id)
     return detail
 
 
 async def handle_read_task_history(request: Request):
     """Return all snapshots after checking current task visibility and source-meeting access."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
-    org_id = validate_id(args.get('org_id'), 'org_id')
     task_id = validate_id(args.get('task_id'), 'task_id')
 
     async with request.app.state.pool.connection() as connection:
         # Check user's membership to match task visibility
-        role = await validate_member(connection, org_id, user_id)
-        current = await require_task(connection, org_id, task_id)
-        if not can_view(role, current['task_visibility']):
-            raise HTTPException(422, detail='Requested item is unavailable.')
+        current, role = await validate_read_task(connection, user_id, task_id)
 
         # Load all snapshots.
         snapshots = await load_task_history(connection, task_id)
         # Get all user IDs in all past assignees and editor of each history and their info.
         user_ids = {user_id for snapshot in snapshots for user_id in snapshot['assignees']}
         user_ids.update(snapshot['editor'] for snapshot in snapshots if snapshot['editor'] is not None)
-        people = await load_people(connection, sorted(user_ids))
+        people = await load_users(connection, sorted(user_ids))
         people_by_id = {person['user_id']: person for person in people}
 
         history = []
@@ -147,7 +140,7 @@ async def handle_read_task_history(request: Request):
 
 async def handle_change_task_overview(request: Request):
     """Append a complete snapshot replacing the task's overview."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -158,18 +151,17 @@ async def handle_change_task_overview(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
-        snapshot = await change_task_field(connection, org_id, task_id, 'overview', overview)
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        snapshot = await change_task_field(snapshot, 'overview', overview)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_change_task_to_dos(request: Request):
     """Append a complete snapshot replacing to-do descriptions."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -180,18 +172,17 @@ async def handle_change_task_to_dos(request: Request):
     
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
-        snapshot = await change_task_field(connection, org_id, task_id, 'to_dos', to_dos)
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        snapshot = await change_task_field(snapshot, 'to_dos', to_dos)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_change_task_due_date(request: Request):
     """Append a complete snapshot setting or clearing due date."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -213,18 +204,17 @@ async def handle_change_task_due_date(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
-        snapshot = await change_task_field(connection, org_id, task_id, 'due_date', due_date)
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        snapshot = await change_task_field(snapshot, 'due_date', due_date)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_change_task_status(request: Request):
     """Append a complete snapshot changing completion status."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -235,18 +225,17 @@ async def handle_change_task_status(request: Request):
     
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
-        snapshot = await change_task_field(connection, org_id, task_id, 'status', status)
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        snapshot = await change_task_field(snapshot, 'status', status)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_change_task_visibility(request: Request):
     """Append one snapshot combining visibility changes and ineligible-assignee removal."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -257,11 +246,10 @@ async def handle_change_task_visibility(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Check that the task belongs to the org and get its current snapshot.
-        current = await require_task(connection, org_id, task_id)
+        current = snapshot
         # Get members removed from changing visibility.
         removed = await visibility_effects(connection, org_id, current['assignees'], current['task_visibility'], task_visibility)
         # Preserve the other task fields in the new history row.
@@ -271,13 +259,13 @@ async def handle_change_task_visibility(request: Request):
         # Save visibility and assignment changes.
         snapshot['task_visibility'] = task_visibility
         snapshot['assignees'] = [user_id for user_id in current['assignees'] if user_id not in removed]
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_change_task_assignees(request: Request):
     """Validate additions and removals against current assignments, then save one snapshot."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -302,11 +290,10 @@ async def handle_change_task_assignees(request: Request):
 
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Check that the task belongs to the org and get its current snapshot.
-        current = await require_task(connection, org_id, task_id)
+        current = snapshot
         # Reject additions already assigned and removals that are not assigned.
         current_assignees = set(current['assignees'])
         for assignee_id in add:
@@ -326,13 +313,13 @@ async def handle_change_task_assignees(request: Request):
         snapshot['assignees'] = new_assignees + [
             user_id for user_id in current['assignees'] if user_id not in remove
             ]
-        await insert_manual_snapshot(connection, user_id, snapshot)
+        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
     return Response(status_code=204)
 
 
 async def handle_delete_task(request: Request):
     """Delete a task and its history."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
@@ -340,10 +327,8 @@ async def handle_delete_task(request: Request):
     
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
-        await lock_organization(connection, org_id)
         # The caller must be an exec.
-        await validate_executive(connection, org_id, user_id)
+        await validate_change_task(connection, user_id, org_id, task_id)
         # Check that the task belongs to the org before deleting it.
-        await require_task(connection, org_id, task_id)
         await delete_task(connection, task_id)
     return Response(status_code=204)

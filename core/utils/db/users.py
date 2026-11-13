@@ -16,7 +16,7 @@ async def insert_user(connection, user_name, first_name, last_name, password_has
     return row['user_id'] if row else None
 
 
-async def load_user_login(connection, user_name):
+async def load_user_password(connection, user_name):
     """Return the ID and password by user name used in login."""
     cursor = await connection.execute(
         """
@@ -45,7 +45,7 @@ async def check_user(connection, user_id):
     return exists
 
 
-async def load_people(connection, user_ids):
+async def load_users(connection, user_ids):
     """Return ordered distinct identities, retaining missing IDs with null display names."""
     # ::integer() casts Python list into PostgreSQL integer list.
     # Left join to maintain invalid user ID and return null fields for displaying assignees/meeting registrant whose accounts are deleted.

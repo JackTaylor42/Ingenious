@@ -14,11 +14,11 @@ from information_support import APIS, SQL, changing, load, patch_dependency, sna
 async def test_change_field_composes_real_require_task(monkeypatch):
     access=load('utils.information.tasks');tasks=load('utils.information.tasks');connection=object()
     row=snapshot(status='complete')
-    read=AsyncMock(return_value=row);patch_dependency(monkeypatch,access,'load_task',read)
-    result=await tasks.change_task_field(connection,11,21,'overview','replacement')
+    read=AsyncMock(return_value=row);patch_dependency(monkeypatch,access,'load_task_detail',read)
+    result=await tasks.change_task_field(row,'overview','replacement')
     assert result is row and result['overview']=='replacement'
     assert result['task_history_id']==row['task_history_id']
-    assert read.await_count==1 and read.call_args.args[0] is connection
+    read.assert_not_awaited()
 
 
 @pytest.mark.information(6)
@@ -31,9 +31,9 @@ async def test_membership_removal_composes_real_assignment_cleanup(monkeypatch):
         return rows
     async def delete(*args):calls.append('delete');return 1
     patch_dependency(monkeypatch,tasks,'load_organization_tasks',read)
-    patch_dependency(monkeypatch,load('utils.information.tasks'),'load_task',
-                     AsyncMock(side_effect=lambda connection,org_id,task_id:deepcopy(next(row for row in rows if row['task_id']==task_id))))
-    patch_dependency(monkeypatch,members,'delete_membership',delete)
+    patch_dependency(monkeypatch,load('utils.information.tasks'),'load_task_detail',
+                     AsyncMock(side_effect=lambda connection,task_id:deepcopy(next(row for row in rows if row['task_id']==task_id))))
+    patch_dependency(monkeypatch,members,'delete_member',delete)
     result=await members.remove_membership(connection,11,8)
     assert calls==['read','delete']
     assert result==[row|{'assignees':[7]} for row in rows]
@@ -93,7 +93,7 @@ def test_sql_modules_are_leaves_and_handlers_contain_no_sql():
 @pytest.mark.information(1)
 def test_verifier_uses_session_query_without_removing_user_query():
     from types import ModuleType
-    users=load('utils.db.users');verify=load('utils.verify.verify')
+    users=load('utils.db.users');verify=load('utils.common.credential')
     from session_support import load as session_module
     sessions=session_module('utils.db.sessions')
     assert any(value is sessions.load_session or (isinstance(value,ModuleType) and value is sessions) for value in vars(verify).values())

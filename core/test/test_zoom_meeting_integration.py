@@ -23,6 +23,7 @@ def require_handlers():
 async def workflow(postgres,monkeypatch,tmp_path):
     p=postgres;org=await create_organization(p);other_org=await create_organization(p)
     protocol=load('utils.zoom.zoom');freeze(monkeypatch,protocol)
+    freeze(monkeypatch,load('utils.zoom.credential'))
     issued=tokens()
     async with p.pool.connection() as c:
         await load('utils.db.credentials').upsert_credential(c,p.user,'zoom','connected-host',issued)
@@ -130,7 +131,9 @@ async def test_native_processed_summary_preserves_association_and_file(workflow)
         await c.execute("UPDATE meetings SET summary_status='ready' WHERE meeting_id=%s",(meeting,))
     before=list(w['calls']);original=(w['path']/f'{meeting}.md').read_bytes()
     assert await w['call']('transcript',{'meeting_id':meeting,'uuid':'other'})==(409,{'detail':'Meeting has already been processed.'})
-    assert w['calls']==before and (w['path']/f'{meeting}.md').read_bytes()==original
+    assert len(w['calls'])==len(before)+1
+    assert w['calls'][-1].url.path=='/v2/past_meetings/other'
+    assert (w['path']/f'{meeting}.md').read_bytes()==original
     async with p.pool.connection() as c:
         row=await (await c.execute('SELECT meeting_zoom_uuid,transcript_status FROM meetings WHERE meeting_id=%s',(meeting,))).fetchone()
         assert row==dict(meeting_zoom_uuid='actual',transcript_status='ready')

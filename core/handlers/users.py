@@ -9,13 +9,13 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg.errors import ForeignKeyViolation
-from utils.verify.verify import parse_api_request, parse_request_envelope, parse_account_args, validate_login_fields
+from utils.common.credential import validate_api_request, hash_password, verify_password
+from utils.common.verify import parse_request_envelope, parse_account_args, validate_login_fields
 from utils.information.members import Role, remove_membership, require_member_roles
-from utils.verify.passwords import hash_password, verify_password
 from utils.db.sessions import load_session, upsert_session, delete_session
 from utils.db.organizations import list_user_led_organizations, list_user_organizations, lock_organization
 from utils.db.tasks import insert_manual_snapshot
-from utils.db.users import insert_user, load_user_login, delete_user
+from utils.db.users import insert_user, load_user_password, delete_user
 
 
 logger = logging.getLogger(__name__)
@@ -32,9 +32,7 @@ async def handle_create_user(request: Request):
     if not isinstance(args.get('first_name'), str) or not isinstance(args.get('last_name'), str):
         raise HTTPException(422, detail='first_name and last_name must be strings.')
     logger.info('API request accepted. request_id=%s operation=%s request_ts=%s',
-                request.state.request_id, 'users/create', request_ts.isoformat(),
-                extra=dict(operation='users/create', request_id=request.state.request_id,
-                           request_ts=request_ts))
+                request.state.request_id, 'users/create', request_ts.isoformat())
 
     # Hash the password. scrypt is slow and blocking so worked on a separate thread. 
     password_hash = await asyncio.to_thread(hash_password, args['password'])
@@ -55,13 +53,11 @@ async def handle_login_user(request: Request):
     # Check username/password and log request.
     validate_login_fields(args)
     logger.info('API request accepted. request_id=%s operation=%s request_ts=%s',
-                request.state.request_id, 'users/login', request_ts.isoformat(),
-                extra=dict(operation='users/login', request_id=request.state.request_id,
-                           request_ts=request_ts))
+                request.state.request_id, 'users/login', request_ts.isoformat())
 
     # Get ID and password hash and check agains login args.
     async with request.app.state.pool.connection() as connection:
-        user = await load_user_login(connection, args['user_name'].lower())
+        user = await load_user_password(connection, args['user_name'].lower())
     if user is None or not await asyncio.to_thread(verify_password, args['password'], user['password_hash']):
         raise HTTPException(401, detail='Invalid login credentials.')
 
@@ -123,7 +119,7 @@ async def handle_logout_user(request: Request):
 
 async def handle_delete_user(request: Request):
     """Reject leadership and delete all account effects atomically."""
-    parsed = await parse_api_request(request)
+    parsed = await validate_api_request(request)
     user_id = parsed['user_id']
 
     async with request.app.state.pool.connection() as connection:
@@ -146,7 +142,7 @@ async def handle_delete_user(request: Request):
         for membership in memberships:
             changes = await remove_membership(connection, membership['org_id'], user_id)
             for snapshot in changes:
-                await insert_manual_snapshot(connection, user_id, snapshot)
+                await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
         # Delete the user.
         await delete_user(connection, user_id)
     return Response(status_code=204)

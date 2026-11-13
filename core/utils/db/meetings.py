@@ -26,8 +26,8 @@ async def load_organization_meetings(connection, org_id):
     return await cursor.fetchall()
 
 
-async def load_meeting(connection, org_id, meeting_id):
-    """Return meeting details within the requested organization, or None."""
+async def load_meeting_detail(connection, meeting_id):
+    """Return display details and the stored organization for a meeting, or None."""
     cursor = await connection.execute(
         """
         SELECT meeting_id, org_id, meeting_title, meeting_zoom_number, meeting_zoom_link,
@@ -43,9 +43,9 @@ async def load_meeting(connection, org_id, meeting_id):
         FROM meetings
         LEFT JOIN users
             ON users.user_id = meetings.user_id
-        WHERE org_id = %s AND meeting_id = %s
+        WHERE meeting_id = %s
         """,
-        (org_id, meeting_id),
+        (meeting_id,),
     )
     return await cursor.fetchone()
 
@@ -75,8 +75,8 @@ async def delete_meeting(connection, meeting_id):
     return cursor.rowcount
 
 
-async def load_zoom_meeting(connection, meeting_id):
-    """Return all information of a meeting."""
+async def load_meeting_row(connection, meeting_id):
+    """Return the stored meeting row and its organization, or None."""
     cursor = await connection.execute(
         """
         SELECT *

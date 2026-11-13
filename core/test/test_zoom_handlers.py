@@ -36,7 +36,7 @@ async def test_invalid_callback_is_controlled(query):
 
 
 def connect(monkeypatch):
-    module=load('handlers.zoom'); protocol=load('utils.zoom.zoom'); function(module,'handle_connect_zoom')
+    module=load('handlers.zoom'); protocol=load('utils.zoom.credential'); function(module,'handle_connect_zoom')
     db=database(); issued=tokens(); client=object(); calls=[]
     async def parse(incoming):
         return dict(user_id=7,args={'code':' '+issued['access_token']+' '})
@@ -55,11 +55,11 @@ def connect(monkeypatch):
         assert args==(db,7,'zoom','shared',issued);calls.append('upsert')
     async def update(*args):
         assert args==(db,'zoom','shared',issued);calls.append('update');return 2
-    dependencies=dict(parse_api_request=AsyncMock(side_effect=parse),
+    dependencies=dict(validate_api_request=AsyncMock(side_effect=parse),
         exchange_zoom_code=AsyncMock(side_effect=exchange),load_zoom_user_id=AsyncMock(side_effect=identity),
         lock_issuer_credentials=AsyncMock(side_effect=lock),upsert_credential=AsyncMock(side_effect=upsert),
         update_issuer_credentials=AsyncMock(side_effect=update))
-    for name,value in dependencies.items():bind(monkeypatch,module if name=='parse_api_request' else protocol,name,value)
+    for name,value in dependencies.items():bind(monkeypatch,module if name=='validate_api_request' else protocol,name,value)
     incoming=request(app=SimpleNamespace(state=SimpleNamespace(pool=db,zoom_client=client)))
     return module,db,incoming,dependencies,calls
 
@@ -94,8 +94,8 @@ async def test_shared_update_failure_rolls_back_actor_upsert(monkeypatch):
 @pytest.mark.parametrize('code',[None,False,7,'','  '])
 async def test_invalid_code_fails_before_network_or_writes(monkeypatch,code):
     module,db,incoming,dependencies,calls=connect(monkeypatch)
-    dependencies['parse_api_request'].side_effect=None
-    dependencies['parse_api_request'].return_value=dict(user_id=7,args={'code':code})
+    dependencies['validate_api_request'].side_effect=None
+    dependencies['validate_api_request'].return_value=dict(user_id=7,args={'code':code})
     with pytest.raises(HTTPException) as error:await module.handle_connect_zoom(incoming)
     assert error.value.status_code==422 and calls==[] and db.events==[]
 
@@ -123,7 +123,7 @@ async def test_registered_connect_composes_real_parser_network_and_sql(monkeypat
     import logging
     from support import asgi_call
     main = load('main'); db = database(); issued = tokens()
-    verify=load('utils.verify.verify');function(verify,'validate_session')
+    verify=load('utils.common.credential');function(verify,'validate_session')
     validation=AsyncMock()
     async def authenticate(*args,**kwargs):
         async with db.connection():pass
@@ -168,73 +168,18 @@ async def test_unrelated_foreign_key_failure_is_not_misreported_as_deleted_actor
     assert error.value is failure and db.events == ['lease_enter', 'rollback', 'lease_exit']
 
 
-async def test_code_only_callback_connects_configured_user_without_redirect(monkeypatch, canary, caplog):
-    module = load('handlers.zoom'); db = database(); client = object()
-    monkeypatch.setenv('ZOOM_TEST_USER_ID', '7')
-    monkeypatch.setattr(module, 'check_user', AsyncMock(return_value=True))
-    connection = AsyncMock()
-    monkeypatch.setattr(module, 'connect_zoom', connection)
-    incoming = request(query=urlencode({'code': canary, 'user_id': 8}).encode(), method='GET',
-                       app=SimpleNamespace(state=SimpleNamespace(pool=db, zoom_client=client)))
-    response = await module.handle_zoom_callback(incoming)
-    assert response.status_code == 204 and response.body == b'' and 'location' not in response.headers
-    assert response.headers['cache-control'] == 'no-store' and response.headers['referrer-policy'] == 'no-referrer'
-    module.check_user.assert_awaited_once_with(db, 7)
-    connection.assert_awaited_once_with(db, client, 7, canary)
-    assert db.events == ['lease_enter', 'commit', 'lease_exit']
-    assert all(canary not in str(record.__dict__) for record in caplog.records)
-
-
-@pytest.mark.parametrize('setting', [None, '', ' ', 'invalid', '1.5', str(2**31), str(-(2**31)-1)])
-async def test_code_only_callback_requires_valid_server_configuration(monkeypatch, canary, setting):
+@pytest.mark.parametrize('setting', [None, '7', 'invalid'])
+async def test_code_only_callback_is_rejected_without_exchange(monkeypatch, canary, caplog, setting):
     module = load('handlers.zoom'); connection = AsyncMock()
     monkeypatch.setattr(module, 'connect_zoom', connection)
     if setting is None:
         monkeypatch.delenv('ZOOM_TEST_USER_ID', raising=False)
     else:
         monkeypatch.setenv('ZOOM_TEST_USER_ID', setting)
-    with pytest.raises(HTTPException) as error:
-        await module.handle_zoom_callback(request(query=urlencode({'code': canary}).encode(), method='GET'))
-    assert error.value.status_code == 500 and error.value.detail == 'Internal server error.'
-    connection.assert_not_awaited()
-
-
-async def test_code_only_callback_unknown_test_user_stops_before_exchange(monkeypatch, canary):
-    module = load('handlers.zoom'); db = database(); connection = AsyncMock()
-    monkeypatch.setenv('ZOOM_TEST_USER_ID', '7')
-    monkeypatch.setattr(module, 'check_user', AsyncMock(return_value=False))
-    monkeypatch.setattr(module, 'connect_zoom', connection)
-    incoming = request(query=urlencode({'code': canary}).encode(), method='GET',
-                       app=SimpleNamespace(state=SimpleNamespace(pool=db)))
+    incoming = request(query=urlencode({'code': canary, 'user_id': 7}).encode(), method='GET')
     with pytest.raises(HTTPException) as error:
         await module.handle_zoom_callback(incoming)
-    assert error.value.status_code == 422 and error.value.detail == 'User not found.'
+    assert error.value.status_code == 422 and error.value.detail == 'Invalid Zoom authorization callback.'
+    assert error.value.headers == {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
     connection.assert_not_awaited()
-    assert db.events == ['lease_enter', 'rollback', 'lease_exit']
-
-
-@pytest.mark.parametrize('query', [b'code=x&state=', b'code=x&code=y', b'code=x&error=access_denied',
-                                  b'error=access_denied', b'code=', b'code=++'])
-async def test_malformed_callback_cannot_fall_back_to_test_user(monkeypatch, query):
-    module = load('handlers.zoom'); connection = AsyncMock()
-    monkeypatch.setenv('ZOOM_TEST_USER_ID', '7')
-    monkeypatch.setattr(module, 'connect_zoom', connection)
-    with pytest.raises(HTTPException) as error:
-        await module.handle_zoom_callback(request(query=query, method='GET'))
-    assert error.value.status_code == 422
-    connection.assert_not_awaited()
-
-
-@pytest.mark.parametrize('failure', [502, 504, 'cancel'])
-async def test_code_only_callback_preserves_connection_failures(monkeypatch, canary, failure):
-    import asyncio
-    module = load('handlers.zoom'); db = database()
-    monkeypatch.setenv('ZOOM_TEST_USER_ID', '7')
-    monkeypatch.setattr(module, 'check_user', AsyncMock(return_value=True))
-    expected = asyncio.CancelledError() if failure == 'cancel' else HTTPException(failure, 'Controlled Zoom failure.')
-    monkeypatch.setattr(module, 'connect_zoom', AsyncMock(side_effect=expected))
-    incoming = request(query=urlencode({'code': canary}).encode(), method='GET',
-                       app=SimpleNamespace(state=SimpleNamespace(pool=db, zoom_client=object())))
-    with pytest.raises(type(expected)) as error:
-        await module.handle_zoom_callback(incoming)
-    assert error.value is expected
+    assert all(canary not in str(record.__dict__) for record in caplog.records)
