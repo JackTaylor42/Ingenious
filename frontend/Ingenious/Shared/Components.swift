@@ -106,19 +106,18 @@ struct IndeterminateBar: View {
     @State private var offset: CGFloat = -1
 
     var body: some View {
-        GeometryReader { proxy in
-            Capsule().fill(Color.controlTrack)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(Color.textAccent)
-                        .frame(width: proxy.size.width * 0.33)
-                        .offset(x: offset * proxy.size.width)
-                }
-                .clipShape(.capsule)
-        }
-        .frame(height: 6)
-        .onAppear {
-            withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { offset = 1 }
-        }
+        Capsule().fill(Color.controlTrack)
+            .frame(height: 6)
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color.textAccent)
+                    .visualEffect { [offset] capsule, track in
+                        capsule.scaleEffect(x: 0.33, anchor: .leading).offset(x: offset * track.size.width)
+                    }
+            }
+            .clipShape(.capsule)
+            .onAppear {
+                withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { offset = 1 }
+            }
     }
 }
 
