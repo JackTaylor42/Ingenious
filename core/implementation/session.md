@@ -13,10 +13,10 @@
 | File | Status | Responsibility |
 | --- | --- | --- |
 | core/db/create.sql | Implemented | Provides users.password_hash and sessions; includes only a salted hash of the approved admin password in the seed. |
-| core/utils/db/users.py | Implemented | Provides insert_user and load_user_login alongside existing existence, displayed-person, and account-deletion SQL. |
+| core/utils/db/users.py | Implemented | Provides insert_user and load_user_password alongside existing existence, displayed-person, and account-deletion SQL. |
 | core/utils/db/sessions.py | Implemented | Provides load_session, upsert_session, refresh_session, and delete_session. |
-| core/utils/verify/passwords.py | Implemented | Provides hash_password and verify_password using hashlib.scrypt. |
-| core/utils/verify/verify.py | Implemented | Implements protected request parsing and validate_session, excluding handler-owned account creation, login, and logout. |
+| core/utils/common/credential.py | Implemented | Password hashing/verification, validate_session, and validate_api_request for protected APIs except logout. |
+| core/utils/common/verify.py | Implemented | validate_id, validate_login_fields, parse_account_args, and parse_request_envelope; parsing alone makes no session changes. |
 | core/handlers/users.py | Implemented | Provides handle_create_user, handle_login_user, and handle_logout_user alongside the existing account-deletion workflow. |
 | core/main.py | Implemented | Imports and explicitly registers the three new handlers. No new application resource or middleware. |
 | core/API usage.md | Implemented | Describes creation/login/logout, the bearer header, request bodies, responses, sliding expiration, and authentication errors. |
@@ -56,7 +56,7 @@
 - Database functions take an existing connection. They execute SQL and return native results, without acquiring connections, committing, normalizing input, checking permissions, or raising HTTP errors.
 - Handlers own their account-creation and login transactions. validate_session owns the short authentication transaction used by the parser.
 - Password functions perform blocking password work only. Async handlers call them through asyncio.to_thread so password calculation does not block unrelated requests.
-- Keep ticket hashing inline in login and validate_session. It does not need a separate single-use wrapper or token service.
+- Keep ticket hashing inline in login, logout, and validate_session. It does not need a separate single-use wrapper or token service.
 - Existing shared HTTP error formatting remains responsible for controlled responses and safe diagnostics.
 
 ## Password function catalog
@@ -77,7 +77,7 @@
 - Encode passwords with UTF-8, preserving their exact characters. Set dklen to 64 and maxmem to 268435456 bytes (256 MiB) explicitly. These are fixed calculation settings, not additional stored fields; maxmem is a limit rather than an allocation guarantee.
 - Creation, verification, and one-time seed generation share this format. Do not add special malformed-stored-hash handling.
 
-### hash_password — core/utils/verify/passwords.py — implemented
+### hash_password — core/utils/common/credential.py — implemented
 
 - **Description:** Create a salted password hash that can be checked later.
 - **Input:** A password string already checked against the agreed 8–20 character and no-whitespace rules.
@@ -85,7 +85,7 @@
 - **Output:** One encoded string containing the algorithm name, work settings, salt, and derived hash for users.password_hash. Never return the plaintext password.
 - **Implementation detail:** Use the exact shared format, UTF-8 encoding, salt size, work settings, derived-hash length, and memory allowance above.
 
-### verify_password — core/utils/verify/passwords.py — implemented
+### verify_password — core/utils/common/credential.py — implemented
 
 - **Description:** Check a submitted password against a stored account hash.
 - **Input:** The submitted password string and stored password_hash string.
@@ -101,7 +101,7 @@
 - **Modify:** Insert one users row. Use the existing username uniqueness constraint with ON CONFLICT (user_name) DO NOTHING to report a duplicate without exposing a database error.
 - **Output:** New integer user_id, or null if the lowercase username already exists. Caller owns commit and the HTTP conflict response. ON CONFLICT DO NOTHING never changes an existing user or session.
 
-### load_user_login — core/utils/db/users.py — implemented
+### load_user_password — core/utils/db/users.py — implemented
 
 - **Description:** Fetch the information needed to check login credentials.
 - **Input:** Caller-owned connection and normalized user_name.
@@ -137,17 +137,26 @@
 
 ## Request parsing and authentication function catalog
 
-### validate_session — core/utils/verify/verify.py — implemented
+### validate_session — core/utils/common/credential.py — implemented
 
 - **Input:** Pool, user_id, plaintext ticket. No logout parameter.
 - **Modify:** Hash with SHA-256 and lock the user's session. Missing or mismatched sessions return 401 without mutation. For a matching row, capture current time after locking. Delete expired rows and commit before raising 401; otherwise refresh to at least authentication time plus one hour and commit.
 - **Output:** None on success; controlled 401 for incorrect/replaced or expired sessions. Used only by protected APIs other than logout.
 
-### parse_api_request — core/utils/verify/verify.py — implemented
+### validate_api_request — core/utils/common/credential.py — implemented
 
 - **Input:** Request only.
 - **Modify:** Generate UUID and UTC metadata, read JSON, require an object, PostgreSQL-range integer user_id excluding Boolean, args object, and a Bearer header. Call validate_session. Log safe metadata using the matched backend route; no argument or ticket logging.
-- **Output:** user_id and original args. Malformed JSON or a non-object body returns 400; invalid fields return 422; session rejection returns 401. Creation, login, and logout parse directly in their handlers.
+- **Output:** user_id and original args. Malformed JSON or a non-object body returns 400; invalid fields return 422; session rejection returns 401. Creation/login use parse_account_args; logout uses parse_request_envelope from utils/common/verify.py.
+
+### Parsing helpers — core/utils/common/verify.py
+
+| Function | Input | Modify | Output |
+| --- | --- | --- | --- |
+| validate_id | Value and field name | Validate an actual integer in PostgreSQL signed 32-bit range, excluding bool | Original integer or 422 |
+| validate_login_fields | args | Check whitespace-free username, lowercase length at most 30, and UTF-8 password of 8–20 characters with no whitespace | None or 422; does not normalize or write |
+| parse_account_args | Request | Decode JSON and require object body and args; no authentication | args; malformed JSON 400, non-object body/args 422 |
+| parse_request_envelope | Request | Decode JSON, validate user_id and args; no authentication or logging | user_id/args; malformed or non-object body 400, invalid fields 422 |
 
 ## Account handler catalog
 
@@ -155,33 +164,33 @@
 
 - **Description:** Create an account and return its identity without logging it in.
 - **Input:** Request containing args.user_name, args.first_name, args.last_name, and args.password. No existing user_id or ticket required.
-- **Modify:** Parse JSON directly in the handler and check username/password types and limits. Require first_name and last_name to be strings, permitting empty strings under existing rules; normalize the three name fields to lowercase without adding a nonblank requirement. Call hash_password through asyncio.to_thread. Open the account write transaction and call insert_user with an explicit account creation time. Commit before success. Do not create a session, organization, or membership.
+- **Modify:** Call parse_account_args and validate_login_fields to check username/password types, whitespace, UTF-8 password encoding, and limits. Require first_name and last_name to be strings, permitting empty strings under existing rules; normalize the three name fields to lowercase without adding a nonblank requirement. Call hash_password through asyncio.to_thread. Open the account write transaction and call insert_user with an explicit account creation time. Commit before success. Do not create a session, organization, or membership.
 - **Output:** HTTP 201 containing user_id. An existing lowercase username, including a case-only variation, returns HTTP 409 with detail `Username already exists.` and leaves the original account unchanged. Invalid fields return 422. Reuse the existing account handler's database-unavailability handling and shared error formatter.
 
 ### handle_login_user — core/handlers/users.py — implemented
 
 - **Description:** Verify credentials and issue a replacement session ticket for that user.
 - **Input:** Request containing args.user_name and args.password. No existing user_id or ticket required.
-- **Modify:** Parse JSON directly in the handler; require a string username and check its length after lowercasing before lookup. Use the lowercase username to read load_user_login in a short connection, then release that connection before calling verify_password through asyncio.to_thread. On success, generate a random ticket with secrets.token_urlsafe(32), hash it with SHA-256, capture login time, and set expiration one hour later. Open a write transaction and call upsert_session. Commit before returning the plaintext ticket. No device identity or other user's session is involved.
+- **Modify:** Call parse_account_args and validate_login_fields; require a whitespace-free string username and check its length after lowercasing before lookup. Use the lowercase username to read load_user_password in a short connection, then release that connection before calling verify_password through asyncio.to_thread. On success, generate a random ticket with secrets.token_urlsafe(32), hash it with SHA-256, capture login time, and set expiration one hour later. Open a write transaction and call upsert_session. Commit before returning the plaintext ticket. No device identity or other user's session is involved.
 - **Output:** HTTP 200 containing user_id, plaintext ticket, and timezone-aware end_time. Unknown username and wrong password use the same controlled HTTP 401 explanation. Invalid input uses 422. Do not expose the password hash or full database row.
 - **Account-deletion overlap:** If the user is deleted before saving the session, translate the sessions user foreign-key failure to controlled invalid-login 401 after rollback. Do not misclassify unrelated database errors or introduce a new account lock/guard.
 
 ### handle_logout_user — core/handlers/users.py — implemented
 
 - **Input:** Request containing user_id, empty args, and a Bearer ticket.
-- **Modify:** Parse directly without parse_api_request or validate_session. Reject invalid arguments before session mutation. Hash the ticket and lock the session by user_id. Missing sessions and malformed/missing Bearer headers return 401 saying User is already logged out. Mismatched tickets return Session ticket is incorrect or replaced and preserve the row. Matching tickets delete the row. Commit before returning an expiration error.
+- **Modify:** Call parse_request_envelope without validate_api_request or validate_session. Reject invalid arguments before session mutation. Hash the ticket and lock the session by user_id. Missing sessions and malformed/missing Bearer headers return 401 saying User is already logged out. Mismatched tickets return Session ticket is incorrect or replaced and preserve the row. Matching tickets delete the row. Commit before returning an expiration error.
 - **Output:** Empty 204 for a valid logout; 401 saying User is already logged out for an expired matching session. Other input and database error handling remains unchanged.
 
 ## Existing functions and routes to preserve
 
 | Function/file | Input | Modify | Output |
 | --- | --- | --- | --- |
-| check_user, core/utils/db/users.py | Connection and user_id. | Existing read-only existence query; no source change required. | Boolean, still used by chat admission and the configured Zoom test callback. |
+| check_user, core/utils/db/users.py | Connection and user_id. | Existing read-only existence query; no source change required. | Boolean, used by chat admission after acquiring its guard. |
 | delete_user, core/utils/db/users.py | Connection and user_id. | Existing deletion; the new foreign key additionally cascades sessions without extra SQL. | Existing affected-row count. |
-| handle_delete_user, core/handlers/users.py | Existing protected request. | Authentication now happens through its existing parser call; preserve leadership checks, organization cleanup, and chat guard. | Existing empty 204 or controlled domain error. |
+| handle_delete_user, core/handlers/users.py | Existing protected request. | Authentication now happens through its existing parser call; preserve leadership checks, sorted organization locks, and assignment/membership cleanup. Account deletion does not acquire chat_guards. | Existing empty 204 or controlled domain error. |
 | parse_chat_input and handle_chat, core/handlers/chat.py | Existing request and authenticated parser result. | Inherit authentication through the current parser call; keep post-guard existence recheck, message order, persistence, and SSE lifetime. No session-specific source edits needed. | Existing prepared input and SSE/HTTP responses. |
-| Existing frontend handlers in organizations.py, members.py, tasks.py, meetings.py, and zoom.py | Existing request with the new bearer header. | Already call parse_api_request before endpoint processing. No duplicated ticket logic or handler edits needed. | Existing endpoint responses after authentication. |
-| handle_zoom_callback, core/handlers/zoom.py | Existing browser query parameters and optional configured test owner. | Preserve forwarding and code-only test connection. No application session lookup. | Existing controlled redirect, empty test success, or protocol error. |
+| Existing frontend handlers in organizations.py, members.py, tasks.py, meetings.py, and zoom.py | Existing request with the new bearer header. | Already call validate_api_request before endpoint processing. No duplicated ticket logic or handler edits needed. | Existing endpoint responses after authentication. |
+| handle_zoom_callback, core/handlers/zoom.py | Browser query parameters containing state plus code or access_denied. | Forward the result to the fixed iOS return URI. No code exchange, database mutation, or application session lookup. | HTTP 302 redirect or controlled 422 callback error, with no-store and no-referrer headers. |
 | lifespan, core/main.py | FastAPI application. | Existing pool, clients, runners, and guards only. No source change required. | Existing async resource lifetime. |
 | process_api_http_error and handle_unexpected_error, core/main.py | Existing request/error or middleware continuation. | Reuse safe logging and controlled formatting without new authentication middleware or formatter. | Existing controlled HTTP responses, including authored 401 details. |
 
@@ -222,14 +231,14 @@
 - DO NOT add a separate refresh API, refresh-token system, or background expiry worker.
 - DO NOT roll back a committed refresh because the endpoint later fails.
 - DO NOT return an expired-session error before the required deletion commits.
-- DO NOT let a stale ticket refresh or delete a newer session, or delete a session by user_id alone.
+- DO NOT let a stale ticket refresh or delete a newer session. SQL refresh/deletion uses user_id only after ticket comparison under the same transaction’s row lock.
 - DO NOT use already logged out for an incorrect/replaced ticket when a current session exists.
 - DO NOT cancel or repeatedly reauthenticate already-admitted requests solely because logout or another login invalidates their ticket.
-- DO NOT require an application ticket on the Zoom browser callback or remove its approved code-only testing branch.
+- DO NOT require an application ticket on the Zoom browser callback or restore its removed code-only test-user branch.
 - DO NOT change Zoom token refresh, shared credential ownership, or organization permission rules through this feature.
 - DO NOT duplicate authentication across every handler or add authentication middleware, services, classes, DTOs, an ORM, or a new logging layer.
 - DO NOT let database helpers own connections/commits, raise HTTP errors, or import handlers/verification modules.
-- DO NOT remove check_user, chat's existence recheck, or account-deletion guards merely because session authentication is added.
+- DO NOT remove check_user, chat's existence recheck, or account-deletion organization locks merely because session authentication is added. Account deletion deliberately has no chat guard.
 - DO NOT add migrations, automatic schema changes, or an automatic database reset.
 - DO NOT add special malformed-stored-hash handling or a separate admin-password provisioning system.
 - DO NOT add frontend implementation, password reset/change, account-profile editing, additional login methods, or other unrequested APIs.

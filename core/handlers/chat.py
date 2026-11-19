@@ -126,7 +126,7 @@ async def run_agent(runners, messages, queue, state, pool):
                 async with asyncio.timeout(120):
                     async with await agent.astream_events({'messages': messages}, version='v3') as stream:
                         async for message in stream.messages:
-                            async for delta in message.text:
+                            async for delta in message.text: 
                                 output_started = True
                                 queue.put_nowait(('text', delta))
                             output_started = True

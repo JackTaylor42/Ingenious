@@ -5,7 +5,7 @@
 
 This document records the agreed organization, meeting, task, history, and account-management API design. It describes behavior and returned information, not implementation code. The decisions come from the API review following docs/EGMUIUX.md and the database descriptions. Explicit decisions made during that review replace conflicting frontend-document assumptions for this MVP.
 
-There are 29 implemented Information APIs, including manual summary extraction. Account creation, login, and logout are implemented separately under session.md. The 29 Information APIs use POST and accept the acting user's integer user_id plus an args object and bearer ticket. The fields listed under each API are the contents of args. The frontend supplies the active org_id for existing Information APIs; organization discovery and membership listing let it obtain organization IDs. POST /meetings/summary instead derives org_id from its internal meeting_id.
+There are 29 implemented Information APIs, including manual summary extraction. Account creation, login, and logout are implemented separately under session.md. The 29 Information APIs use POST and accept the acting user's integer user_id plus an args object and bearer ticket. The fields listed under each API are the contents of args. List/create and ordinary item mutations use frontend org_id. /tasks/read, /tasks/history, /meetings/read, /meetings/visibility-preview, and /meetings/summary derive it from the stored item. Reads ignore an extra frontend org_id; mutations lock the supplied organization and reject mismatched stored ownership.
 
 | API | Purpose | Successful HTTP status |
 | --- | --- | --- |
@@ -39,19 +39,19 @@ There are 29 implemented Information APIs, including manual summary extraction. 
 | /tasks/delete | Permanently delete a task and its history | 204 |
 | /users/delete | Delete the caller's account after leaving every organization | 204 |
 
-Zoom meeting registration is implemented separately under zoom.md. Manual transcript retrieval and POST /meetings/summary provide the agreed retry paths; cited-source reads and automatic processing remain excluded. The existing /chat API retains controlled HTTP/SSE responses. Shared parsing now rejects invalid envelopes with 422 and rejected sessions with 401. It stores no Requests. Unexpected HTTP failures retain the approved single exception/traceback log while frontend 500 responses remain generic. Implemented account deletion uses the agreed per-user chat guard. Earlier suggestions to separately change chat malformed-JSON handling were withdrawn; reuse the current shared verifier.
+Zoom meeting registration is implemented separately under zoom.md. Manual transcript retrieval and POST /meetings/summary provide the agreed retry paths; cited-source reads and automatic processing remain excluded. The existing /chat API retains controlled HTTP/SSE responses. Shared parsing returns 400 for malformed JSON or non-object bodies, 422 for invalid envelope fields, and 401 for rejected sessions. It stores no Requests. Unexpected HTTP failures retain the approved single exception/traceback log while frontend 500 responses remain generic. Account deletion does not acquire a chat guard; an active chat may fail after account deletion. Earlier suggestions to separately change chat malformed-JSON handling were withdrawn; reuse the current shared verifier.
 
 ## Shared request, access, and response choices
 
 The top-level user_id identifies the acting user. It is not a person being edited or assigned. Other user IDs have explicit argument names. The caller supplies an Authorization Bearer ticket belonging to that user_id. The shared parser authenticates the session; current membership, role, and visibility still determine domain access.
 
-For organization-owned data, check the caller's current database membership, role, and leadership on every operation. Do not trust a role supplied by the frontend or a cached role. A supplied meeting or task must belong to the supplied org_id. The frontend chooses which controls to show; backend operations still enforce authority.
+For organization-owned data, check the caller's current database membership, role, and leadership on every operation. Do not trust a role supplied by the frontend or a cached role. For ordinary mutations, the stored item must match the supplied, locked org_id. Read helpers derive org_id from the item before checking current membership and visibility. The frontend chooses which controls to show; backend operations still enforce authority.
 
 Leader is an API display role. The database continues to store only Member or Executive in belongs.position, and organizations.leader_id identifies the Leader. Return Leader when that ID matches the person; their stored membership remains Executive. Enforce this Executive position in API code rather than database triggers: organization creation assigns Executive, role changes cannot target the current Leader, and leadership transfer promotes the recipient before changing the leader. Removal, leaving, and account deletion reject a current Leader. Keep the database foreign key requiring the leader to belong to the organization. All organization-owned mutations lock that organization row before validating current state and hold the lock until the transaction ends. This coordinates participating writers within one organization; ordinary reads and previews do not lock it. Direct SQL and future writers must follow the same leadership rules; the database does not independently enforce the Executive position.
 
-All frontend-facing calls reuse core/utils/verify/verify.py parse_api_request: parse JSON and the user_id/args envelope, validate the bearer session, and commit its sliding one-hour refresh before handler-specific argument checks or action transactions. An expired matching session is deleted and committed before 401. Later argument, permission, or action errors cannot undo the authentication commit. Request metadata is logged without args, passwords, tickets, or a Requests row. Only public account creation/login omit session authentication. Account deletion cascades the session, Messages, and Credentials. Authentication is checked once; admitted operations may finish after logout or replacement login.
+Protected calls other than logout use core/utils/common/credential.py validate_api_request: parse JSON and the user_id/args envelope, validate the bearer session, and commit its sliding one-hour refresh before handler-specific argument checks or action transactions. An expired matching session is deleted and committed before 401. Later argument, permission, or action errors cannot undo the authentication commit. Request metadata is logged without args, passwords, tickets, or a Requests row. Creation/login use parse_account_args without authentication. Logout uses parse_request_envelope, then checks and deletes the ticket in its handler without refreshing it. Account deletion cascades the session, Messages, and Credentials. Authentication is checked once; admitted operations may finish after logout or replacement login.
 
-Database functions take a connection opened by their caller and perform database operations only. They return rows, IDs, counts, or existence results and do not decide permissions, validate proposed changes, assemble complete API responses, or raise business HTTP errors. SQL may derive Leader from membership plus leader_id, return ordered person rows with missing-user names set to null, and group meeting registered_by fields. These data projections do not perform permission checks. Reusable reasoning belongs in core/utils/information. All checks of the actor's membership, role, and visibility belong in handlers; simple endpoint-specific checks stay there too. Reusable helpers may validate assignee eligibility and compute task changes but do not repeat actor authorization. Handlers own manual history insertion and supply the actor ID as editor; cleanup and field-change helpers return prepared task changes without editor arguments. The handler owns the action transaction and passes the same connection to every database call and asynchronous reasoning helper. This replaces the earlier database-operation functions that also performed access checks and assignment decisions.
+Database functions take a connection opened by their caller and perform database operations only. They return rows, IDs, counts, or existence results and do not decide permissions, validate proposed changes, assemble complete API responses, or raise business HTTP errors. SQL may derive Leader from membership plus leader_id, return ordered person rows with missing-user names set to null, and group meeting registered_by fields. These data projections do not perform permission checks. Reusable reasoning belongs in core/utils/information. Reusable validate_member, validate_executive, validate_leader, and task/meeting read/change helpers own shared actor checks. Handlers call these helpers and keep endpoint-specific rules inline. Role is an IntEnum with Member=1, Executive=2, Leader=3; require_member_roles returns each actual Role and whether it meets the requested minimum. Duplicate user IDs retain their strictest requirement. Handlers own manual history insertion and supply the actor ID as editor; cleanup and field-change helpers return prepared task changes without editor arguments. The handler owns the action transaction and passes the same connection to every database call and asynchronous reasoning helper. This replaces the earlier database-operation functions that also performed access checks and assignment decisions.
 
 Successful reads and previews return their agreed data with HTTP 200. Organization and task creation return their agreed identifying data with HTTP 201. Operations modifying existing records, including membership changes and deletions, return HTTP 204 with no body.
 
@@ -59,7 +59,7 @@ No new API returns success, err_msg, or an empty error-message field. Error resp
 
 Names user_name, first_name, last_name, and org_name are normalized to lowercase for storage and comparison. user_name and org_name are unique. Organization creation and search additionally strip leading and trailing whitespace. Task and meeting titles are not subject to the lowercase-name decision. Task names have surrounding whitespace removed and must remain nonblank. Meeting titles use text rather than the rejected 30-character limit.
 
-IDs are integers, except the Zoom meeting number, which is a 64-bit integer. The acting user_id and endpoint IDs must fit PostgreSQL integer bounds, excluding Boolean values. Recorded instants are timestamps including a timezone; due dates contain a date only. Null means unavailable or absent where explicitly permitted. An empty array means a collection is available but contains no entries. Successful read responses keep their documented empty collections.
+Local IDs are integers. The Zoom number is stored as bigint but frontend input must be a positive integer below 10**11, allowing up to 11 digits and excluding Boolean values. The acting user_id and endpoint IDs must fit PostgreSQL integer bounds, excluding Boolean values. Recorded instants are timestamps including a timezone; due dates contain a date only. Null means unavailable or absent where explicitly permitted. An empty array means a collection is available but contains no entries. Successful read responses keep their documented empty collections.
 
 ### Shared person information and ordering
 
@@ -83,7 +83,7 @@ Check and save changes to the same task as one indivisible operation so simultan
 
 Ordinary reads and previews keep the original Read Committed behavior without organization locks; concurrent-read consistency enhancements are excluded for this MVP. Every multi-record mutation is one transaction: either all its changes are saved or none are. Normal membership and eligibility checks still happen when applying a change. Previews do not reserve data, and the apply call does not compare its effects with an earlier preview.
 
-The existing automated meeting-update cutoff remains unchanged: compare the meeting's actual_time with the current snapshot's creation timestamp, skip an older incoming update, and allow at most one snapshot per task and meeting. The accepted delayed-processing limitation remains; this API design adds no evidence-time ordering system.
+Reserved for future matching/update work, not executed by the current new-task-only summary writer: compare the meeting's actual_time with the current snapshot's creation timestamp, skip an older incoming update, and allow at most one snapshot per task and meeting. The accepted delayed-processing limitation remains; this API design adds no evidence-time ordering system.
 
 ### Shared task detail response
 
@@ -203,7 +203,7 @@ Only the current Leader may transfer leadership. The recipient must be another c
 
 **Return:** HTTP 204 with no body.
 
-The current Leader or Executives may remove an ordinary Member. An Executive must first be demoted; the Leader cannot be removed. A nonexistent membership is an error, not successful removal.
+The current Leader or Executives may remove another ordinary Member. Self-removal returns 422 and directs the caller to /organizations/leave. An Executive must first be demoted; the Leader cannot be removed. A nonexistent membership is an error, not successful removal.
 
 Remove the target from all current task assignments in this organization, including completed tasks and both visibility levels. Append one complete snapshot per affected task, with the caller as editor, preserving visibility and other task fields. Remove the membership in the same transaction.
 
@@ -249,7 +249,7 @@ Return only meetings the caller can currently access. Leaders and Executives see
 
 meeting_time uses actual_time when present and otherwise scheduled_time. has_happened is true exactly when actual_time exists; do not infer it from the clock or the scheduled date.
 
-Return the stored transcript and summary statuses directly, just as /meetings/read does. The frontend determines display states from those fields and has_happened. A ready summary_status means both summary and task processing are complete. The future shared processing function must set summary_status to ready only after both finish.
+Return the stored transcript and summary statuses directly, just as /meetings/read does. The frontend determines display states from those fields and has_happened. A ready summary_status means both summary and task processing are complete. The implemented summary handler sets summary_status ready only after the final file and all applicable task histories are saved.
 
 **Order:** meeting_time descending, then meeting_id descending.
 
@@ -257,7 +257,7 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
 
 ### POST /meetings/read
 
-**Input:** integer org_id and integer meeting_id.
+**Input:** integer meeting_id; no org_id is required.
 
 **Return:** the following fields directly, without summary or processing_report wrappers.
 
@@ -279,13 +279,13 @@ Return the stored transcript and summary statuses directly, just as /meetings/re
 | summary_status | pending, ready, or error |
 | tasks_created_count | Integer count of accessible task creations from this meeting |
 | tasks_updated_count | Integer count of accessible task updates from this meeting |
-| not_applied | Visibility-skipped entries containing task_name, due_date, and assignees, or null when unavailable |
+| not_applied | Visibility-skipped entries containing task_name, overview, to_dos, due_date, and assignees, or null when unavailable |
 
 Each tasks entry contains integer task_id, integer task_history_id, string task_name, status as incomplete or complete, due_date as a date or null, and an ordered assignees array of person objects. These values come from each linked task's latest snapshot, not the snapshot recorded by this meeting. task_history_id was retained in this response even though it was removed from /tasks/list and /tasks/read.
 
 The created and updated counts describe this meeting's processing outcomes, filtered to accessible tasks. They do not claim that the displayed latest task values were all produced by this meeting. Creation/update classification remains relevant to these counts but is not returned as an outcome tag on each task.
 
-Each not_applied entry contains exactly nonblank task_name, nullable due_date, and assignees as stored person objects. It has no task ID, history ID, or status. It records only tasks skipped because an executives-only meeting has an ordinary Member assignee. Do not use it for generic errors, omitted material, or task-matching diagnostics. Remove error_reason entirely.
+Each not_applied entry contains exactly nonblank task_name, string overview, ordered string-array to_dos, nullable due_date, and assignees as stored person objects. It has no task ID, history ID, or status. It records only tasks skipped because an executives-only meeting has an ordinary Member assignee. Do not use it for generic errors, omitted material, or task-matching diagnostics. Remove error_reason entirely.
 
 Store user_id, user_name, first_name, and last_name for people_mentioned and for not_applied assignees, populated from the validated roster by the backend. Return those generation-time names without additional person queries. Created tasks remain in the database, not the summary file; their latest assignments and names come from the existing task query, without a separate name query per task. Current meeting and task access rules remain in force.
 
@@ -309,11 +309,11 @@ Only Executives and the Leader may call this API, and only with summary_status p
 
 Before model execution, convert stored actual_time to the supplied timezone using zoneinfo.ZoneInfo and extract its calendar date. Supply the full stored Zoom summary, backend-derived local meeting_date as YYYY-MM-DD, internal meeting ID, and organization IDs/names with the fixed prompt and summary_submission tool. The model resolves relative deadlines from that supplied date without doing timezone conversion itself. Topics are broad short labels; related committed actions are grouped by broader project outcome, including across owners or action deadlines. Incidental chat is excluded. An overall group deadline is a date or null; differing action deadlines remain in to_dos text. Validate the submitted file and all referenced user IDs against the current organization roster. Invalid IDs or any model/tool/result error fail extraction; visibility-ineligible tasks alone enter not_applied while other tasks are created. The existing PostgreSQL date and text[] task columns already support due_date and to_dos.
 
-The full prompt, task-versus-to-do boundary, five new functions, write order, rollback/status handling, temporary cleanup, and accepted concurrency limitations are specified in zoom.md and zoom_description.md. These documents approve manual extraction rather than the old excluded /meetings/reprocess proposal; no automatic worker or task matching is added.
+The full prompt, task-versus-to-do boundary, helper functions, write order, rollback/status handling, temporary cleanup, and accepted concurrency limitations are specified in zoom.md and zoom_description.md. These documents approve manual extraction rather than the old excluded /meetings/reprocess proposal; no automatic worker or task matching is added.
 
 ### POST /meetings/visibility-preview
 
-**Input:** integer org_id, integer meeting_id, and meeting_visibility as all or executives.
+**Input:** integer meeting_id and meeting_visibility as all or executives; derive org_id from the meeting.
 
 **Return:** modified_tasks, an array. Each entry contains integer task_id, string task_name, current task_status as incomplete or complete, resulting task_visibility as all or executives, and removed_assignees, an array of person objects.
 
@@ -379,7 +379,7 @@ Deduplicate assignee IDs and require current eligible organization members. all-
 
 ### POST /tasks/read
 
-**Input:** integer org_id and integer task_id.
+**Input:** integer task_id; no org_id is required.
 
 **Return:** exactly the shared task detail response: task_id, task_name, task_visibility, status, overview, due_date, to_dos, assignees, and history_count.
 
@@ -391,7 +391,7 @@ Require current task access and use the highest task_history_id snapshot. Count 
 
 ### POST /tasks/history
 
-**Input:** integer org_id and integer task_id.
+**Input:** integer task_id; no org_id is required.
 
 **Return:** integer task_id, current string task_name, and history, an array of complete snapshot entries.
 
@@ -510,7 +510,7 @@ Only the current Leader or Executives may permanently delete a task. Delete its 
 
 Before changing anything, check whether the caller leads any organization. If so, reject with HTTP 409 and detail reading “Transfer leadership of every organization you lead before deleting your account.” Do not first leave some organizations and then discover the leadership restriction.
 
-Reject account deletion with 409 while chat holds the existing per-user guard. Reserve that same guard during deletion and release it in finally. Chat must recheck caller existence after acquiring its guard, before message writes, to cover preparation admitted before deletion; keep committed session authentication before guard acquisition. Otherwise, leave every organization: remove current task assignments, including completed-task assignments; append one complete snapshot per affected task with the departing user as editor; preserve visibility and other fields; and remove memberships. Then delete the user row. Save all account-deletion effects in one transaction.
+Account deletion does not acquire chat_guards or reject active chat. Chat rechecks caller existence after acquiring its own guard and before its initial message write; a later account deletion can make final chat persistence fail. Foreign keys prevent orphan messages. Account deletion discovers memberships, locks the organizations by ascending ID, and rechecks leadership before cleanup. Then leave every organization: remove current task assignments, including completed-task assignments; append one complete snapshot per affected task with the departing user as editor; preserve visibility and other fields; and remove memberships. Then delete the user row. Save all account-deletion effects in one transaction.
 
 User deletion cascades their session, Messages, and Credentials. Preserve organizations, registered meetings, historical snapshots, and other users' data. Historical registrant, editor, and assignee IDs remain, with unavailable person names returned as null.
 
