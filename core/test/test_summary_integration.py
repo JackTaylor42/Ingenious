@@ -47,6 +47,7 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     patch_dependency(monkeypatch, model_module, 'order_runners', lambda values: values)
     main = load('main')
     monkeypatch.setattr(main.app.state, 'pool', p.pool, raising=False)
+    monkeypatch.setattr(main.app.state, 'search', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'runners', [candidate], raising=False)
     monkeypatch.setattr(main.app.state, 'chat_guards', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'meeting_guards', {}, raising=False)

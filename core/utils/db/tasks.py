@@ -88,6 +88,22 @@ async def load_one_task_full_history(connection, task_id):
     return await cursor.fetchall()
 
 
+async def load_task_histories(connection, history_ids):
+    """Load specific task snapshots for indexing or passage reconstruction."""
+    if not history_ids:
+        return []
+    cursor = await connection.execute(
+        """
+        SELECT history.*, tasks.org_id
+        FROM tasks_history AS history
+        JOIN tasks USING (task_id)
+        WHERE history.task_history_id = ANY(%s::integer[])
+        """,
+        (list(history_ids),),
+    )
+    return await cursor.fetchall()
+
+
 async def count_task_history(connection, task_id):
     """Return the number of stored snapshots for a task."""
     cursor = await connection.execute(
@@ -144,7 +160,7 @@ async def load_meeting_related_tasks(connection, meeting_id):
 
 
 async def insert_task(connection, org_id, by_meeting, source_id, snapshot):
-    """Insert task with first snapshot and return its generated ID."""
+    """Create a task and return both its task ID and first history ID for indexing."""
     cursor = await connection.execute(
         """
         INSERT INTO tasks (org_id)
@@ -154,11 +170,9 @@ async def insert_task(connection, org_id, by_meeting, source_id, snapshot):
         (org_id,),
     )
     task_id = (await cursor.fetchone())['task_id']
-    if by_meeting:
-        await insert_meeting_snapshot(connection, task_id, source_id, snapshot)
-    else:
-        await insert_manual_snapshot(connection, task_id, source_id, snapshot)
-    return task_id
+    insert_snapshot = insert_meeting_snapshot if by_meeting else insert_manual_snapshot
+    task_history_id = await insert_snapshot(connection, task_id, source_id, snapshot)
+    return dict(task_id=task_id, task_history_id=task_history_id)
 
 
 async def insert_manual_snapshot(connection, task_id, editor, snapshot):

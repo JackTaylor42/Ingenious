@@ -1,9 +1,12 @@
 """Own application resources, explicit routes, and controlled HTTP error responses."""
 
+import asyncio
 import os
 import logging
 import httpx
 from contextlib import asynccontextmanager
+from functools import partial
+from pathlib import Path
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -26,6 +29,9 @@ from handlers.users import handle_create_user, handle_login_user, handle_logout_
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
 from utils.harness.runners import load_runners
+from utils.search.chunking import count_tokens
+from utils.search.embedding import load_embedding_model
+from utils.search.keyword import open_keyword_index
 
 
 logging.basicConfig()
@@ -34,10 +40,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
-    """
-    Own the database pool and Zoom client until application shutdown.
-    DATABASE_DSN supplies the PostgreSQL connection string
-    """
+    """Own bounded optional search resources alongside the existing application resources."""
     dsn = os.environ.get('DATABASE_DSN')
     if not dsn or not dsn.strip():
         raise ValueError('DATABASE_DSN must be configured.')
@@ -55,7 +58,36 @@ async def lifespan(app):
         app.state.chat_guards = {}
         # Prevent two simultaneous requests to modify the same meeting record.
         app.state.meeting_guards = {}
-        yield
+        core = Path(__file__).resolve().parent
+        search = dict(session=None, tokenizer=None, markdown_splitter=None, text_splitter=None,
+                      index=None, writer=None, writer_lock=asyncio.Lock(), inference_lock=asyncio.Lock(),
+                      transcript_directory=os.environ.get('TRANSCRIPT_DIRECTORY'))
+        model_directory = os.environ.get('EMBEDDING_MODEL_DIRECTORY')
+        if model_directory and model_directory.strip():
+            try:
+                search.update(await asyncio.to_thread(load_embedding_model, core / model_directory))
+            except Exception as error:
+                logger.warning('Embedding model unavailable', extra=dict(error_type=type(error).__name__))
+        if search['tokenizer'] is not None:
+            try:
+                from semantic_text_splitter import MarkdownSplitter, TextSplitter
+
+                counter = partial(count_tokens, search['tokenizer'])
+                search.update(markdown_splitter=MarkdownSplitter.from_callback(counter, 500, overlap=64, trim=False),
+                              text_splitter=TextSplitter.from_callback(counter, 500, overlap=64, trim=False))
+            except Exception as error:
+                logger.warning('Passage splitters unavailable', extra=dict(error_type=type(error).__name__))
+        index_directory = os.environ.get('SEARCH_INDEX_DIRECTORY')
+        if index_directory and index_directory.strip():
+            try:
+                search.update(await asyncio.to_thread(open_keyword_index, core / index_directory))
+            except Exception as error:
+                logger.warning('Keyword index unavailable', extra=dict(error_type=type(error).__name__))
+        app.state.search = search
+        try:
+            yield
+        finally:
+            search.clear()
 
 
 app = FastAPI(lifespan=lifespan)

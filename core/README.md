@@ -41,7 +41,7 @@ This activates `core/.venv`, loads `core/.env`, and runs one Granian worker in t
 curl --no-buffer --show-error \
   --header 'Content-Type: application/json' \
   --header "Authorization: Bearer ${SESSION_TICKET}" \
-  --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY"}}' \
+  --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY","timezone":"America/Detroit"}}' \
   http://127.0.0.1:8000/chat
 ```
 
@@ -74,6 +74,14 @@ Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **
 
 The service launcher loads `core/.env` through the Bash-only `source.sh` and is intended only for systemd on the Linux server. The database scripts retain their optional environment-file argument. Start and stop the service directly with `systemctl`; neither operation requires activating your shell's Python environment. View service state with `sudo systemctl status ingenious.service`.
 
+## Search setup
+
+Provision pgvector for PostgreSQL 18 and the Python libraries `markdown-it-py`, `semantic-text-splitter`, `onnxruntime`, `tantivy`, `tokenizers`, and `numpy` in the backend environment. For a new database, use the existing creation command with a database role authorized to create the vector extension. For an existing database, use psql to apply only the vector extension and the `meeting_chunks` and `task_chunks` definitions from [db/create.sql](db/create.sql) in one transaction before running this code.
+
+Set `EMBEDDING_MODEL_DIRECTORY` to a local directory containing the matching `tokenizer.json` and unquantized `model.onnx` for `BAAI/bge-small-en-v1.5`. Set `SEARCH_INDEX_DIRECTORY` to a writable Tantivy directory. Absolute paths and paths relative to `core/` are supported. The server test paths are `.rag/model` and `.rag/index`, both ignored by Git. The provisioned artifacts come from the same [BAAI model revision](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a). The backend loads resources from disk and uses one active inference call with batches of at most four texts.
+
+Tantivy uses its native query syntax and default writer heap. The application can start with either search resource unavailable. Searchable chunks are created for new committed sources after setup. Existing sources and failed indexing batches receive no automatic backfill or rebuild.
+
 ## Accounts and authenticated requests
 
 Create an account through `/users/create` with args.user_name, args.first_name, args.last_name, and args.password. Creation returns user_id without logging in. Then call `/users/login` with args.user_name and args.password to receive user_id, ticket, and end_time. Both public calls need only an args object. Names are stored lowercase; usernames allow at most 30 characters after lowercasing. Passwords preserve exact characters, require 8–20 characters without whitespace, and are stored as salted scrypt hashes.
@@ -94,7 +102,7 @@ The backend exposes 39 application endpoints. Frontend APIs use `POST` and the J
 | `/zoom/meeting/add` | Register a selected meeting in an organization. | 201 |
 | `/zoom/meeting/sessions` | List verified actual sessions from the past month. | 200 |
 | `/zoom/meeting/transcript` | Retrieve, retry, or replace the selected session's transcript. | 204 |
-| `/chat` | Send a prompt using the caller's saved conversation and stream the assistant's response. | 200 (SSE) |
+| `/chat` | Send a prompt and named IANA timezone using the caller's saved conversation and stream the assistant's response. | 200 (SSE) |
 | `/organizations/read` | Read organization details and its people. | 200 |
 | `/organizations/list` | List organizations the caller belongs to. | 200 |
 | `/organizations/search` | Find an exact organization name, or list all organizations. | 200 |

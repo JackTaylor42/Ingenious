@@ -50,7 +50,7 @@ def backend(modules,messages,candidate,monkeypatch):
     async def history(connection,user):
         trace.append('history')
         return [r for r in rows if r['user_id']==user]
-    for name,value in [('check_user',exists),('save_messages',save),('load_user_messages',history)]:
+    for name,value in [('save_messages',save),('load_user_messages',history)]:
         module=chat
         bind(monkeypatch,module,name,value)
     async def build(*args):

@@ -233,16 +233,106 @@ async def test_native_passage_recovery_uses_task_characters_meeting_bytes_and_lo
     selected=[hit(task_rows[0]['chunk_id'],task=task,parent=ids[0],start_index=start,end_index=start+2,chunk_ids=[task_rows[0]['chunk_id']]),
               hit(meeting_rows[0]['chunk_id'],source='meeting',parent=meeting,start_index=offset,end_index=len(raw),heading='Café',chunk_ids=[meeting_rows[0]['chunk_id']])]
     passages=await function(load('chunks'),'load_chunk_passages')(p.pool,selected,tmp_path,ZoneInfo('America/Detroit'))
-    task_result=next(row for row in passages if row['source_type']=='task')
-    meeting_result=next(row for row in passages if row['source_type']=='meeting')
-    assert '世界' in task_result['text'] and task_result['snapshot_status']=='historical'
-    assert 'historical' in task_result['text'].lower()
-    assert task_result['org_id']==org and task_result['task_id']==task
-    assert datetime.fromisoformat(str(task_result['task_history_ts'])).date()==date(2025,12,31)
-    assert meeting_result['text']==raw[offset:].decode() and meeting_result['meeting_id']==meeting
+    task_result=next(row for row in passages if row['Source type']=='task')
+    meeting_result=next(row for row in passages if row['Source type']=='meeting')
+    assert '世界' in task_result['Passage text'] and task_result['Snapshot status']=='historical'
+    assert 'historical' in task_result['Passage text'].lower()
+    assert task_result['Organization ID']==org and task_result['Task ID']==task
+    assert datetime.fromisoformat(str(task_result['Snapshot recorded at'])).date()==date(2025,12,31)
+    assert meeting_result['Passage text']==raw[offset:].decode() and meeting_result['Meeting ID']==meeting
+    assert all(not {'chunk_id','chunk_ids'} & row.keys() for row in passages)
     (tmp_path/f'{meeting}.md').unlink()
     remaining=await load('chunks').load_chunk_passages(p.pool,selected,tmp_path,ZoneInfo('UTC'))
-    assert len(remaining)==1 and remaining[0]['source_type']=='task'
+    assert len(remaining)==1 and remaining[0]['Source type']=='task'
+
+
+@pytest.mark.parametrize('status',['complete','incomplete'])
+@pytest.mark.parametrize('due_date',[None,date(2026,11,20)])
+@pytest.mark.parametrize('snapshot_status',['current','historical'])
+@pytest.mark.parametrize('produced_by',['meeting','manual edition'])
+async def test_native_task_passage_returns_its_own_metadata(postgres,tmp_path,status,due_date,snapshot_status,produced_by):
+    p=postgres;org=await create_organization(p)
+    meeting=await add_meeting(p,org,transcript_status='ready')
+    assignees=[] if produced_by=='meeting' else [p.user]
+    target=dict(status=status,due_date=due_date,overview='selected snapshot',assignees=assignees,
+                task_visibility='executives',meeting_id=meeting if produced_by=='meeting' else None)
+    other=dict(status='incomplete' if status=='complete' else 'complete',
+               due_date=date(2026,12,1) if due_date is None else None,overview='other snapshot',
+               assignees=[p.user] if produced_by=='meeting' else [],task_visibility='all',
+               meeting_id=None if produced_by=='meeting' else meeting)
+    versions=[other,target] if snapshot_status=='current' else [target,other]
+    task,ids=await add_task(p,org,versions)
+    history_id=ids[-1] if snapshot_status=='current' else ids[0]
+    async with p.pool.connection() as connection:
+        row=(await function(load('tasks'),'load_task_histories')(connection,[history_id]))[0]
+        text=function(load('chunking'),'render_task_snapshot')(row)
+        chunks=await function(load('chunks'),'save_task_chunks')(connection,history_id,[prepared(text)])
+    selected=[hit(chunks[0]['chunk_id'],task=task,parent=history_id,start_index=0,end_index=len(text),chunk_ids=[chunks[0]['chunk_id']])]
+    passages=await function(load('chunks'),'load_chunk_passages')(p.pool,selected,tmp_path,ZoneInfo('UTC'))
+    assert len(passages)==1
+    result=passages[0]
+    assert result['Task ID']==task and result['Task history/snapshot ID']==history_id
+    assert result['Task completion status']==status and result['Snapshot status']==snapshot_status
+    assert result['Assignee user IDs']==assignees and result['Task visibility']=='executives'
+    assert result['Produced by']==produced_by
+    assert result['Source meeting ID']==(meeting if produced_by=='meeting' else None)
+    assert result['Editor user ID']==(None if produced_by=='meeting' else p.user)
+    assert result['Source start index']==0 and result['Source end index']==len(text)
+    assert set(result)=={'Source type','Passage text','Organization ID','Organization name','Source start index','Source end index',
+                         'Task ID','Task history/snapshot ID','Task name','Task completion status','Task due date','Snapshot status',
+                         'Snapshot recorded at','Assignee user IDs','Task visibility','Produced by','Source meeting ID','Editor user ID'}
+    assert 'Task due date' in result
+    if due_date is None:assert result['Task due date'] is None
+    else:assert str(result['Task due date'])==due_date.isoformat()
+    assert not {'chunk_id','chunk_ids'} & result.keys()
+
+
+@pytest.mark.parametrize('populated',[False,True])
+@pytest.mark.parametrize('summary_status',['pending','ready','error'])
+@pytest.mark.parametrize('visibility',['all','executives'])
+async def test_native_meeting_passage_returns_complete_model_field_mapping(postgres,tmp_path,populated,summary_status,visibility):
+    p=postgres;org=await create_organization(p);zone=ZoneInfo('America/Detroit')
+    registered=datetime(2026,1,1,2,30,tzinfo=UTC)
+    scheduled=datetime(2026,1,5,15,tzinfo=UTC)
+    actual=datetime(2026,1,5,15,3,tzinfo=UTC) if populated else None
+    fields=dict(meeting_title='Skeletal Product Meeting',meeting_visibility=visibility,
+                scheduled_time=scheduled,actual_time=actual,transcript_status='ready',summary_status=summary_status,
+                meeting_zoom_uuid='synthetic-zoom-uuid' if populated else None,
+                zoom_occurrence_id='synthetic-occurrence-id' if populated else None,
+                meeting_zoom_link='https://example.invalid/meeting/source')
+    meeting=await add_meeting(p,org,**fields)
+    heading='Discussion' if populated else None;subheading='Testing assignments' if populated else None
+    prefix='## Discussion\n### Testing assignments\n' if populated else ''
+    body='世界 testing assignments.\n';raw=(prefix+body).encode()
+    (tmp_path/f'{meeting}.md').write_bytes(raw)
+    start=len(prefix.encode())
+    async with p.pool.connection() as connection:
+        await connection.execute('UPDATE meetings SET meeting_registered_time=%s WHERE meeting_id=%s',(registered,meeting))
+        organization=await load('utils.db.organizations').get_organization(connection,org)
+        source=await load('utils.db.meetings').load_meeting_row(connection,meeting)
+        chunks=await function(load('chunks'),'save_meeting_chunks')(connection,meeting,[
+            dict(start_index=start,end_index=len(raw),text=body,heading=heading,subheading=subheading,embedding=vector())])
+    selected=[hit(chunks[0]['chunk_id'],source='meeting',parent=meeting,start_index=start,end_index=len(raw),
+                  heading=heading,subheading=subheading,chunk_ids=[chunks[0]['chunk_id']])]
+    result=(await function(load('chunks'),'load_chunk_passages')(p.pool,selected,tmp_path,zone))[0]
+    assert set(result)=={'Source type','Passage text','Organization ID','Organization name',
+                         'Meeting ID','Meeting title','Meeting visibility','Scheduled meeting time','Actual meeting time',
+                         'Meeting registered at','Registered by user ID','Zoom meeting UUID','Zoom meeting number',
+                         'Zoom occurrence ID','Zoom meeting link','Zoom summary processing status','Summary/task extraction processing status','Section heading','Subsection heading'}
+    assert result['Source type']=='meeting' and result['Passage text']==body
+    assert not {'start_index','end_index','Source start index','Source end index'} & result.keys()
+    assert result['Organization ID']==org and result['Organization name']==organization['org_name']
+    assert result['Section heading']==heading and result['Subsection heading']==subheading
+    assert result['Registered by user ID']==p.user
+    for name,label in [('meeting_id','Meeting ID'),('meeting_title','Meeting title'),
+                       ('meeting_visibility','Meeting visibility'),('meeting_zoom_uuid','Zoom meeting UUID'),
+                       ('meeting_zoom_number','Zoom meeting number'),('zoom_occurrence_id','Zoom occurrence ID'),
+                       ('meeting_zoom_link','Zoom meeting link'),('transcript_status','Zoom summary processing status'),
+                       ('summary_status','Summary/task extraction processing status')]:
+        assert result[label]==source[name]
+    for name,value in [('Scheduled meeting time',scheduled),('Actual meeting time',actual),('Meeting registered at',registered)]:
+        if value is None:assert result[name] is None
+        else:assert datetime.fromisoformat(str(result[name])).isoformat()==value.astimezone(zone).isoformat()
 
 
 async def test_native_passage_loading_does_not_recheck_candidate_access(postgres,tmp_path):

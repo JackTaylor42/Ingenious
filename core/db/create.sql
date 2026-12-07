@@ -5,6 +5,7 @@ CREATE DATABASE :"database_name";
 
 -- Database creation cannot join the transaction; the complete schema can.
 BEGIN;
+CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TYPE enum_position AS ENUM ('Member', 'Executive');
 CREATE TYPE enum_visibility AS ENUM ('executives', 'all');
 CREATE TYPE enum_task_status AS ENUM ('incomplete', 'complete');
@@ -129,6 +130,28 @@ CREATE TABLE tasks_history (
     UNIQUE (task_id, meeting_id),
     -- Exactly one source: a meeting or a manual editor.
     CONSTRAINT tasks_history_source_required CHECK (num_nonnulls(meeting_id, editor) = 1)
+);
+
+-- Search passages keep original source ranges rather than copies of the source text.
+CREATE TABLE meeting_chunks (
+    meeting_id integer NOT NULL REFERENCES meetings (meeting_id) ON DELETE CASCADE,
+    chunk_id integer GENERATED ALWAYS AS IDENTITY,
+    heading text,
+    subheading text,
+    start_index integer NOT NULL CHECK (start_index >= 0),
+    end_index integer NOT NULL CHECK (end_index > start_index),
+    embedding vector(384) NOT NULL,
+    PRIMARY KEY (meeting_id, chunk_id)
+);
+
+CREATE TABLE task_chunks (
+    task_history_id integer NOT NULL REFERENCES tasks_history (task_history_id) ON DELETE CASCADE,
+    chunk_id integer GENERATED ALWAYS AS IDENTITY,
+    start_index integer NOT NULL CHECK (start_index >= 0),
+    end_index integer NOT NULL CHECK (end_index > start_index),
+    embedding vector(384) NOT NULL,
+    PRIMARY KEY (task_history_id, chunk_id),
+    UNIQUE (task_history_id, start_index, end_index)
 );
 
 -- Speed up searching.

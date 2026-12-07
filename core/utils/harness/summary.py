@@ -45,6 +45,7 @@ async def summary_submission(meeting_id: Annotated[int, Strict()], topics: list[
 
 
 async def run_summary_agent(runners, transcript, meeting_id, meeting_date, members):
+    """Run meeting extraction with its explicit prompt and submission tool."""
     weekdays = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
     roster = ', '.join(
         f'{member["user_id"]}: ' + json.dumps(
@@ -59,7 +60,7 @@ async def run_summary_agent(runners, transcript, meeting_id, meeting_date, membe
     for candidate in order_runners(runners):
         clients, failure, progress = [], None, False
         try:
-            agent, clients = await build_agent(candidate, {}, system_prompt=SUMMARY_PROMPT, tools=[summary_submission])
+            agent, clients = await build_agent(candidate, SUMMARY_PROMPT, [summary_submission])
             async with timeout(120):
                 async with await agent.astream_events({'messages': messages}, version='v3') as stream:
                     async for message in stream.messages:

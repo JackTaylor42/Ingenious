@@ -183,7 +183,7 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
 
 
 def app_for(p,step):
-    app=FastAPI();app.state.pool=p.pool;app.state.chat_guards={}
+    app=FastAPI();app.state.pool=p.pool;app.state.chat_guards={};app.state.search={}
     for required,module,function,route,status,_ in APIS:
         if required<=step:
             app.add_api_route('/'+route,getattr(load('handlers.'+module),function),methods=['POST'],status_code=status)
@@ -277,7 +277,7 @@ async def test_native_pending_chat_rechecks_user_after_account_deleted(postgres,
         parsed=await original(request);ready.set();await resume.wait();return parsed
     patch_dependency(monkeypatch,chat,'parse_chat_input',paused)
     async with asyncio.timeout(5),asyncio.TaskGroup() as group:
-        pending=group.create_task(call(app,other,'chat',{'prompt':'prepared before deletion'}))
+        pending=group.create_task(call(app,other,'chat',{'prompt':'prepared before deletion','timezone':'UTC'}))
         await ready.wait()
         try:assert await call(app,other,'users/delete',{})==(204,None)
         finally:resume.set()

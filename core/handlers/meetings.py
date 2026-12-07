@@ -23,6 +23,7 @@ from utils.information.meetings import (validate_read_meeting, validate_change_m
                                         validate_summary_submission, prepare_summary_result)
 from utils.harness.summary import run_summary_agent
 from utils.common.guards import shield_operation
+from utils.search.indexing import embed_index_task_history, publish_keyword_changes
 
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ async def handle_preview_meeting_visibility(request: Request):
 
 
 async def handle_change_meeting_visibility(request: Request):
-    """Apply meeting and optional linked-task visibility changes."""
+    """Apply visibility changes and index any resulting task snapshots."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -150,6 +151,7 @@ async def handle_change_meeting_visibility(request: Request):
     if type(apply_to_linked_tasks) is not bool:
         raise HTTPException(422, detail='apply_to_linked_tasks must be a boolean.')
     
+    history_ids = []
     async with request.app.state.pool.connection() as connection:
         # One change related to an org at a time.
         # Check that caller is an executive/leader of this org.
@@ -185,7 +187,7 @@ async def handle_change_meeting_visibility(request: Request):
                 snapshot['task_visibility'] = meeting_visibility
                 snapshot['assignees'] = [user_id for user_id in task['assignees'] if user_id not in removed]
                 # Insert the new task history with caller as the editor
-                await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+                history_ids.append(await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot))
                 # Any task reassignment is marked as a change
                 changed = True
 
@@ -195,11 +197,13 @@ async def handle_change_meeting_visibility(request: Request):
         # Error if nothing this function changes no meeting/task status.
         if not changed:
             raise HTTPException(409, detail='Meeting and linked task visibility are unchanged.')
+    if history_ids:
+        await embed_index_task_history(request.app.state.pool, request.app.state.search, history_ids)
     return Response(status_code=204)
 
 
 async def handle_delete_meeting(request: Request):
-    """Delete a meeting."""
+    """Delete a meeting and remove its Tantivy entries while preserving task histories."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -212,10 +216,12 @@ async def handle_delete_meeting(request: Request):
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
         await validate_change_meeting(connection, user_id, org_id, meeting_id)
         await delete_meeting(connection, meeting_id)
+    await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
     return Response(status_code=204)
 
 
 async def handle_generate_meeting_summary(request: Request):
+    """Extract meeting tasks and index their committed first snapshots."""
     parsed = await validate_api_request(request)
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -314,12 +320,13 @@ async def handle_generate_meeting_summary(request: Request):
                                                     json.dumps(summary, ensure_ascii=False), encoding='utf-8')
                 
                 # Update applicable tasks by adding the task row and the first task history row.
+                history_ids = []
                 for task in applicable:
-                    await insert_task(connection, meeting['org_id'], True, meeting_id, task)
+                    stored = await insert_task(connection, meeting['org_id'], True, meeting_id, task)
+                    history_ids.append(stored['task_history_id'])
                 # Update meeting summary status at last.
                 if await set_meeting_summary_status(connection, meeting_id, 'ready') != 1:
                     raise HTTPException(500, detail='Internal server error.')
-            return Response(status_code=204)
         except BaseException:
             # Set the meeting summary status to error.
             # Upon database failure, log and do not raise new http errors.
@@ -338,6 +345,9 @@ async def handle_generate_meeting_summary(request: Request):
             except Exception as error:
                 logger.error('Meeting submission cleanup failed.', extra=dict(operation='meetings/summary',
                              request_id=request.state.request_id, error_type=type(error).__name__))
+        if history_ids:
+            await embed_index_task_history(pool, request.app.state.search, history_ids)
+        return Response(status_code=204)
     finally:
         # Release the guard.
         if guards.get(meeting_id) == owner:

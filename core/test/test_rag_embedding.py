@@ -156,17 +156,16 @@ async def test_existing_shield_returns_value_none_and_propagates_error():
 
 @pytest.mark.parametrize('defect',[None,'width','input-name','session'])
 def test_model_loader_validates_local_artifact_session_contract(tmp_path,monkeypatch,defect):
-    pytest.importorskip('onnxruntime',reason='User-provisioned ONNX Runtime required')
+    onnxruntime=pytest.importorskip('onnxruntime',reason='User-provisioned ONNX Runtime required')
     module=load('embedding')
     from types import SimpleNamespace
-    from information_support import patch_dependency
     tokenizer().save(str(tmp_path/'tokenizer.json'))
     (tmp_path/'model.onnx').write_bytes(b'synthetic model boundary')
     model=SimpleNamespace(
         get_inputs=lambda:[SimpleNamespace(name=name,type='tensor(int64)',shape=['batch','sequence']) for name in (['unexpected'] if defect=='input-name' else ['input_ids','attention_mask','token_type_ids'])],
         get_outputs=lambda:[SimpleNamespace(name='last_hidden_state',type='tensor(float)',shape=['batch','sequence',383 if defect=='width' else 384])])
     session=Mock(return_value=model,side_effect=RuntimeError('synthetic session load') if defect=='session' else None)
-    patch_dependency(monkeypatch,module,'InferenceSession',session)
+    monkeypatch.setattr(onnxruntime,'InferenceSession',session)
     if defect is None:
         result=function(module,'load_embedding_model')(tmp_path)
         assert result['session'] is model and result['tokenizer'] is not None

@@ -19,13 +19,13 @@ try:
     body = source.split('BEGIN;', 1)[1].rsplit('COMMIT;', 1)[0]
     with psycopg.connect(dsn, connect_timeout=3) as connection:
         connection.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
-        connection.execute(sql.SQL('SET LOCAL search_path TO {}').format(sql.Identifier(schema)))
+        connection.execute(sql.SQL('SET LOCAL search_path TO {}, public').format(sql.Identifier(schema)))
         connection.execute(body)
         connection.execute('SET CONSTRAINTS ALL IMMEDIATE')
     created = True
     print('Temporary test schema: ' + schema, flush=True)
     environment = os.environ.copy()
-    environment['TEST_DATABASE_DSN'] = make_conninfo(dsn, options='-csearch_path=' + schema)
+    environment['TEST_DATABASE_DSN'] = make_conninfo(dsn, options='-csearch_path=' + schema + ',public')
     command = [sys.executable, '-m', 'pytest', '-c', 'core/test/pyproject.toml',
                'core/test', '--database', '--tb=no', '--show-capture=no', '-q', *sys.argv[1:]]
     result = subprocess.run(command, env=environment, capture_output=True, text=True)

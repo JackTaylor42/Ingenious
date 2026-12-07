@@ -17,6 +17,8 @@ from utils.zoom.credential import connect_zoom, check_zoom_access
 from utils.zoom.zoom import (validate_zoom_number, load_zoom_meeting_candidates,
                              load_zoom_registration, load_zoom_past_session,
                              load_zoom_past_sessions, load_zoom_meeting_summary, save_zoom_transcript)
+from utils.db.chunks import delete_meeting_chunks
+from utils.search.indexing import embed_index_meeting_summary, publish_keyword_changes
 from utils.db.organizations import lock_organization
 from utils.db.meetings import (load_meeting_row, insert_zoom_meeting, associate_zoom_meeting_session,
                                set_zoom_transcript_status)
@@ -154,7 +156,7 @@ async def handle_zoom_meeting_sessions(request: Request):
 
 
 async def handle_zoom_meeting_transcript(request: Request):
-    """Associate a verified Zoom session and save its Zoom summary as the local transcript source."""
+    """Save a Zoom summary and replace its searchable meeting chunks."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     meeting_id, selected_uuid = args.get('meeting_id'), args.get('uuid')
@@ -206,7 +208,9 @@ async def handle_zoom_meeting_transcript(request: Request):
                 raise HTTPException(409, detail='Zoom session is already assigned to another meeting in this organization.')
             if count != 1:
                 raise HTTPException(422, detail='Requested item is unavailable.')
+            await delete_meeting_chunks(connection, meeting_id)
         associated = True
+        await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
 
         # Double-check the credential before each Zoom API call.
         access = await check_zoom_access(pool, client, user_id)
@@ -230,7 +234,6 @@ async def handle_zoom_meeting_transcript(request: Request):
         async with pool.connection() as connection:
             if await set_zoom_transcript_status(connection, meeting_id, 'ready') != 1:
                 raise HTTPException(500, detail='Internal server error.')
-        return Response(status_code=204)
     except Exception:
         if associated:
             # If the actual time and UUID is saved to the meeting db row,
@@ -246,6 +249,9 @@ async def handle_zoom_meeting_transcript(request: Request):
             raise
         # The shared HTTP handler formats and logs the original failure.
         raise
+    else:
+        await embed_index_meeting_summary(pool, request.app.state.search, meeting_id, content)
+        return Response(status_code=204)
     finally:
         # Release the guard owned by this request, including on cancellation.
         if guards.get(meeting_id) == owner:

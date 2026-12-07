@@ -16,6 +16,7 @@ from utils.db.sessions import load_session, upsert_session, delete_session
 from utils.db.organizations import list_user_led_organizations, list_user_organizations, lock_organization
 from utils.db.tasks import insert_manual_snapshot
 from utils.db.users import insert_user, load_user_password, delete_user
+from utils.search.indexing import embed_index_task_history
 
 
 logger = logging.getLogger(__name__)
@@ -118,10 +119,11 @@ async def handle_logout_user(request: Request):
 
 
 async def handle_delete_user(request: Request):
-    """Reject leadership and delete all account effects atomically."""
+    """Delete an account and index assignment-cleanup snapshots that remain in organizations."""
     parsed = await validate_api_request(request)
     user_id = parsed['user_id']
 
+    history_ids = []
     async with request.app.state.pool.connection() as connection:
         # Reject if there are organizations led by the user.
         if await list_user_led_organizations(connection, user_id):
@@ -142,7 +144,9 @@ async def handle_delete_user(request: Request):
         for membership in memberships:
             changes = await remove_membership(connection, membership['org_id'], user_id)
             for snapshot in changes:
-                await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+                history_ids.append(await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot))
         # Delete the user.
         await delete_user(connection, user_id)
+    if history_ids:
+        await embed_index_task_history(request.app.state.pool, request.app.state.search, history_ids)
     return Response(status_code=204)

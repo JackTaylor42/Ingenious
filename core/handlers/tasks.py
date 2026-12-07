@@ -5,14 +5,15 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
-from utils.information.members import Role, can_view, validate_member, validate_executive
+from utils.information.members import Role, validate_member, validate_executive
 from utils.information.tasks import validate_task_fields
 from utils.db.organizations import lock_organization
 from utils.db.users import load_users
 from utils.db.tasks import (load_organization_tasks, load_one_task_full_history, count_task_history,
                             insert_task, insert_manual_snapshot, delete_task)
 from utils.information.tasks import (validate_read_task, validate_change_task, validate_assignees,
-                                      visibility_effects, change_task_field)
+                                      visibility_effects, change_task_field, read_task_history)
+from utils.search.indexing import embed_index_task_history, publish_keyword_changes
 
 
 async def handle_list_tasks(request: Request):
@@ -58,7 +59,7 @@ async def handle_list_tasks(request: Request):
 
 
 async def handle_create_task(request: Request):
-    """Manually create task and its initial manual snapshot."""
+    """Create a task and index its first committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Validate all fields.
@@ -73,8 +74,9 @@ async def handle_create_task(request: Request):
         assignees = await validate_assignees(connection, org_id, assignee_ids, task_visibility)
         snapshot = dict(task_name=task_name, status='incomplete', task_visibility=task_visibility,
                         overview=overview, due_date=due_date, to_dos=to_dos, assignees=assignees)
-        task_id = await insert_task(connection, org_id, False, user_id, snapshot)
-    return JSONResponse(dict(task_id=task_id), status_code=201)
+        task = await insert_task(connection, org_id, False, user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [task['task_history_id']])
+    return JSONResponse(dict(task_id=task['task_id']), status_code=201)
 
 
 async def handle_read_task(request: Request):
@@ -99,47 +101,18 @@ async def handle_read_task(request: Request):
 
 
 async def handle_read_task_history(request: Request):
-    """Return all snapshots after checking current task visibility and source-meeting access."""
+    """Serve task history through the shared authorized history reader."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     task_id = validate_id(args.get('task_id'), 'task_id')
 
     async with request.app.state.pool.connection() as connection:
-        # Check user's membership to match task visibility
-        current, role = await validate_read_task(connection, user_id, task_id)
-
-        # Load all snapshots.
-        snapshots = await load_one_task_full_history(connection, task_id)
-        # Get all user IDs in all past assignees and editor of each history and their info.
-        user_ids = {user_id for snapshot in snapshots for user_id in snapshot['assignees']}
-        user_ids.update(snapshot['editor'] for snapshot in snapshots if snapshot['editor'] is not None)
-        people = await load_users(connection, sorted(user_ids))
-        people_by_id = {person['user_id']: person for person in people}
-
-        history = []
-        task_keys = ('task_name', 'task_visibility', 'status', 'overview',
-                     'due_date', 'to_dos', 'task_history_id', 'task_history_ts')
-        for snapshot in snapshots:
-            # Extract fields from history.
-            entry = {key: snapshot[key] for key in task_keys}
-            # Optional source meeting and editor.
-            if snapshot['meeting_visibility'] is not None and (
-                can_view(role, snapshot['meeting_visibility'])
-            ):
-                entry['meeting_id'] = snapshot['meeting_id']
-                entry['meeting_title'] = snapshot['meeting_title']
-            editor = snapshot['editor']
-            entry['editor'] = people_by_id[editor] if editor is not None else None
-            # Get assignee info.
-            assignee_ids = set(snapshot['assignees'])
-            entry['assignees'] = [person for person in people if person['user_id'] in assignee_ids]
-            history.append(entry)
-    return dict(task_id=task_id, task_name=current['task_name'], history=history)
+        return await read_task_history(connection, user_id, task_id)
 
 
 async def handle_change_task_overview(request: Request):
-    """Append a complete snapshot replacing the task's overview."""
+    """Save an overview change and index its new committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -155,12 +128,13 @@ async def handle_change_task_overview(request: Request):
         snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
         snapshot = await change_task_field(snapshot, 'overview', overview)
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_change_task_to_dos(request: Request):
-    """Append a complete snapshot replacing to-do descriptions."""
+    """Save to-do changes and index their new committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -176,12 +150,13 @@ async def handle_change_task_to_dos(request: Request):
         snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
         snapshot = await change_task_field(snapshot, 'to_dos', to_dos)
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_change_task_due_date(request: Request):
-    """Append a complete snapshot setting or clearing due date."""
+    """Save a due-date change and index its new committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -208,12 +183,13 @@ async def handle_change_task_due_date(request: Request):
         snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
         snapshot = await change_task_field(snapshot, 'due_date', due_date)
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_change_task_status(request: Request):
-    """Append a complete snapshot changing completion status."""
+    """Save a completion-status change and index its new committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -229,12 +205,13 @@ async def handle_change_task_status(request: Request):
         snapshot = await validate_change_task(connection, user_id, org_id, task_id)
         # Get the updated snapshot and insert history.
         snapshot = await change_task_field(snapshot, 'status', status)
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_change_task_visibility(request: Request):
-    """Append one snapshot combining visibility changes and ineligible-assignee removal."""
+    """Save task visibility changes and index the resulting committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -259,12 +236,13 @@ async def handle_change_task_visibility(request: Request):
         # Save visibility and assignment changes.
         snapshot['task_visibility'] = task_visibility
         snapshot['assignees'] = [user_id for user_id in current['assignees'] if user_id not in removed]
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_change_task_assignees(request: Request):
-    """Validate additions and removals against current assignments, then save one snapshot."""
+    """Save assignment changes and index the resulting committed snapshot."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -313,12 +291,13 @@ async def handle_change_task_assignees(request: Request):
         snapshot['assignees'] = new_assignees + [
             user_id for user_id in current['assignees'] if user_id not in remove
             ]
-        await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+    await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 
 
 async def handle_delete_task(request: Request):
-    """Delete a task and its history."""
+    """Delete a task and remove its histories from Tantivy keyword search."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -330,5 +309,8 @@ async def handle_delete_task(request: Request):
         # The caller must be an exec.
         await validate_change_task(connection, user_id, org_id, task_id)
         # Check that the task belongs to the org before deleting it.
+        histories = await load_one_task_full_history(connection, task_id)
+        history_ids = [row['task_history_id'] for row in histories]
         await delete_task(connection, task_id)
+    await publish_keyword_changes(request.app.state.search, [], history_ids, [])
     return Response(status_code=204)

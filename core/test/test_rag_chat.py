@@ -14,6 +14,19 @@ from test_lifetime import lifetime
 pytestmark=pytest.mark.rag
 
 
+def test_chat_prompt_explains_meeting_to_task_workflow_and_metadata_terms():
+    prompt=load('utils.harness.agent').SYSTEM_PROMPT
+    for description in [
+        'After a meeting finishes',
+        'download its Zoom summary to the server',
+        'descriptive meeting fields and tasks for organization members to complete',
+        'Task history/snapshot ID',
+        'Zoom summary processing status',
+        'Summary/task extraction processing status',
+    ]:
+        assert description in prompt
+
+
 @pytest.mark.parametrize('zone',['UTC','America/Detroit','Asia/Kolkata','Pacific/Kiritimati'])
 async def test_chat_parser_accepts_and_preserves_valid_iana_timezone(chat,monkeypatch,zone):
     source=dict(user_id=7,args=dict(prompt='  exact 世界\n',timezone=zone,provider='ignored'))

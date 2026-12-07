@@ -11,6 +11,9 @@ from utils.db.organizations import (get_organization, lock_organization, list_us
                                     find_organization, list_all_organizations, insert_organization,
                                     delete_organization)
 from utils.db.members import list_organization_members
+from utils.db.meetings import load_organization_meetings
+from utils.db.tasks import load_one_task_full_history, load_organization_tasks
+from utils.search.indexing import publish_keyword_changes
 
 
 async def handle_read_organization(request: Request):
@@ -71,7 +74,7 @@ async def handle_register_organization(request: Request):
 
 
 async def handle_delete_organization(request: Request):
-    """Delete a Leader-owned organization and its dependent records while preserving users."""
+    """Delete an organization and remove its meeting and history entries from Tantivy."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -81,5 +84,13 @@ async def handle_delete_organization(request: Request):
         # One change related to an org at a time.
         await lock_organization(connection, org_id)
         await validate_leader(connection, org_id, user_id)
+        meetings = await load_organization_meetings(connection, org_id)
+        meeting_ids = [meeting['meeting_id'] for meeting in meetings]
+        tasks = await load_organization_tasks(connection, org_id)
+        history_ids = []
+        for task in tasks:
+            histories = await load_one_task_full_history(connection, task['task_id'])
+            history_ids.extend(history['task_history_id'] for history in histories)
         await delete_organization(connection, org_id)
+    await publish_keyword_changes(request.app.state.search, meeting_ids, history_ids, [])
     return Response(status_code=204)

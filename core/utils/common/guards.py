@@ -4,14 +4,14 @@ import asyncio
 
 
 async def shield_operation(operation, *args, **kwargs):
-    """Keep the caller to await for operation to end when caller receives cancellation."""
+    """Await blocking work to completion before releasing its guard and return its result."""
     async def execute():
         # Operation is sync. Use to-thread to run it in a different thread and wrap it to be a coroutine.
         try:
-            await asyncio.to_thread(operation, *args, **kwargs)
+            return True, await asyncio.to_thread(operation, *args, **kwargs)
         # Do not immediately raise an error.
         except Exception as error:
-            return error
+            return False, error
 
     # Create a task from the coroutine to eagerly run it.
     task = asyncio.create_task(execute())
@@ -35,5 +35,7 @@ async def shield_operation(operation, *args, **kwargs):
         # After the task is done, make sure it still raises CancelledError to the caller.
         raise
     # If it's not cancelled, check result, which stores the exception raised in operation.
-    if task.result() is not None:
-        raise task.result()
+    succeeded, result = task.result()
+    if succeeded:
+        return result
+    raise result

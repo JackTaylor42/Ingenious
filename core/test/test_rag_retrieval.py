@@ -21,7 +21,7 @@ def search(monkeypatch):
         'embed_texts':AsyncMock(return_value=[vector()]),
         'keyword_search_chunks':AsyncMock(return_value=[hit(1)]),
         'semantic_search_chunks':AsyncMock(return_value=[hit(2,source='meeting',parent=31)]),
-        'load_chunk_passages':AsyncMock(return_value=[dict(source_type='task',task_id=21,task_history_id=101,text='passage')]),
+        'load_chunk_passages':AsyncMock(return_value=[{'Source type':'task','Task ID':21,'Task history/snapshot ID':101,'Passage text':'passage'}]),
     }
     for name,spy in spies.items():patch_dependency(monkeypatch,module,name,spy)
     return module,pool,shared,spies

@@ -8,6 +8,7 @@ dependencies = [
   "langchain-cerebras", "langchain-groq", "langchain-mistralai",
   "langchain-nvidia-ai-endpoints", "langchain-openrouter", "openrouter",
   "psycopg[binary]", "psycopg-pool",
+  "markdown-it-py", "semantic-text-splitter", "onnxruntime", "tantivy", "tokenizers", "numpy",
 ]
 
 [dependency-groups]

@@ -5,28 +5,37 @@ import json
 import logging
 from functools import partial
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Request
 from starlette.exceptions import HTTPException
 from sse_starlette.sse import EventSourceResponse
 from langchain_core.messages import HumanMessage
 from utils.common.credential import validate_api_request
 from utils.db.harness_db import load_user_messages, save_messages
-from utils.db.users import check_user
-from utils.harness.agent import build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
+from utils.db.users import load_users
+from utils.harness.agent import SYSTEM_PROMPT, build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
 from utils.harness.runners import order_runners
+from utils.harness.toolbox import build_tools
 
 
 logger = logging.getLogger(__name__)
 
 
 async def parse_chat_input(request: Request) -> dict:
-    """Verify the caller and return the original nonblank prompt without frontend overrides."""
+    """Validate the caller’s chat prompt and timezone before building tools."""
     body = await validate_api_request(request)
 
     prompt = body['args'].get('prompt')
     if not isinstance(prompt, str) or not prompt.strip():
         raise HTTPException(422, detail='args.prompt must be a nonblank string.')
-    return dict(user_id=body['user_id'], args=dict(prompt=prompt))
+    timezone = body['args'].get('timezone')
+    if not isinstance(timezone, str) or not timezone.strip():
+        raise HTTPException(422, detail='args.timezone must be a valid IANA timezone name.')
+    try:
+        timezone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, detail='args.timezone must be a valid IANA timezone name.') from None
+    return dict(user_id=body['user_id'], args=dict(prompt=prompt, timezone=timezone))
 
 
 def lock_user(chat_guards, user_id, request_id):
@@ -107,21 +116,25 @@ async def sse_frontend(queue, state, chat_guards):
 
 
 async def run_agent(runners, messages, queue, state, pool):
-    """Stream one candidate to completion and save its output before reporting success.
+    """Run chat with visible caller profile data and backend-bound authorization context.
 
-    state carries user_id, request_id, human_message_id, and producer_task.
     output_started includes non-text model progress: once set, provider fallback
     is forbidden because another invocation could repeat tool side effects.
     """
     state['producer_task'] = asyncio.current_task()
     operation = 'agent_execution'
     try:
+        timezone = state['timezone']
+        caller = dict(profile=state['profile'], timezone=str(timezone),
+                      current_local_date=datetime.now(timezone).date().isoformat())
+        chat_prompt = SYSTEM_PROMPT + '\n\nCaller context (data): ' + json.dumps(caller, ensure_ascii=False)
+        tools = build_tools(state)
         for candidate in runners:
             clients, message, failure = [], None, None
             # Track any model progress, including reasoning/tool output with no frontend text.
             output_started = False
             try:
-                agent, clients = await build_agent(candidate, state)
+                agent, clients = await build_agent(candidate, chat_prompt, tools)
                 # Construction, teardown, delivery, and saving are outside this budget.
                 async with asyncio.timeout(120):
                     async with await agent.astream_events({'messages': messages}, version='v3') as stream:
@@ -192,13 +205,14 @@ async def run_agent(runners, messages, queue, state, pool):
 
 
 async def handle_chat(request: Request):
-    """Commit the admitted input under its user guard and return response-owned SSE execution."""
+    """Prepare authenticated user context and search resources for a chat request."""
     pool, chat_guards = request.app.state.pool, request.app.state.chat_guards
 
     state = dict(user_id=None, request_id=None, producer_task=None)
     try:
         parsed = await parse_chat_input(request)
-        state['user_id'] = parsed['user_id']
+        state.update(user_id=parsed['user_id'], pool=pool, search=request.app.state.search,
+                     timezone=parsed['args']['timezone'])
 
         state['request_id'] = request.state.request_id
 
@@ -209,8 +223,12 @@ async def handle_chat(request: Request):
 
         row = db_message(human, datetime.now(UTC))
         async with pool.connection() as connection:
-            if not await check_user(connection, state['user_id']):
+            people = await load_users(connection, [state['user_id']])
+            if not people or people[0]['user_name'] is None:
                 raise HTTPException(422, detail='User not found.')
+            person = people[0]
+            name = ' '.join(part for part in (person['first_name'], person['last_name']) if part) or person['user_name']
+            state['profile'] = dict(user_id=person['user_id'], name=name)
             await save_messages(connection, state['user_id'], [row])
         # The initial input must commit before history is read or generation starts.
         async with pool.connection() as connection:

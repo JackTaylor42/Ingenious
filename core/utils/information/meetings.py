@@ -33,6 +33,29 @@ async def validate_change_meeting(connection, user_id, org_id, meeting_id):
     return meeting
 
 
+async def load_meeting_markdown(meeting_id, transcript_directory, start_index=None, end_index=None):
+    """Read a saved meeting summary or an exact byte range without changing its text."""
+    if not transcript_directory:
+        raise FileNotFoundError('Meeting summary directory unavailable')
+    path = Path(__file__).resolve().parents[2] / transcript_directory / f'{meeting_id}.md'
+    if start_index is None and end_index is None:
+        return (await to_thread(path.read_bytes)).decode('utf-8')
+    if start_index is None or end_index is None or not 0 <= start_index < end_index:
+        raise ValueError('Invalid meeting summary range')
+
+    def read_range():
+        """Read only the chosen passage even when the source file is large."""
+        with path.open('rb') as source:
+            source.seek(start_index)
+            size = end_index - start_index
+            data = source.read(size)
+        if len(data) != size:
+            raise ValueError('Incomplete meeting summary range')
+        return data.decode('utf-8')
+
+    return await to_thread(read_range)
+
+
 def check_summary_people_format(people):
     """Check the fields of a people-related list in the summary."""
     names = ('user_name', 'first_name', 'last_name')

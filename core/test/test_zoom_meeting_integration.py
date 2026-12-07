@@ -50,7 +50,7 @@ async def workflow(postgres,monkeypatch,tmp_path):
         pytest.fail('Unexpected provider operation')
     main=load('main');app=main.app
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        for name,value in [('pool',p.pool),('zoom_client',client),('chat_guards',{}),('meeting_guards',{})]:
+        for name,value in [('pool',p.pool),('search',{}),('zoom_client',client),('chat_guards',{}),('meeting_guards',{})]:
             monkeypatch.setattr(app.state,name,value,raising=False)
         monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(tmp_path))
         async def call(operation,args,user=None):

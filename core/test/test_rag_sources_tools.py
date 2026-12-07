@@ -1,6 +1,6 @@
 """Real files and native tools, authenticated identity binding, source access, and local metadata."""
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -33,7 +33,7 @@ async def test_organization_discovery_returns_only_bound_users_ids_and_names(mon
     module=load('tools');spy=AsyncMock(return_value=[dict(org_id=11,org_name='One',position='Leader')])
     patch_dependency(monkeypatch,module,'list_user_organizations',spy)
     state=context();result=await invoke(tools(state)['get_my_organizations'],{})
-    assert content(result)==[dict(org_id=11,org_name='One')]
+    assert content(result)==[{'Organization ID':11,'Organization name':'One'}]
     assert spy.await_args.args[1]==7
 
 
@@ -51,10 +51,22 @@ async def test_roster_checks_membership_before_reading_and_returns_native_error(
     assert events[0]==('access',11,7)
     if allowed:
         assert result.status=='success' and events[1]==('roster',11)
-        assert content(result)['org_id']==11
+        assert content(result)['Organization ID']==11
     else:
         assert result.status=='error' and result.tool_call_id=='lookup'
         assert events==[('access',11,7)] and 'private diagnostic' not in result.content
+
+
+@pytest.mark.parametrize('position,expected',[('Leader','Leader/Executive'),('Executive','Executive'),('Member','Member')])
+async def test_roster_returns_member_identity_and_display_position_without_changing_query_rows(monkeypatch,position,expected):
+    from copy import deepcopy
+    module=load('tools');rows=[person(8)|dict(position=position)];before=deepcopy(rows)
+    patch_dependency(monkeypatch,module,'validate_member',AsyncMock(return_value=1))
+    patch_dependency(monkeypatch,module,'list_organization_members',AsyncMock(return_value=rows))
+    result=content(await invoke(tools(context())['get_organization_roster'],{'org_id':11}))
+    assert result=={'Organization ID':11,'Members':[{'User ID':8,'Username':'user8',
+                   'First name':'first','Last name':'last8','Position':expected}]}
+    assert rows==before
 
 
 @pytest.mark.parametrize('name,dependency,args',[
@@ -76,7 +88,7 @@ async def test_full_meeting_tool_returns_only_ids_and_markdown(monkeypatch):
     patch_dependency(monkeypatch,module,'validate_read_meeting',access)
     patch_dependency(monkeypatch,module,'load_meeting_markdown',read)
     result=await invoke(tools(context())['get_meeting_summary'],{'meeting_id':31})
-    assert content(result)==dict(meeting_id=31,org_id=11,markdown='## Decisions\nFull 世界 summary')
+    assert content(result)=={'Meeting ID':31,'Organization ID':11,'Zoom summary Markdown':'## Decisions\nFull 世界 summary'}
     assert access.await_args.args[1:]==(7,31) and read.await_count==1
 
 
@@ -106,11 +118,12 @@ async def test_search_tool_forwards_filters_with_bound_identity_and_timezone(mon
               due_start_date='2026-03-01',due_end_date='2026-04-01',assignee_ids=[7,8])
     result=await invoke(tools(state)['search_information'],args)
     assert content(result)==[] and result.status=='success'
+    assert result.content=='[]'
     call=search.await_args
     assert call.args[:4]==(state['pool'],state['search'],7,'my work')
     assert call.kwargs['caller_timezone']==state['timezone']
     for name,value in args.items():
-        if name!='query':assert call.kwargs[name]==(date.fromisoformat(value) if name.endswith('_date') else value)
+        if name!='query':assert call.kwargs[name]==value
 
 
 async def test_organization_discovery_expected_error_is_native_failure(monkeypatch):
@@ -130,13 +143,14 @@ async def test_unexpected_nonsearch_tool_error_is_left_to_chat_error_path(monkey
 
 async def test_task_history_metadata_uses_caller_timezone_without_changing_due_date(monkeypatch):
     module=load('tools');timestamp=datetime(2026,1,1,2,tzinfo=UTC)
+    row={key:value for key,value in snapshot(task_history_ts=timestamp,snapshot_status='current',
+        editor=person(7),assignees=[person(7),person(8)]).items() if key not in ('task_id','org_id','meeting_id')}
     patch_dependency(monkeypatch,module,'read_task_history',AsyncMock(return_value=dict(
-        task_id=21,task_name='Task',org_id=11,org_name='One',history=[
-            snapshot(task_history_ts=timestamp,snapshot_status='current')])))
+        task_id=21,task_name='Task',org_id=11,org_name='One',history=[row])))
     result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
-    stamp=datetime.fromisoformat(result['history'][0]['task_history_ts'])
+    stamp=datetime.fromisoformat(result['Task history'][0]['Snapshot recorded at'])
     assert stamp.date().isoformat()=='2025-12-31' and stamp.utcoffset().total_seconds()==-18000
-    assert result['history'][0]['due_date']=='2026-11-20'
+    assert result['Task history'][0]['Task due date']=='2026-11-20'
 
 
 @pytest.mark.integration
@@ -150,7 +164,7 @@ async def test_native_graph_continues_after_denied_tool_and_preserves_failed_mes
     _,history=await final(graph,[messages.HumanMessage(content='Find the roster')])
     failed=[item for item in history if isinstance(item,messages.ToolMessage)]
     assert len(failed)==1 and failed[0].status=='error' and failed[0].tool_call_id=='call'
-    assert history[-1].content=='I could not access that roster.' and model.calls==2
+    assert history[-1].text=='I could not access that roster.' and model.calls==2
 
 
 @pytest.mark.parametrize('newline',['\n','\r\n'])
@@ -193,3 +207,45 @@ async def test_reusable_history_reader_reuses_query_and_filters_linked_meetings(
     assert [row['meeting_id'] for row in result['history'] if 'meeting_id' in row]==expected
     assert [row['snapshot_status'] for row in result['history']]==['current','historical','historical']
     assert query.await_count==1 and query.await_args.args[1]==21
+
+
+@pytest.mark.parametrize('source',['manual','visible-meeting','hidden-meeting'])
+async def test_full_history_uses_readable_labels_and_preserves_people_and_source_visibility(monkeypatch,source):
+    from copy import deepcopy
+    module=load('tools')
+    deleted=dict(user_id=99,user_name=None,first_name=None,last_name=None)
+    row=dict(task_history_id=105,task_history_ts=datetime(2026,1,1,2,tzinfo=UTC),
+             task_name='Historical task name',task_visibility='executives',status='complete',
+             overview='First line\n世界 second line',due_date=None,to_dos=['one','two'],
+             snapshot_status='historical',editor=person(7) if source=='manual' else None,
+             assignees=[person(8),deleted])
+    if source=='visible-meeting':row.update(meeting_id=31,meeting_title='Visible meeting')
+    data=dict(task_id=21,task_name='Current task name',org_id=11,org_name='One',history=[row])
+    before=deepcopy(data)
+    query=AsyncMock(return_value=data);patch_dependency(monkeypatch,module,'read_task_history',query)
+    result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
+    assert set(result)=={'Task ID','Task name','Organization ID','Organization name','Task history'}
+    assert result['Task ID']==21 and result['Task name']=='Current task name'
+    assert result['Organization ID']==11 and result['Organization name']=='One'
+    item=result['Task history'][0]
+    expected={'Task history/snapshot ID':105,'Snapshot recorded at':'2025-12-31T21:00:00-05:00',
+              'Task name':'Historical task name','Task visibility':'executives','Task completion status':'complete',
+              'Overview':row['overview'],'Task due date':None,'To-dos':['one','two'],'Snapshot status':'historical',
+              'Produced by':'manual edition' if source=='manual' else 'meeting',
+              'Editor user ID':7 if source=='manual' else None,
+              'Editor':{'User ID':7,'Username':'user7','First name':'first','Last name':'last7'} if source=='manual' else None,
+              'Assignee user IDs':[8,99],
+              'Assignees':[{'User ID':8,'Username':'user8','First name':'first','Last name':'last8'},
+                           {'User ID':99,'Username':None,'First name':None,'Last name':None}]}
+    if source=='visible-meeting':expected.update({'Source meeting ID':31,'Source meeting title':'Visible meeting'})
+    elif source=='manual':expected['Source meeting ID']=None
+    assert item==expected
+    assert query.await_args.args[1:]==(7,21) and data==before
+
+
+async def test_full_history_empty_result_preserves_readable_top_level_fields(monkeypatch):
+    module=load('tools')
+    patch_dependency(monkeypatch,module,'read_task_history',AsyncMock(return_value=dict(
+        task_id=21,task_name='Task',org_id=11,org_name='One',history=[])))
+    result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
+    assert result=={'Task ID':21,'Task name':'Task','Organization ID':11,'Organization name':'One','Task history':[]}

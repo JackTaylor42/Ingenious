@@ -123,5 +123,16 @@ def tools(state):
 
 
 async def invoke(tool, arguments, identifier='lookup'):
-    return await tool.ainvoke(dict(name=tool.name, args=arguments,
-                                  id=identifier, type='tool_call'))
+    from langgraph.graph import END, START, StateGraph, MessagesState
+    from langgraph.prebuilt import ToolNode
+    from langchain_core.messages import AIMessage
+
+    graph = StateGraph(MessagesState)
+    graph.add_node('tools', ToolNode([tool], handle_tool_errors=False))
+    graph.add_edge(START, 'tools')
+    graph.add_edge('tools', END)
+    message = AIMessage(content='', tool_calls=[
+        dict(name=tool.name, args=arguments, id=identifier, type='tool_call'),
+    ])
+    result = await graph.compile().ainvoke({'messages': [message]})
+    return result['messages'][-1]

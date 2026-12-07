@@ -3,8 +3,9 @@
 from datetime import date
 from fastapi import HTTPException
 from utils.db.members import list_organization_members
-from utils.db.tasks import load_organization_tasks, load_task_detail, load_task_row
-from utils.db.organizations import lock_organization
+from utils.db.tasks import load_organization_tasks, load_task_detail, load_task_row, load_one_task_full_history
+from utils.db.users import load_users
+from utils.db.organizations import get_organization, lock_organization
 from utils.common.verify import validate_id
 from utils.information.members import Role, require_member_roles, validate_member, validate_executive, can_view
 
@@ -18,6 +19,46 @@ async def validate_read_task(connection, user_id, task_id):
     if not can_view(role, task['task_visibility']):
         raise HTTPException(422, detail='Requested item is unavailable.')
     return task, role
+
+
+async def read_task_history(connection, user_id, task_id):
+    """Assemble a task’s authorized complete history for HTTP responses and agent tools."""
+    # Check user's membership to match task visibility
+    current, role = await validate_read_task(connection, user_id, task_id)
+
+    # Load all snapshots.
+    snapshots = await load_one_task_full_history(connection, task_id)
+    # Get all user IDs in all past assignees and editor of each history and their info.
+    user_ids = {user_id for snapshot in snapshots for user_id in snapshot['assignees']}
+    user_ids.update(snapshot['editor'] for snapshot in snapshots if snapshot['editor'] is not None)
+    people = await load_users(connection, sorted(user_ids))
+    people_by_id = {person['user_id']: person for person in people}
+
+    history = []
+    task_keys = ('task_name', 'task_visibility', 'status', 'overview',
+                 'due_date', 'to_dos', 'task_history_id', 'task_history_ts')
+    for snapshot in snapshots:
+        # Extract fields from history.
+        entry = {key: snapshot[key] for key in task_keys}
+        entry['snapshot_status'] = 'current' if snapshot['task_history_id'] == snapshots[0]['task_history_id'] else 'historical'
+        # Optional source meeting and editor.
+        if snapshot['meeting_visibility'] is not None and (
+            can_view(role, snapshot['meeting_visibility'])
+        ):
+            entry['meeting_id'] = snapshot['meeting_id']
+            entry['meeting_title'] = snapshot['meeting_title']
+        editor = snapshot['editor']
+        entry['editor'] = people_by_id[editor] if editor is not None else None
+        # Get assignee info.
+        assignee_ids = set(snapshot['assignees'])
+        entry['assignees'] = [person for person in people if person['user_id'] in assignee_ids]
+        history.append(entry)
+    org_id = current['org_id']
+    organization = await get_organization(connection, org_id)
+    if organization is None:
+        raise HTTPException(422, detail='Requested item is unavailable.')
+    return dict(task_id=task_id, task_name=current['task_name'], org_id=org_id,
+                org_name=organization['org_name'], history=history)
 
 
 async def validate_change_task(connection, user_id, org_id, task_id):

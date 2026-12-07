@@ -79,11 +79,11 @@ async def test_manual_extraction_indexes_committed_tasks_without_changing_ready_
     endpoint=Summary(monkeypatch,tmp_path);seen=[]
     async def index(pool,search,ids):
         assert endpoint.db.committed and endpoint.db.released
-        assert endpoint.named('set_meeting_summary_status')[-1][-1]=='ready'
+        assert endpoint.statuses()[-1]=='ready'
         seen.extend(ids)
     patch_dependency(monkeypatch,endpoint.module,'embed_index_task_history',index,required=False)
     assert (await endpoint.invoke())[0]==204 and seen==[201]
-    assert [args[-1] for args in endpoint.named('set_meeting_summary_status')]==['ready']
+    assert endpoint.statuses()==['ready']
 
 
 async def test_zoom_source_is_ready_before_embedding_and_chunk_replacement_is_guarded(tmp_path,monkeypatch):
