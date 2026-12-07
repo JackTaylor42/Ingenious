@@ -67,12 +67,12 @@ From the repository root:
 
 ```sh
 ./core/bin/create_db.sh
-./core/bin/start.sh
+sudo systemctl start ingenious.service
 ```
 
-Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **1**), organization **Ingenious**, and the user's Executive membership and leadership. It fails if the database already exists. Run creation only for an absent database. On Ubuntu, `start.sh` starts the systemd-managed Granian backend on HTTPS port 443 with HTTP/2 support, using `core.crt` and `core.key` from the repository root. The service runs as `ubuntu` with only the port-binding capability. It starts after a VM reboot and restarts after a clean, unrequested exit. A crash or startup failure leaves it stopped; HTTP errors do not restart a running backend.
+Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **1**), organization **Ingenious**, and the user's Executive membership and leadership. It fails if the database already exists. Run creation only for an absent database. On Ubuntu, systemd runs `start.sh` from `core/` to launch Granian on HTTPS port 443 with HTTP/2 support, using `core.crt` and `core.key` from the repository root. The service runs as `ubuntu` with only the port-binding capability. It starts after a VM reboot and restarts after a clean, unrequested exit. A crash or startup failure leaves it stopped; HTTP errors do not restart a running backend.
 
-All scripts load their environment through `source.sh`. The managed backend loads `core/.env`; configure an alternate file as an argument to `ExecStart` in `ingenious.service`, then reinstall the unit and reload systemd. The other scripts retain their optional environment-file argument. View service state with `sudo systemctl status ingenious.service`.
+The service launcher loads `core/.env` through the Bash-only `source.sh` and is intended only for systemd on the Linux server. The database scripts retain their optional environment-file argument. Start and stop the service directly with `systemctl`; neither operation requires activating your shell's Python environment. View service state with `sudo systemctl status ingenious.service`.
 
 ## Accounts and authenticated requests
 
@@ -135,11 +135,11 @@ See [API usage](<API usage.md>) for request and response structures, field types
 In another terminal, from the repository root:
 
 ```sh
-./core/bin/stop.sh
+sudo systemctl stop ingenious.service
 ./core/bin/delete_db.sh
 ```
 
-`stop.sh` deliberately stops the systemd service and waits for backend exit. It stays stopped until `start.sh` or the next VM reboot. To keep it stopped across VM reboots, run `sudo systemctl disable --now ingenious.service`. `delete_db.sh` runs `db/delete.sql` and permanently removes the configured application database and its data; it fails if connections remain. PostgreSQL itself stays running. To start fresh, run `create_db.sh` and `start.sh` again. For a normal restart that preserves history, omit `delete_db.sh` and `create_db.sh`.
+`systemctl stop` deliberately stops the service and waits for backend exit. It stays stopped until `sudo systemctl start ingenious.service` or the next VM reboot. To keep it stopped across VM reboots, run `sudo systemctl disable --now ingenious.service`. `delete_db.sh` runs `db/delete.sql` and permanently removes the configured application database and its data; it fails if connections remain. PostgreSQL itself stays running. To start fresh, run `create_db.sh` and `sudo systemctl start ingenious.service` again. For a normal restart that preserves history, run `sudo systemctl restart ingenious.service` without the database scripts.
 
 ## Zoom configuration and Local Test
 

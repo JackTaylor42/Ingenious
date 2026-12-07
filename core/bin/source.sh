@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 
-if [ -n "${BASH_VERSION:-}" ]; then
-    backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-elif [ -n "${ZSH_VERSION:-}" ]; then
-    backend_dir="$(cd -- "$(dirname -- "${(%):-%N}")/.." && pwd)"
-else
-    printf '%s\n' 'Source this file from Bash or Zsh.' >&2
-    return 1
-fi
+backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 env_file="${1:-$backend_dir/.env}"
 if [[ "$env_file" != /* ]]; then

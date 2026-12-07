@@ -9,74 +9,26 @@ The backend uses Python 3.12+, FastAPI lifespan, native LangChain agents/provide
 
 ## Final filesystem
 
-Paths are relative to the repository root. The tree lists the chat/account foundation; Information and Zoom files are cataloged in their own documents. Local environment/runtime artifacts are marked local and are not tracked source files.
+Paths are relative to the repository root. The tree lists the current runtime modules. Information and Zoom contracts are expanded in their own documents. Settings, virtual environments, and data artifacts are local rather than tracked runtime source.
 
 ```text
 core/
-├── README.md
-├── pyproject.toml
-├── uv.lock
-├── .gitignore
-├── .gitkeep
-├── .env                         (local)
-├── .venv/                       (local)
-├── ingenious.service
 ├── main.py
-├── bin/
-│   ├── source.sh
-│   ├── create_db.sh
-│   ├── delete_db.sh
-│   ├── start.sh
-│   └── stop.sh
-├── handlers/
-│   ├── chat.py
-│   └── users.py
+├── ingenious.service
+├── bin/                         source, service launcher, explicit SQL setup scripts
+├── handlers/                    chat, users, organizations, members, tasks, meetings, zoom
 ├── utils/
-│   ├── verify/
-│   │   ├── passwords.py
-│   │   └── verify.py
-│   ├── harness/
-│   │   ├── runners.toml
-│   │   ├── runners.py
-│   │   ├── agent.py
-│   │   └── toolbox.py
-│   └── db/
-│       ├── sessions.py
-│       ├── users.py
-│       └── harness_db.py
-├── db/
-│   ├── create.sql
-│   └── delete.sql
-├── archive/
-│   ├── db_description.md
-│   └── server&chat_description.md
-├── implementation/
-│   ├── database.md
-│   ├── server_chat.md
-│   ├── information.md
-│   ├── information_description.md
-│   ├── session.md
-│   └── session_description.md
-└── test/
-    ├── .gitignore
-    ├── pyproject.toml
-    ├── plan.md
-    ├── validation.md
-    ├── conftest.py
-    ├── support.py
-    ├── test_backend.py
-    ├── test_build_agent.py
-    ├── test_chat.py
-    ├── test_contract_surface.py
-    ├── test_database.py
-    ├── test_history.py
-    ├── test_input.py
-    ├── test_lifetime.py
-    ├── test_native_agent.py
-    ├── test_postgres.py
-    ├── test_runners.py
-    ├── test_streaming.py
-    └── test_weather.py
+│   ├── common/                  credential.py, verify.py, guards.py
+│   ├── db/                      users.py, sessions.py, credentials.py, harness_db.py,
+│   │                            organizations.py, members.py, tasks.py, meetings.py
+│   ├── information/             members.py, tasks.py, meetings.py
+│   ├── zoom/                    credential.py, zoom.py
+│   └── harness/                 agent.py, runners.py, runners.toml, toolbox.py, summary.py
+├── db/                          create.sql, delete.sql
+├── implementation/              current design and function contracts
+├── test/                        offline, SDK/ASGI, and native PostgreSQL tests
+├── archive/                     historical contracts
+└── data/                        local transcript, summary, and temporary artifacts
 ```
 
 | File or directory | Responsibility |
@@ -87,10 +39,12 @@ core/
 | core/.env, core/.venv | User-maintained settings and shared Python environment |
 | core/bin/source.sh | Activate core/.venv and export settings from core/.env or the supplied environment file |
 | core/bin/create_db.sh, core/bin/delete_db.sh | Explicit native psql database setup/removal using DATABASE_DSN; details in database.md |
-| core/bin/start.sh, core/bin/stop.sh | Start and deliberately stop the systemd-managed backend |
+| core/bin/start.sh | Load the environment and launch Granian from the systemd working directory |
 | core/ingenious.service | Boot startup, clean-exit restart policy, and the backend's port-binding capability |
 | core/main.py | Application resources, lifespan, POST /chat registration, and shared HTTP error formatting/logging |
-| core/utils/verify/verify.py | Shared JSON parsing, session authentication, metadata-only logging, and generated request identity |
+| core/utils/common/credential.py | Password/session validation, protected request admission, and safe metadata logging |
+| core/utils/common/verify.py | Envelope/account JSON parsing and ID/login validation without session mutation |
+| core/utils/common/guards.py | Cancellation-safe waiting for started blocking filesystem mutations |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
 | core/utils/harness/runners.py | Startup TOML validation/key resolution and weighted candidate ordering |
 | core/utils/harness/runners.toml | Sixteen flat backend-owned runner entries with key-variable names, without secret values |
@@ -103,29 +57,31 @@ core/
 | core/implementation/ | Final database and runtime implementation design; no process logs |
 | core/test/ | Contract, pure-function, native SDK/ASGI, and optional native PostgreSQL tests; configuration, fixtures, test plan, and validation records |
 
-handlers, utils, utils.db, utils.harness, and utils.verify use Python namespace packages without __init__.py or re-exports. Run from core/ with main:app and import handlers.*, utils.db.*, utils.harness.*, and utils.verify.* directly. core/utils contains handler support: utils.db owns runtime SQL functions accepting caller-owned connections; the verifier and chat functions own connection contexts; utils.harness owns agent/tool/runner support; utils.verify owns common API input parsing. core/db contains only create.sql and delete.sql for explicit database setup and removal. There is no runtime path manipulation or import-time connection, provider invocation, or SQL setup.
+handlers, utils, utils.db, utils.harness, and utils.common use Python namespace packages without __init__.py or re-exports. Run from core/ with main:app and import handlers.*, utils.db.*, utils.harness.*, and utils.common.* directly. core/utils contains handler support: utils.db owns runtime SQL functions accepting caller-owned connections; the verifier and chat functions own connection contexts; utils.harness owns agent/tool/runner support; utils.common separates credential/session logic, envelope/field validation, and filesystem guards. utils.information owns item access and snapshot preparation; utils.zoom separates OAuth credentials from meeting resources. core/db contains only create.sql and delete.sql for explicit database setup and removal. There is no runtime path manipulation or import-time connection, provider invocation, or SQL setup.
 
 ## Module boundaries and application resources
 
 | Module | Project imports | Boundary |
 | --- | --- | --- |
 | main.py | handlers.chat, handlers.users, other registered handlers, utils.harness.runners | Lifetime, route registration, shared HTTP error formatting/logging |
-| utils/verify/verify.py | utils.db.sessions | Shared envelope validation and metadata-only logging |
-| handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.verify.verify, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
+| utils/common/credential.py | utils.common.verify, utils.db.sessions | Password/session validation and metadata-only logging |
+| utils/common/verify.py | None | ID/login checks and session-independent account/envelope parsing |
+| utils/common/guards.py | None | Await blocking filesystem mutations through cancellation before releasing ownership |
+| handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.common.credential, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
 | utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
 | utils/harness/runners.py | None | TOML/environment loading and ordering |
 | utils/db/users.py, utils/db/sessions.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
 
-The application owns the active runner list, native async database pool with dict rows, and a dictionary mapping active user_id to its owning request_id. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. No startup provider calls, tool clients, shared agents, migrations, or configuration hot reload are added. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
+The application owns the active runner list, native async database pool with dict rows, a lifespan-scoped Zoom httpx client, chat_guards keyed by user_id, and meeting_guards keyed by meeting_id. Guard values are owning request IDs. Source retrieval and summary generation share meeting_guards; account deletion uses neither guard. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. There are no startup provider calls, shared model agents, migrations, or configuration hot reload. The Zoom HTTP client is shared; chat tool/provider clients keep their own documented lifetime. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
 
 ## Environment and process design
 
-source.sh is sourced from Bash or Zsh. It resolves core/ independently of the working directory, activates core/.venv/bin/activate, exports settings, and preserves the caller's directory and allexport setting. Its optional environment-file argument is relative to the caller's directory unless absolute. Backend Python reads exported variables and does not open .env.
+source.sh is sourced from Bash on the Linux server. It resolves core/ independently of the working directory, activates core/.venv/bin/activate, exports settings, and preserves the caller's directory and allexport setting. Its optional environment-file argument is relative to the caller's directory unless absolute. Backend Python reads exported variables and does not open .env.
 
-start.sh and stop.sh source this environment first. On Ubuntu, manual start.sh calls delegate to systemctl start ingenious.service. When invoked directly by systemd, identified by SYSTEMD_EXEC_PID matching its own PID, start.sh changes to core/ and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, HTTP auto negotiation, and access logging disabled. HTTPS uses core.crt and core.key from the repository root. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. stop.sh calls systemctl stop, waits for the supervisor and worker to exit, and suppresses automatic restart. One worker is required by the process-local user guard.
+On Ubuntu, start and stop the backend with sudo systemctl start ingenious.service and sudo systemctl stop ingenious.service. Systemd sets the working directory to core/ and runs start.sh, which sources bin/source.sh without arguments and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, and HTTP auto negotiation. HTTPS uses core.crt and core.key from the repository root. The launcher does not call systemctl, and there is no stop.sh wrapper. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. systemctl stop waits for service termination and suppresses automatic restart. One worker is required by the process-local chat and meeting guards.
 
-Systemd owns process tracking; the launcher no longer creates core/.backend.pid. A manual stop lasts until a manual start or the next VM reboot; disabling the service also prevents boot startup. The managed environment defaults to core/.env, with an alternate path configurable through the unit's ExecStart argument. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
+Systemd owns process tracking; the launcher no longer creates core/.backend.pid. A manual stop lasts until a manual start or the next VM reboot; disabling the service also prevents boot startup. The managed environment is core/.env. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
 
 The user supplies DATABASE_DSN, provider key variables, and a separate TEST_DATABASE_DSN for database integration tests. Credential files and resolved values are never inspected, printed, searched, diffed, or logged by tooling; authorized execution may load them through source.sh/start.sh. Runner configuration stores variable names only. pyproject.toml and uv.lock remain tracked; environments, credentials, and caches remain local.
 
@@ -178,12 +134,12 @@ Functions are ordinary module-level functions; network/database operations and l
 | --- | --- | --- | --- | --- |
 | lifespan | main.py | FastAPI application | Load runners, own pool lifetime, initialize guards | Async lifespan context; missing config/DSN or no active runner fails startup |
 | handle_unexpected_error | main.py | Request and call_next | Catch pre-response unexpected failures and reuse the formatter without rethrowing | Downstream response or generic 500; cancellation and existing SSE ownership remain unchanged |
-| process_api_http_error | main.py | Request and HTTP/backend exception | Fixed text for HTTPException; original message/traceback for unexpected HTTP errors | Preserve HTTPException status/detail/headers; other exceptions return generic 500 JSON |
+| process_api_http_error | main.py | Request and HTTP/backend exception | Fixed text for HTTPException; original message/traceback for unexpected HTTP errors | Preserve HTTPException status/detail/headers; recognized pool/connection unavailability returns 503; other exceptions return generic 500 JSON |
 | load_runners | utils/harness/runners.py | TOML path, defaulting to RUNNERS_CONFIG beside runners.py | Read configuration and environment once | List of validated active dictionaries; no provider construction or provider allowlist |
 | order_runners | utils/harness/runners.py | Active runner list | Fresh random draws only | New weighted order containing each active entry once |
 | handle_chat | handlers/chat.py | FastAPI request and app resources | Parse/log metadata, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
-| parse_api_request | utils/verify/verify.py | FastAPI request, backend-owned API name | Generate UUID, capture UTC arrival time, validate envelope and session, commit refresh/logout, log safe metadata | Protected user_id/args or public args; 400 malformed JSON, 422 invalid input, 401 rejected credentials/session |
-| parse_chat_input | handlers/chat.py | FastAPI request | Await parse_api_request with API name chat, then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
+| validate_api_request | utils/common/credential.py | Request only; operation comes from matched route | Generate UUID/time, call parse_request_envelope, validate/refresh session, log safe metadata | Protected user_id/args; creation/login/logout use separate parsing; 400 malformed body, 422 invalid fields, 401 rejected session |
+| parse_chat_input | handlers/chat.py | FastAPI request | Await validate_api_request(request), then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
 | lock_user | handlers/chat.py | Guard dictionary, user_id, request_id | Synchronous check-and-set without await | Boolean; reject busy user without queueing |
 | release_user | handlers/chat.py | Guard dictionary, user_id, request_id | Remove only matching ownership | Boolean; cannot release another request's guard |
 | run_agent | handlers/chat.py | Ordered runners, restored messages, queue, request state, pool | Own candidate execution/resources, final saving, queue production | Text items and one completed/error marker; cancellation propagates |
@@ -210,26 +166,26 @@ The preceding catalog retains the server/chat baseline. The account/session exte
 
 | Function | File | Contract |
 | --- | --- | --- |
-| hash_password | utils/verify/passwords.py | Fresh 16-byte salt; UTF-8 scrypt n=131072, r=8, p=1, dklen=64, maxmem=268435456; six-field encoded hash |
-| verify_password | utils/verify/passwords.py | Recompute from stored settings/salt; compare with hmac.compare_digest |
+| hash_password | utils/common/credential.py | Fresh 16-byte salt; UTF-8 scrypt n=131072, r=8, p=1, dklen=64, maxmem=268435456; six-field encoded hash |
+| verify_password | utils/common/credential.py | Recompute from stored settings/salt; compare with hmac.compare_digest |
 | insert_user | utils/db/users.py | Caller-owned insert with ON CONFLICT (user_name) DO NOTHING; new ID or null |
-| load_user_login | utils/db/users.py | Internal user_id/password_hash row or null |
+| load_user_password | utils/db/users.py | Internal user_id/password_hash row or null |
 | load_session | utils/db/sessions.py | Lock by user_id FOR UPDATE; stored ticket/end_time row or null |
 | upsert_session | utils/db/sessions.py | Replace ticket and login times on user_id conflict, preserving session_id |
 | refresh_session | utils/db/sessions.py | GREATEST expiration update by user_id after locked validation; ticket/start_time unchanged |
 | delete_session | utils/db/sessions.py | Deletion by user_id after locked ticket validation; affected count |
-| validate_session | utils/verify/verify.py | Capture UTC time after matching lock; commit refresh/expiry cleanup before return or controlled 401 |
+| validate_session | utils/common/credential.py | Capture UTC time after matching lock; commit refresh/expiry cleanup before return or controlled 401 |
 | handle_create_user | handlers/users.py | Public args validation, offloaded hashing before connection, account transaction; 201 ID or 409 duplicate |
 | handle_login_user | handlers/users.py | Public lowercase lookup, release connection before offloaded verification, commit random-ticket hash upsert; 200 user_id/ticket/end_time or 401 |
-| handle_logout_user | handlers/users.py | Parse directly, validate empty args/header and locked ticket, commit deletion; empty 204 or controlled 401 |
+| handle_logout_user | handlers/users.py | Call parse_request_envelope, validate empty args/header and locked ticket, commit deletion; empty 204 or controlled 401 |
 
-Creation and login parse directly in their account handlers. They require an args object with string username (at most 30 characters after lowercase) and exact UTF-8 password (8–20 characters without whitespace). Creation also requires string first/last names; empty names remain permitted. Public accepted logs omit verified user ID. Protected calls require the existing integer user_id/args body plus Authorization bearer ticket. Logout has its own handler parsing and transaction, and nonempty args return 422 before deletion. Ordinary calls commit authentication before endpoint validation. Errors do not undo a committed refresh; an already-admitted stream or summary may complete after logout/replacement. No session checks are added during model execution. Both Zoom callback branches remain ticket-free.
+Creation and login call parse_account_args from utils/common/verify.py in their account handlers. They require an args object with whitespace-free string username (at most 30 characters after lowercase) and exact UTF-8 password (8–20 characters without whitespace). Creation also requires string first/last names; empty names remain permitted. Public accepted logs omit verified user ID. Protected calls require the existing integer user_id/args body plus Authorization bearer ticket. Logout uses parse_request_envelope and its own credential transaction, and nonempty args return 422 before deletion. Ordinary calls commit authentication before endpoint validation. Errors do not undo a committed refresh; an already-admitted stream or summary may complete after logout/replacement. No session checks are added during model execution. The stateful Zoom browser callback remains ticket-free; there is no code-only branch.
 
 ### Request admission and persistence
 
 POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id must be an actual integer, excluding Boolean; prompt must contain non-whitespace text. Parsing preserves prompt formatting and returns only the documented argument. Frontend provider/model/key/history/system-prompt overrides are not consumed. The shared parser authenticates the bearer ticket against user_id and commits its sliding one-hour refresh before prompt validation. Conversation ownership crosses organization memberships; chat adds no organization authorization.
 
-1. parse_chat_input awaits parse_api_request(request). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
+1. parse_chat_input awaits validate_api_request(request). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
 2. Claim the user guard with the generated request ID. A busy call returns 409 without saving messages. Build the HumanMessage with that string ID, prepare its row, recheck the user in the write context, and save under user_id. Connection exit commits the initial input.
 3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, order runners, and create the request-local queue.
 4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.
@@ -293,15 +249,15 @@ SYSTEM_PROMPT requests concise helpful answers, appropriate tool use, no invente
 
 main.py registers handle_unexpected_error HTTP middleware and the shared process_api_http_error handler. Unexpected pre-response failures return a generic 500 without rethrowing; intentional HTTPException preserves its authored status/detail/headers. Routing remains framework-owned, including 404 and 405 with Allow. Manually parsed malformed JSON returns 400; invalid/out-of-range user IDs, invalid args, and invalid prompts return 422; missing/malformed bearer headers and rejected sessions return 401; busy guards return 409. All frontend parser failures already have a local correlation ID. Requests are never inserted, and rejected/busy calls save no Messages. Post-SSE errors use error/done rather than a replacement HTTP response. No custom RequestValidationError registration is added.
 
-Application error logs retain request_id when known, fixed operation, numeric HTTP status, and exception class. Expected HTTPException logs use fixed explanations without traceback; unexpected HTTP errors use exc_info=error to include the original exception message and traceback once. Numeric statuses come from supported fields rather than parsed text. Request bodies, headers, credentials, clients, and provider routing metadata are not separately added to logs. Other tool/SSE error logs retain the existing fixed-text policy. HTTPException details must be deliberately backend-authored or framework-generated, never raw provider/database messages or validation input dumps. Generic 500 and SSE errors remain controlled. The middleware delegates logging to the existing formatter; it does not log a second time. No sanitizer, additional formatter, or request-context plumbing solely for tool logs is added. Streaming failures after response start remain owned by the producer/sender.
+Application error logs retain request_id when known, fixed operation, numeric HTTP status, and exception class. Expected HTTPException logs use fixed explanations without traceback; unexpected HTTP errors use exc_info=error to include the original exception message and traceback once. Numeric statuses come from supported fields rather than parsed text. Request bodies, headers, credentials, clients, and provider routing metadata are not separately added to logs. Other tool/SSE error logs retain the existing fixed-text policy. HTTPException details must be deliberately backend-authored or framework-generated, never raw provider/database messages or validation input dumps. Generic 500 and SSE errors remain controlled. The middleware delegates logging to the existing formatter; it does not log a second time. No sanitizer, additional formatter, or request-context plumbing solely for tool logs is added. Streaming failures after response start remain owned by the producer/sender. The Exception registration is a fallback for errors escaping middleware or during response delivery; Starlette can rethrow them and Granian may log them too. After delivery starts, it cannot replace the stream with JSON. Recognized pool/connection unavailability maps to controlled 503 in the shared formatter.
 
 ## Reuse for manual meeting extraction
 
-POST /meetings/summary is implemented separately from chat, as specified in zoom.md. Add run_summary_agent and summary_submission in core/utils/harness/summary.py. Reuse order_runners and build_agent's existing provider construction; let build_agent accept the fixed extraction prompt and this native tool list while chat keeps SYSTEM_PROMPT and build_tools. No new provider layer or dependency is introduced.
+POST /meetings/summary is implemented separately from chat, as specified in zoom.md. run_summary_agent and summary_submission are implemented in core/utils/harness/summary.py. Reuse order_runners and build_agent's existing provider construction; let build_agent accept the fixed extraction prompt and this native tool list while chat keeps SYSTEM_PROMPT and build_tools. No new provider layer or dependency is introduced.
 
 Do not call handlers.chat.run_agent for extraction: it owns SSE, saved Messages, and chat-specific terminal handling. The runner input is the full stored Zoom summary, meeting ID, backend-derived local meeting_date as YYYY-MM-DD, and roster IDs/names. The extraction handler validates required args.timezone and converts the stored actual start with zoneinfo.ZoneInfo before calling the runner. Neither the runner nor the model converts timezones. The revised fixed prompt uses broad topics and grouped project outcomes, with concrete actions in to_dos; incidental chat is excluded. These input/prompt revisions are implemented. It owns returned client cleanup and reuses allowed startup fallback before progress, without switching after model/tool output. It uses the existing invocation budget. A native tool error, malformed tool call, or later model failure fails extraction even if a temporary submission file exists; chat's corrective tool-error behavior is not the extraction success rule.
 
-summary_submission writes core/data/tmp/summary/{submitted_meeting_id}.json and has no special repeat handling. The HTTP handler validates the requested meeting-ID file afterward and owns database/file/status processing. No chat guard, transcript guard, additional summary guard, request-specific folder, or initial stale-file cleanup is added. The approved limitations and cleanup scope are in zoom_description.md. Do not log source content, prompts, rosters, submission arguments/results, or provider responses.
+summary_submission writes TMP_DATA_DIRECTORY/summary/{submitted_meeting_id}.json, resolving relative settings under core/, and has no special repeat handling. The HTTP handler validates the requested meeting-ID file afterward and owns database/file/status processing. Source retrieval and summary generation share meeting_guards; neither acquires chat_guards. There is no request-specific temporary folder or initial stale-file cleanup. shield_operation keeps started filesystem writes running to completion before cancellation releases the guard. The approved limitations and cleanup scope are in zoom_description.md. Do not log source content, prompts, rosters, submission arguments/results, or provider responses.
 
 ## Excluded designs
 

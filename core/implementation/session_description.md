@@ -16,7 +16,7 @@
 - Reject an existing normalized username with HTTP 409 and detail `Username already exists.`. Lowercasing makes differently capitalized versions of the same username duplicates. Preserve the existing account, password, names, and session; never overwrite them during signup.
 - Creating an account does not log the user in. The frontend must make a separate login request.
 - Keep the existing lowercase storage rules for usernames, first names, and last names, and the existing username uniqueness and length rules.
-- For creation and login, require user_name to be a string and check its 30-character limit after lowercasing. Missing or non-string usernames return 422 before lookup. First and last names must be strings when creating an account. Existing rules permit empty usernames and empty first/last names; this design adds no nonblank requirement.
+- For creation and login, require user_name to be a string without whitespace and check its 30-character limit after lowercasing. Missing or non-string usernames return 422 before lookup. First and last names must be strings when creating an account. Existing rules permit empty usernames and empty first/last names; this design adds no nonblank requirement.
 
 ## Passwords
 
@@ -78,7 +78,7 @@
 - Every API called by the frontend requires a session ticket except account creation and login. This includes chat, account deletion, organization, meeting, task, and frontend Zoom APIs.
 - The frontend sends the ticket through the Authorization header using the Bearer scheme.
 - Protected requests retain the existing user_id and args request body. The user_id must match the account owning the supplied ticket.
-- For protected APIs other than logout, use shared ticket validation and refresh near the beginning of the input parser before endpoint-specific processing. Logout validates and deletes in its handler.
+- For protected APIs other than logout, use shared ticket validation and refresh near the beginning of the input parser before endpoint-specific processing. Logout uses the envelope-only parser and validates and deletes in its handler.
 - Hash the submitted ticket, lock the session by user_id, and compare its stored ticket hash.
 - Authentication means checking that the submitted ticket matches the account's stored session and has not expired.
 - After obtaining the matching session row lock, capture the current UTC time for authentication. Compare end_time against that time, not parser-entry time or body-upload start time.
@@ -103,7 +103,7 @@
 - An incorrect or replaced ticket must leave the current session unchanged.
 
 - Missing or malformed Bearer headers also return HTTP 401 saying the user is already logged out.
-- Creation, login, and logout parse their requests directly in their handlers. The common parser takes only Request and validates/refreshes sessions for all other protected frontend APIs.
+- Creation and login call parse_account_args; logout calls parse_request_envelope. These helpers live in utils/common/verify.py and do not authenticate or modify sessions. The common parser takes only Request and validates/refreshes sessions for all other protected frontend APIs.
 - Session lookup locks by user_id and returns the stored ticket hash and expiration. Compare the hash before refreshing or deleting by user_id in the same transaction.
 
 ## Requests already in progress
@@ -118,7 +118,7 @@
 
 - GET /oauth/zoom/callback remains separate from the frontend API request format and does not require an application session ticket.
 - Keep its normal browser-to-app forwarding behavior.
-- Keep the existing code-only testing branch controlled by ZOOM_TEST_USER_ID.
+- Require state with either a successful code or access_denied. The code-only testing branch and ZOOM_TEST_USER_ID setting have been removed.
 - POST /zoom/connect and the other Zoom APIs called by the frontend require the application session ticket.
 - Application session tickets and stored Zoom access/refresh tokens remain separate credentials with separate purposes.
 
@@ -157,7 +157,7 @@
 - DO NOT let a stale ticket modify or delete a newer session.
 - DO NOT use the already logged out explanation for an incorrect or replaced ticket when a current session exists.
 - DO NOT cancel already-admitted requests solely because logout or another login invalidates their ticket.
-- DO NOT require an application bearer ticket on the Zoom browser callback or remove its approved code-only testing branch.
+- DO NOT require an application bearer ticket on the Zoom browser callback or restore a code-only test-user branch.
 - DO NOT confuse application sessions with Zoom token refresh or change Zoom credential ownership through this feature.
 - DO NOT replace organization permission checks with session authentication.
 - DO NOT add migrations, automatic schema changes, or an automatic database reset for this work.

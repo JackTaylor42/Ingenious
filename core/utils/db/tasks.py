@@ -68,7 +68,7 @@ async def load_task_detail(connection, task_id):
     return await cursor.fetchone()
 
 
-async def load_task_history(connection, task_id):
+async def load_one_task_full_history(connection, task_id):
     """Return descending snapshots and source metadata including meeting information if the snapshot is generated from a meeting."""
     cursor = await connection.execute(
         """
