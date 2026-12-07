@@ -3,8 +3,9 @@ import SwiftUI
 /// REQUIRES: AppModel in the environment; signed in.
 /// MODIFIES: The server session (users/logout) and account (users/delete); AppModel session state through
 ///           signOut and deleteAccount; presents a delete-confirmation alert.
-/// EFFECTS: Shows the user's full name (or "User <id>") and username, the Zoom connection section, a Sign out
-///          row, and a Delete account row that asks for confirmation. Shows the error if deletion fails.
+/// EFFECTS: Shows the user's full name (or "User <id>") and username, the Zoom connection section, the Calendar
+///          section, a Sign out row, and a Delete account row that asks for confirmation. Shows the error if
+///          deletion fails.
 struct AccountScreen: View {
     @Environment(AppModel.self) private var model
     @State private var confirmingDelete = false
@@ -20,6 +21,7 @@ struct AccountScreen: View {
                 }
             }
             ZoomConnectionSection()
+            CalendarSection()
             Band(title: "Account")
             Button { Task { await model.signOut() } } label: {
                 ValueRow(title: "Sign out", titleColor: .textAccent)

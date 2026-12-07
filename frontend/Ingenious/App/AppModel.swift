@@ -29,6 +29,8 @@ final class AppModel {
     var isSignedIn = false
     var sessionNotice: String?
     var zoomConnected = false
+    var calendarSyncOn = false
+    var calendarID: String?
     var memberships: [Membership] = []
     var currentOrgID: Int?
     var roster: [RosterEntry] = []
@@ -139,8 +141,9 @@ final class AppModel {
     }
 
     /// REQUIRES: server is the base URL of a running server; userName and password match an existing account.
-    /// MODIFIES: server, ticket, userID, zoomConnected, memberships, currentOrgID, seenAssignments,
-    ///           sessionNotice, isSignedIn; the login ticket issued by users/login; endSession's state.
+    /// MODIFIES: server, ticket, userID, zoomConnected, calendarSyncOn, calendarID, memberships, currentOrgID,
+    ///           seenAssignments, sessionNotice, isSignedIn; the login ticket issued by users/login;
+    ///           endSession's state.
     /// EFFECTS: Logs in, stores the user ID and ticket, loads memberships and selects the first as the
     ///          current organization (nil if none). Returns nil on success. If login fails, returns its
     ///          APIError. If loading memberships fails, ends the session and returns that APIError.
@@ -154,6 +157,7 @@ final class AppModel {
         userID = login.userID
         ticket = login.ticket
         zoomConnected = UserDefaults.standard.bool(forKey: zoomConnectionKey)
+        loadCalendarChoice()
         if let error = await loadMemberships() {
             endSession(notice: nil)
             return error
@@ -174,14 +178,16 @@ final class AppModel {
     }
 
     /// REQUIRES: Nothing.
-    /// MODIFIES: sessionNotice, ticket, zoomConnected, isSignedIn, userID, currentOrgID, memberships,
-    ///           roster, meetings, todoTasks, completedTasks, chat, chatNotice.
+    /// MODIFIES: sessionNotice, ticket, zoomConnected, calendarSyncOn, calendarID, isSignedIn, userID,
+    ///           currentOrgID, memberships, roster, meetings, todoTasks, completedTasks, chat, chatNotice.
     /// EFFECTS: Sets sessionNotice to notice and clears the ticket, user, organization data and chat. Sets
     ///          isSignedIn to false, which brings back WelcomeScreen. Sends nothing to the server.
     func endSession(notice: String?) {
         sessionNotice = notice
         ticket = nil
         zoomConnected = false
+        calendarSyncOn = false
+        calendarID = nil
         isSignedIn = false
         userID = nil
         currentOrgID = nil
@@ -197,11 +203,13 @@ final class AppModel {
     // MARK: Account
 
     /// REQUIRES: Signed in.
-    /// MODIFIES: The user's account on the server (users/delete); on success, the state endSession resets.
-    /// EFFECTS: Deletes the account. On success ends the session with no notice and returns nil. On failure
-    ///          keeps the session and returns the APIError.
+    /// MODIFIES: The user's account on the server (users/delete); on success, the events this app made on the
+    ///           device calendar and the state endSession resets.
+    /// EFFECTS: Deletes the account. On success removes the calendar events, ends the session with no notice
+    ///          and returns nil. On failure keeps the session and returns the APIError.
     func deleteAccount() async -> APIError? {
         if let error = await change("users/delete", [:]) { return error }
+        removeCalendarEvents()
         endSession(notice: nil)
         return nil
     }

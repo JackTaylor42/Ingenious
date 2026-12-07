@@ -18,15 +18,17 @@ private nonisolated struct TaskGroups: Decodable {
 /// EFFECTS: Adds the tasks API calls to AppModel (list, read, history, create, edit) and task helpers.
 extension AppModel {
     /// REQUIRES: Signed in, with currentOrgID set to an organization the user belongs to.
-    /// MODIFIES: todoTasks and completedTasks, only when the call succeeds.
-    /// EFFECTS: Posts tasks/list with scope "mine" if tasksMine is true, else "all". Returns nil on success,
-    /// else the APIError.
+    /// MODIFIES: todoTasks and completedTasks, only when the call succeeds; then the device calendar, if
+    /// calendar sync is on.
+    /// EFFECTS: Posts tasks/list with scope "mine" if tasksMine is true, else "all", and syncs the user's open
+    /// tasks that have a due date to the calendar. Returns nil on success, else the APIError.
     @discardableResult
     func loadTasks() async -> APIError? {
         let result: Result<TaskGroups, APIError> = await read("tasks/list", inOrg(["scope": tasksMine ? "mine" : "all"]))
         return result.map {
             todoTasks = $0.incomplete
             completedTasks = $0.completed
+            syncTaskEvents()
         }.failure
     }
 

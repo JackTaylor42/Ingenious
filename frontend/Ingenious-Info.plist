@@ -7,6 +7,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Ingenious adds your meetings and your tasks with a due date to the calendar you choose.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Figtree-Variable.ttf</string>

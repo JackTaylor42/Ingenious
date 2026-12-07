@@ -18,12 +18,16 @@ private nonisolated struct MeetingPreview: Decodable {
 ///          problem-meeting count to AppModel.
 extension AppModel {
     /// REQUIRES: Signed in; a current organization is selected.
-    /// MODIFIES: meetings, replaced only when the call succeeds.
-    /// EFFECTS: Reads meetings/list for the current organization. Returns nil on success, else the APIError.
+    /// MODIFIES: meetings, replaced only when the call succeeds; then the device calendar, if calendar sync is on.
+    /// EFFECTS: Reads meetings/list for the current organization and syncs the meetings to the calendar.
+    ///          Returns nil on success, else the APIError.
     @discardableResult
     func loadMeetings() async -> APIError? {
         let result: Result<MeetingList, APIError> = await read("meetings/list", inOrg([:]))
-        return result.map { meetings = $0.meetings }.failure
+        return result.map {
+            meetings = $0.meetings
+            syncMeetingEvents()
+        }.failure
     }
 
     // MARK: Meetings
