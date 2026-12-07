@@ -226,7 +226,7 @@ async def test_native_admitted_chat_finishes_after_logout(account_app, monkeypat
     monkeypatch.setattr(a.main.app.state, 'runners', [candidate], raising=False)
     status, login = await a.call('/users/login', {'args':dict(user_name=a.name,password=a.password)})
     assert status == 200
-    streaming = asyncio.create_task(asgi_call(a.main.app, {'user_id':a.user_id,'args':{'prompt':'continue'}},
+    streaming = asyncio.create_task(asgi_call(a.main.app, {'user_id':a.user_id,'args':{'prompt':'continue','timezone':'UTC'}},
                                             headers={'Authorization':'Bearer '+login['ticket']}))
     try:
         await asyncio.wait_for(entered.wait(), 2)

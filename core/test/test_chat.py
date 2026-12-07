@@ -21,7 +21,7 @@ def request_for(app,body):
 @pytest.fixture
 def preparation(chat,modules,messages,candidate,monkeypatch):
     db=Database();guards={};order=[];saved=[]
-    app=SimpleNamespace(state=SimpleNamespace(pool=db,runners=(candidate,),chat_guards=guards))
+    app=SimpleNamespace(state=SimpleNamespace(pool=db,runners=(candidate,),chat_guards=guards,search={}))
     controls=SimpleNamespace(fail=None,cancel=False,exists=True)
     def step(name):
         order.append(name)
@@ -31,6 +31,9 @@ def preparation(chat,modules,messages,candidate,monkeypatch):
     async def exists(pool,user):
         assert pool is db  # The verifier supplies its caller-owned connection.
         step('user');return controls.exists
+    async def profile(connection,ids):
+        step('profile');return [dict(user_id=ids[0],user_name='example',first_name='Example',last_name='User')]
+    monkeypatch.setattr(chat,'load_users',profile,raising=False)
     def locking(*args):step('lock');return lock(*args)
     async def save(connection,rid,rows):step('human');saved.extend(rows);return [101]
     async def load(pool,user):
@@ -55,9 +58,9 @@ def preparation(chat,modules,messages,candidate,monkeypatch):
 async def test_handler_prepares_before_configuring_siblings(chat,preparation):
     from sse_starlette.sse import EventSourceResponse
     p=preparation
-    response=await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'  exact\n'}}))
+    response=await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'  exact\n','timezone':'UTC'}}))
     assert isinstance(response,EventSourceResponse)
-    assert p.order==['parse','user','lock','human','load','restore','order']
+    assert p.order==['parse','user','lock','profile','human','load','restore','order']
     assert p.saved[0]['message_data']['data']['content']=='  exact\n'
     UUID(p.saved[0]['message_data']['data']['id'])
     assert p.db.released
@@ -71,13 +74,13 @@ async def test_handler_prepares_before_configuring_siblings(chat,preparation):
     await response.body_iterator.aclose()
 
 
-@pytest.mark.parametrize('phase',['parse','user','lock','human','load','restore','order'])
+@pytest.mark.parametrize('phase',['parse','user','lock','profile','human','load','restore','order'])
 @pytest.mark.parametrize('cancel',[False,True])
 async def test_every_preparation_failure_stops_later_work(chat,preparation,phase,cancel):
     p=preparation;p.controls.fail=phase;p.controls.cancel=cancel
     with pytest.raises(asyncio.CancelledError if cancel else Exception):
-        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x'}}))
-    sequence=['parse','user','lock','human','load','restore','order']
+        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}}))
+    sequence=['parse','user','lock','profile','human','load','restore','order']
     assert p.order==sequence[:sequence.index(phase)+1]
     assert not p.guards and p.producer.await_count==0
     assert not any('insert' in query.lower() for query, _ in p.db.calls)
@@ -87,7 +90,7 @@ async def test_every_preparation_failure_stops_later_work(chat,preparation,phase
 async def test_busy_chat_records_request_without_message(chat,preparation):
     p=preparation;p.guards[7]=99
     with pytest.raises(Exception) as raised:
-        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x'}}))
+        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}}))
     assert raised.value.status_code==409
     assert not any('insert' in query.lower() for query, _ in p.db.calls) and p.saved==[] and p.guards=={7:99}
 
@@ -95,7 +98,7 @@ async def test_busy_chat_records_request_without_message(chat,preparation):
 async def test_unknown_user_has_no_record(chat,preparation):
     p=preparation;p.controls.exists=False
     with pytest.raises(Exception) as raised:
-        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x'}}))
+        await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}}))
     assert raised.value.status_code==401 and not any('insert' in query.lower() for query, _ in p.db.calls) and not p.guards
 
 
@@ -105,7 +108,7 @@ async def test_arrival_timestamp_precedes_body_loading(chat,preparation,caplog):
     p=preparation;reading=asyncio.Event();resume=asyncio.Event()
     async def receive():
         reading.set();await resume.wait()
-        return {'type':'http.request','body':b'{"user_id":7,"args":{"prompt":"x"}}','more_body':False}
+        return {'type':'http.request','body':b'{"user_id":7,"args":{"prompt":"x","timezone":"UTC"}}','more_body':False}
     request=Request({'type':'http','method':'POST','path':'/chat','headers':[(b'authorization',('Bearer '+secrets.token_urlsafe(32)).encode())],
                      'app':p.app,'state':{},'route':SimpleNamespace(path='/chat')},receive)
     task=asyncio.create_task(chat.handle_chat(request))

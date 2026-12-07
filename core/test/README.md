@@ -8,6 +8,7 @@ The suite covers the implemented backend and manual summary extension:
 | Information | [information.md](information.md) | Enable through `--information-step 1` to `--information-step 12` |
 | Zoom connection/access and meeting contracts | [zoom.md](zoom.md) | Implemented stages through 12; select with --zoom-step 12 |
 | Manual summary extraction and revised meeting reads | [summary.md](summary.md) | Implemented; select stages 14–17 with --zoom-step 17 and --information-step 12 |
+| RAG | [rag.md](rag.md) | Tests before implementation; select test_rag_*.py or -m rag; native database cases still require --database |
 
 Information tests follow the 12 implementation steps in the design document. Each step includes unit tests for its functions and integration tests once their dependencies exist. Earlier steps remain selected as later ones are enabled. Missing selected functions fail; future steps are explicitly deselected. The default preserves the Server and Chat regression suite. Revised Information reader tests additionally require Zoom step 17; their obsolete diagnostic/string-people contracts have been replaced. Missing selected extraction functions fail rather than skip or xfail.
 

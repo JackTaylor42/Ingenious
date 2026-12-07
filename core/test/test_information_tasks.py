@@ -93,16 +93,17 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
       [(105,'executives',31,None,11,'all'),(104,'all',32,None,11,'executives'),
        (103,'all',33,None,None,None),(102,'all',34,None,11,'all'),(101,'all',None,99,None,None)]]
     endpoint.overrides['load_one_task_full_history']=rows
+    endpoint.overrides['load_task_detail']=snapshot(task_history_id=105)
     def identities(connection,ids):
         return [person(i) if i!=99 else dict(user_id=99,user_name=None,first_name=None,last_name=None) for i in ids]
     endpoint.overrides['load_users']=identities
-    status,body=await endpoint.invoke();assert status==200 and set(body)=={'task_id','task_name','history'}
+    status,body=await endpoint.invoke();assert status==200 and set(body)=={'task_id','task_name','org_id','org_name','history'}
     assert [row['task_history_id'] for row in body['history']]==[105,104,103,102,101]
     for raw,entry in zip(rows,body['history']):
         assert entry['task_history_ts']==raw['task_history_ts'].isoformat().replace('+00:00','Z') or entry['task_history_ts']==raw['task_history_ts'].isoformat()
         allowed=raw['meeting_visibility'] is not None and (raw['meeting_visibility']=='all' or role!='Member')
         assert ('meeting_id' in entry)==allowed and ('meeting_title' in entry)==allowed
-        assert set(entry)=={'task_history_id','task_history_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees'}|({'meeting_id','meeting_title'} if allowed else set())
+        assert set(entry)=={'task_history_id','task_history_ts','task_name','task_visibility','status','overview','due_date','to_dos','editor','assignees','snapshot_status'}|({'meeting_id','meeting_title'} if allowed else set())
     assert body['history'][-1]['editor']==dict(user_id=99,user_name=None,first_name=None,last_name=None)
     assert body['history'][0]['editor'] is None
     assert endpoint.named('load_users')==[(endpoint.db,[7,8,99])]
@@ -110,7 +111,7 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
 
 async def test_empty_task_history_returns_no_entries(monkeypatch):
     endpoint=Endpoint(monkeypatch,api('tasks/history'))
-    assert await endpoint.invoke()==(200,dict(task_id=21,task_name='Task',history=[]))
+    assert await endpoint.invoke()==(200,dict(task_id=21,task_name='Task',org_id=11,org_name='club',history=[]))
     assert endpoint.named('load_users')==[(endpoint.db,[])]
 
 

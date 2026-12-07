@@ -81,7 +81,8 @@ def candidate(canary):
 
 @pytest.fixture
 def request_state():
-    return state()
+    from zoneinfo import ZoneInfo
+    return state() | dict(profile={'user_id':7,'name':'Example User'},timezone=ZoneInfo('UTC'),pool=Database(),search={})
 
 
 @pytest.fixture

@@ -144,7 +144,7 @@ async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,
     graph,_=native_graph([[messages.AIMessageChunk(content='stored answer')]])
     bind(monkeypatch,chat,'build_agent',AsyncMock(return_value=built(graph)))
     async with main.app.router.lifespan_context(main.app):
-        frames=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':'stored question'}},headers=headers)
+        frames=await asgi_call(main.app,{'user_id':p.user,'args':{'prompt':'stored question','timezone':'UTC'}},headers=headers)
         assert frames[0]['status']==200 and events_from_wire(frames)[-1][0]=='done'
         assert main.app.state.chat_guards=={}
         # Generic parsing commits input even when chat-specific prompt validation fails.

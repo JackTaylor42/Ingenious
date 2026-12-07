@@ -22,10 +22,12 @@ async def test_parse_rejects_invalid_prompt(chat, args, monkeypatch):
 
 async def test_parse_preserves_prompt_ignores_frontend_overrides(chat, monkeypatch):
     body = {'user_id':7,'request_id':999,'model':'ignored','apiKey':'ignored',
-            'args':{'prompt':'  hello 世界\n','provider':'ignored','systemPrompt':'ignored'}}
+            'args':{'prompt':'  hello 世界\n','timezone':'UTC','provider':'ignored','systemPrompt':'ignored'}}
     before = copy.deepcopy(body)
     monkeypatch.setattr(chat,'validate_api_request',AsyncMock(return_value=body))
-    assert await chat.parse_chat_input(None) == {'user_id':7,'args':{'prompt':'  hello 世界\n'}}
+    parsed = await chat.parse_chat_input(None)
+    assert parsed['user_id']==7 and parsed['args']['prompt']=='  hello 世界\n'
+    assert str(parsed['args']['timezone'])=='UTC' and set(parsed['args'])=={'prompt','timezone'}
     assert body == before
 
 

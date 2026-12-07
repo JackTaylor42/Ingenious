@@ -29,6 +29,7 @@ async def test_sql_result_and_caller_ownership(module,name,args):
     result=await getattr(load('utils.db.'+module),name)(db,*args)
     if name in MANY:assert result==[row]
     elif name in ONE:assert result==row
+    elif name=='insert_task':assert result==dict(task_id=21,task_history_id=101)
     elif name in IDS:assert result==row[IDS[name]]
     elif name=='check_user':assert result is True
     elif name=='count_task_history':assert result==4
@@ -130,7 +131,7 @@ async def test_snapshot_insertion_copies_only_the_seven_changing_fields():
 async def test_insert_task_saves_initial_snapshot_before_returning(by_meeting,source_id):
     db=Database();db.row={'task_id':21,'task_history_id':101}
     value=changing(snapshot());before=deepcopy(value)
-    assert await load('utils.db.tasks').insert_task(db,11,by_meeting,source_id,value)==21
+    assert await load('utils.db.tasks').insert_task(db,11,by_meeting,source_id,value)==dict(task_id=21,task_history_id=101)
     assert len(db.calls)==2 and value==before
     assert 'INSERT INTO tasks (' in db.calls[0][0]
     assert 'INSERT INTO tasks_history (' in db.calls[1][0]

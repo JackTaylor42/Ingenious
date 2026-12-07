@@ -62,6 +62,7 @@ def backend(modules,messages,candidate,monkeypatch):
         client=SimpleNamespace(aclose=AsyncMock(side_effect=lambda:trace.append('close')))
         return built(graph,[client])
     bind(monkeypatch,chat,'build_agent',build)
+    monkeypatch.setattr(chat,'load_users',AsyncMock(side_effect=lambda connection,ids:[dict(user_id=ids[0],user_name='example',first_name='Example',last_name='User')]),raising=False)
     return SimpleNamespace(app=main.app,trace=trace,rows=rows,controls=controls,pool=pool)
 
 
@@ -72,7 +73,7 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
         if b'event: done' in frame.get('body',b''):b.trace.append('done')
     async with b.app.router.lifespan_context(b.app):
         for _ in range(2):
-            frames=await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'prompt'}},send_hook=send)
+            frames=await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'prompt','timezone':'UTC'}},send_hook=send)
             assert frames[0]['status']==200
             events=events_from_wire(frames)
             assert ''.join(x for name,x in events if name=='message')=='hello\n世界'
@@ -86,8 +87,8 @@ async def test_whole_lifetime_chat_and_guard_reuse(backend):
     assert b.trace[-1]=='shutdown'
 
 
-@pytest.mark.parametrize('body,status',[({},422),({'user_id':True,'args':{'prompt':'x'}},422),
-    ({'user_id':99,'args':{'prompt':'x'}},401),
+@pytest.mark.parametrize('body,status',[({},422),({'user_id':True,'args':{'prompt':'x','timezone':'UTC'}},422),
+    ({'user_id':99,'args':{'prompt':'x','timezone':'UTC'}},401),
     # The common parser treats non-object JSON as a malformed body.
     (None,400),([],400),(7,400),('prompt',400),
     (b'{',400),(b'',400),(b'{"user_id":',400),(b'\xff',400)])
@@ -110,7 +111,7 @@ async def test_unexpected_http_failure_logs_once_without_reraising(backend,modul
     monkeypatch.setattr(target,name,AsyncMock(side_effect=RuntimeError(canary)))
     async with backend.app.router.lifespan_context(backend.app):
         with caplog.at_level('ERROR'):
-            frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
+            frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}})
     assert frames[0]['status']==500
     reply=json.loads(b''.join(frame.get('body',b'') for frame in frames))
     assert reply=={'detail':'Internal server error.'} and canary not in str(reply)
@@ -155,7 +156,7 @@ async def test_invalid_prompt_keeps_request_without_messages(backend,args,caplog
 async def test_failure_after_sse_is_error_done_and_keeps_input(backend,phase,canary):
     setattr(backend.controls,phase+'_error',RuntimeError(canary))
     async with backend.app.router.lifespan_context(backend.app):
-        frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x'}})
+        frames=await authenticated_call(backend.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}})
         assert frames[0]['status']==200
         events=events_from_wire(frames)
         assert [name for name,_ in events][-2:]==['error','done']
@@ -168,7 +169,7 @@ async def test_done_waits_for_database_completion(backend):
     b=backend;b.controls.save_gate=asyncio.Event();seen=[]
     async def send(frame):seen.append(frame)
     async with b.app.router.lifespan_context(b.app):
-        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send))
+        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}},send_hook=send))
         try:
             await asyncio.wait_for(b.controls.saving.wait(),1)
             assert all(name!='done' for name,_ in events_from_wire(seen))
@@ -183,7 +184,7 @@ async def test_disconnect_cancels_work_and_releases_guard(backend,phase):
     b=backend;gate=asyncio.Event();setattr(b.controls,phase+'_gate',gate)
     disconnect=asyncio.Event()
     async with b.app.router.lifespan_context(b.app):
-        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},disconnect=disconnect))
+        task=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}},disconnect=disconnect))
         await asyncio.wait_for((b.controls.entered if phase=='build' else b.controls.saving).wait(),1)
         disconnect.set()
         await asyncio.wait_for(task,1)
@@ -197,7 +198,7 @@ async def test_transport_send_failure_stops_producer(backend):
         if frame.get('body'):raise OSError('transport closed')
     async with b.app.router.lifespan_context(b.app):
         try:
-            await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x'}},send_hook=send)
+            await authenticated_call(b.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}},send_hook=send)
         except TimeoutError:
             raise
         except Exception:
@@ -210,10 +211,10 @@ async def test_transport_send_failure_stops_producer(backend):
 async def test_user_guard_concurrency(backend,second_user,second_status):
     b=backend;b.controls.build_gate=asyncio.Event()
     async with b.app.router.lifespan_context(b.app):
-        first=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'first'}}))
+        first=asyncio.create_task(authenticated_call(b.app,{'user_id':7,'args':{'prompt':'first','timezone':'UTC'}}))
         try:
             await asyncio.wait_for(b.controls.entered.wait(),1)
-            second=await authenticated_call(b.app,{'user_id':second_user,'args':{'prompt':'second'}})
+            second=await authenticated_call(b.app,{'user_id':second_user,'args':{'prompt':'second','timezone':'UTC'}})
             assert second[0]['status']==second_status
             UUID(b.app.state.chat_guards[7])
         finally:b.controls.build_gate.set()

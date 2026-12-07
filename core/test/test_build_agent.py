@@ -33,9 +33,6 @@ def construction(modules,monkeypatch):
             await super().aclose()
     monkeypatch.setattr(httpx,'Client',SyncClient)
     monkeypatch.setattr(httpx,'AsyncClient',AsyncClient)
-    def tools():
-        if controls.stage=='tools':raise controls.error
-        return []
     def model(*args,**kwargs):
         calls.append(kwargs)
         if controls.stage=='model':raise controls.error
@@ -49,7 +46,6 @@ def construction(modules,monkeypatch):
         assert not kwargs.get('middleware') and not kwargs.get('checkpointer')
         assert 'recursion_limit' not in kwargs
         return graph
-    bind(monkeypatch,module,'build_tools',tools)
     bind(monkeypatch,module,'init_chat_model',model)
     bind(monkeypatch,module,'ChatCerebras',model)
     bind(monkeypatch,module,'create_agent',agent)
@@ -73,7 +69,7 @@ async def test_native_constructor_parameters_and_ownership(construction,candidat
     if provider=='nvidia':
         candidate.pop('max_retries');candidate['max_completion_tokens']=candidate.pop('max_tokens')
     before=copy.deepcopy(candidate)
-    result=await c.module.build_agent(candidate,{})
+    result=await c.module.build_agent(candidate,'Fixed chat prompt',[])
     agent,clients=unpack_built(result)
     assert agent is c.graph and candidate==before
     kwargs=c.calls[0]
@@ -98,7 +94,7 @@ async def test_native_constructor_parameters_and_ownership(construction,candidat
 
 
 @pytest.mark.parametrize('provider',['cerebras','groq','mistralai','nvidia','openrouter'])
-@pytest.mark.parametrize('stage',['tools','model','agent'])
+@pytest.mark.parametrize('stage',['model','agent'])
 @pytest.mark.parametrize('cancel',[False,True])
 async def test_failed_construction_cleans_locally(construction,candidate,stage,cancel,provider):
     candidate['model_provider']=provider
@@ -107,14 +103,14 @@ async def test_failed_construction_cleans_locally(construction,candidate,stage,c
     c=construction;c.controls.stage=stage
     error=asyncio.CancelledError() if cancel else RuntimeError('original failure')
     c.controls.error=error
-    with pytest.raises(type(error)) as raised:await c.module.build_agent(candidate,{})
+    with pytest.raises(type(error)) as raised:await c.module.build_agent(candidate,'Fixed chat prompt',[])
     assert raised.value is error
     assert all(x.closes==1 for x in c.made)
 
 
 async def test_construction_close_failure_does_not_hide_original(construction,candidate):
     c=construction;c.controls.stage='agent';c.controls.close_error=True
-    with pytest.raises(RuntimeError) as raised:await c.module.build_agent(candidate,{})
+    with pytest.raises(RuntimeError) as raised:await c.module.build_agent(candidate,'Fixed chat prompt',[])
     assert raised.value is c.controls.error
     assert all(x.closes==1 for x in c.made)
 
@@ -123,5 +119,5 @@ async def test_construction_close_failure_does_not_hide_original(construction,ca
 async def test_owned_client_construction_failure(construction,candidate,stage):
     c=construction;c.controls.stage=stage
     if stage=='sdk':candidate['model_provider']='openrouter'
-    with pytest.raises(RuntimeError) as raised:await c.module.build_agent(candidate,{})
+    with pytest.raises(RuntimeError) as raised:await c.module.build_agent(candidate,'Fixed chat prompt',[])
     assert raised.value is c.controls.error and all(client.closes==1 for client in c.made)

@@ -33,7 +33,8 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     payload = submission(meeting_id=meeting, people_mentioned=[member], tasks=[
         proposed(assignees=[executive]), proposed(task_name='Member deliverable', assignees=[member], due_date=None)])
     controls = SimpleNamespace(payload=payload, models=[], hook=None, builds=0)
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         controls.builds += 1
         if controls.hook:
             await controls.hook()

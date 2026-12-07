@@ -113,9 +113,11 @@ class Endpoint:
     def __init__(self,monkeypatch,api):
         self.api=api;self.module=load('handlers.'+api[1]);self.db=Database();self.calls=[]
         self.positions={7:'Leader',8:'Executive',9:'Member'};self.overrides={};self.errors={}
-        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.chat_guards={}
+        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.chat_guards={};self.app.state.search={}
         self.app.add_api_route('/'+api[3],getattr(self.module,api[2]),methods=['POST'],status_code=api[4])
         self.monkeypatch=monkeypatch
+        for name in ('embed_index_task_history','publish_keyword_changes'):
+            patch_dependency(monkeypatch,self.module,name,AsyncMock(return_value=None),required=False)
         async def parse(request):
             api_name=api[3]
             self.calls.append(('validate_api_request',(request,api_name),{}))
@@ -146,7 +148,7 @@ class Endpoint:
             defaults={'get_organization':dict(org_id=11,org_name='club',leader_id=7,register_ts=NOW),
               'find_organization':dict(org_id=11,org_name='club'),'load_task_row':dict(task_id=21,org_id=11),'load_task_detail':snapshot(),
               'load_meeting_row':meeting(),'load_meeting_detail':meeting(),
-              'count_task_history':3,'insert_task':21,'insert_manual_snapshot':102,'insert_organization':11,
+              'count_task_history':3,'insert_task':dict(task_id=21,task_history_id=101),'insert_manual_snapshot':102,'insert_organization':11,
               'insert_member':1,'update_member_role':1,'delete_user':1,'delete_task':1,'delete_meeting':1,
               'delete_organization':1,'delete_member':1,'update_organization_leader':1,'set_meeting_visibility':1,
               'lock_organization':None,'check_user':True,'load_meeting_summary':dict.fromkeys(SUMMARY_KEYS)}

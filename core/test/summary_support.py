@@ -92,6 +92,7 @@ class Endpoint:
         self.write_submission = True
         self.app = FastAPI()
         self.app.state.pool = self.db
+        self.app.state.search = {}
         self.app.state.runners = [{'model': 'configured-test-model'}]
         self.app.state.chat_guards = {7: 'unrelated-chat'}
         self.app.state.meeting_guards = {}
@@ -108,6 +109,7 @@ class Endpoint:
                      'set_zoom_transcript_status'):
             patch_dependency(monkeypatch, self.module, name, AsyncMock(side_effect=self.operation(name)), required=False)
         patch_dependency(monkeypatch, self.module, 'run_summary_agent', self.run_model, required=False)
+        patch_dependency(monkeypatch, self.module, 'embed_index_task_history', AsyncMock(return_value=None), required=False)
 
     def operation(self, name):
         async def execute(*args, **kwargs):
@@ -123,7 +125,7 @@ class Endpoint:
                 return deepcopy(self.current_roster if self.current_roster is not None
                                 and len(self.named(name)) > 1 else self.roster)
             if name == 'insert_task':
-                return 20 + len(self.named(name))
+                return dict(task_id=20 + len(self.named(name)), task_history_id=200 + len(self.named(name)))
             return 1
         return execute
 

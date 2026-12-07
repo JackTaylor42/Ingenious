@@ -31,7 +31,7 @@ class Endpoint:
         self.access=secrets.token_urlsafe(24)
         self.client=object();self.path=tmp_path/'transcripts';self.path.mkdir()
         monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(self.path))
-        self.app=SimpleNamespace(state=SimpleNamespace(pool=self.db,zoom_client=self.client,chat_guards={7:'chat-owner'},meeting_guards={}))
+        self.app=SimpleNamespace(state=SimpleNamespace(pool=self.db,search={},zoom_client=self.client,chat_guards={7:'chat-owner'},meeting_guards={}))
         async def parse(incoming):
             incoming.state.request_id='meeting-request'
             return await incoming.json()
@@ -48,6 +48,9 @@ class Endpoint:
             return 1
         self.dependencies={
             'validate_api_request':AsyncMock(side_effect=parse),
+            'delete_meeting_chunks':AsyncMock(return_value=0),
+            'publish_keyword_changes':AsyncMock(return_value=None),
+            'embed_index_meeting_summary':AsyncMock(return_value=None),
             'check_zoom_access':AsyncMock(return_value={'access_token':self.access,'issuer_user_id':'connected-host'}),
             'list_organization_members':AsyncMock(return_value=[{'user_id':7,'position':'Leader'}]),
             'lock_organization':AsyncMock(return_value=None),

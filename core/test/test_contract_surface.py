@@ -11,8 +11,8 @@ CONTRACTS={
     'utils/harness/runners.py':{'load_runners','order_runners'},
     'handlers/chat.py':{'handle_chat','parse_chat_input','lock_user','release_user',
                         'run_agent','sse_frontend','save_model_response','cleanup_request'},
-    'utils/harness/agent.py':{'build_agent','build_tools','restore_history','repair_terminal_invalid_calls','select_current_messages','db_message','tool_error_description'},
-    'utils/harness/toolbox.py':{'get_weather'},
+    'utils/harness/agent.py':{'build_agent','restore_history','repair_terminal_invalid_calls','select_current_messages','db_message','tool_error_description'},
+    'utils/harness/toolbox.py':{'get_weather','build_tools'},
     'utils/db/users.py':{'check_user'},
     'utils/db/harness_db.py':{'load_user_messages','save_messages'},
 }

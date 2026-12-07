@@ -26,9 +26,9 @@ async def close_clients(clients):
             client.close()
 
 
-@pytest.mark.parametrize('custom_tools,empty', [(False, False), (True, False), (True, True)])
-async def test_build_agent_accepts_summary_inputs_without_changing_chat_defaults(construction, candidate, monkeypatch,
-                                                                               custom_tools, empty):
+@pytest.mark.parametrize('empty', [False, True])
+@pytest.mark.parametrize('style', ['positional', 'named'])
+async def test_build_agent_uses_explicit_prompt_and_tools(construction, candidate, monkeypatch, empty, style):
     c = construction
     captured = {}
     def create(**kwargs):
@@ -36,13 +36,9 @@ async def test_build_agent_accepts_summary_inputs_without_changing_chat_defaults
         return c.graph
     patch_dependency(monkeypatch, c.module, 'create_agent', create)
     selected = [] if empty else [object()]
-    if custom_tools:
-        c.controls.stage = 'tools'
-        agent, clients = await c.module.build_agent(candidate, {}, system_prompt='Fixed extraction prompt', tools=selected)
-        assert captured['tools'] == selected and captured['system_prompt'] == 'Fixed extraction prompt'
-    else:
-        agent, clients = await c.module.build_agent(candidate, {})
-        assert captured['system_prompt'] == c.module.SYSTEM_PROMPT and captured['tools'] == []
+    agent, clients = (await c.module.build_agent(candidate, 'Fixed extraction prompt', selected) if style=='positional'
+                      else await c.module.build_agent(candidate=candidate, system_prompt='Fixed extraction prompt', tools=selected))
+    assert captured['tools'] is selected and captured['system_prompt'] == 'Fixed extraction prompt'
     assert agent is c.graph
     await close_clients(c.made)
 
@@ -52,7 +48,7 @@ async def test_summary_construction_failure_still_closes_owned_clients(construct
     c = construction
     c.controls.stage = stage
     with pytest.raises(RuntimeError) as caught:
-        await c.module.build_agent(candidate, {}, system_prompt='Fixed extraction prompt', tools=[])
+        await c.module.build_agent(candidate, 'Fixed extraction prompt', [])
     assert caught.value is c.controls.error and all(client.closes == 1 for client in c.made)
 
 
@@ -67,7 +63,8 @@ async def test_runner_uses_full_inputs_exact_prompt_and_only_submission_tool(tmp
     paths = isolate(monkeypatch, tmp_path, module)
     seen = []
     client = SimpleNamespace(aclose=AsyncMock())
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         assert selected is candidate
         assert options['system_prompt'] == approved_prompt()
         assert [tool.name for tool in options['tools']] == ['summary_submission']
@@ -114,7 +111,8 @@ async def test_runner_rejects_any_tool_or_later_model_failure_even_with_a_file(f
             dict(name='summary_submission', args='{', id='bad', error='invalid JSON', type='invalid_tool_call')])]
     else:
         steps += [asyncio.CancelledError() if failure == 'cancel-after-submit' else RuntimeError('synthetic provider')]
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         return scripted_agent(steps, options['tools'])[0], [client]
     patch_dependency(monkeypatch, module, 'build_agent', build)
     patch_dependency(monkeypatch, module, 'order_runners', lambda values: values)
@@ -131,7 +129,8 @@ async def test_repeated_native_submissions_are_not_rejected(tmp_path, monkeypatc
     import json
     module = load('utils.harness.summary')
     paths = isolate(monkeypatch, tmp_path, module)
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         steps = [tool_call(messages, submission(topics=['First']), identifier='first'),
                  tool_call(messages, submission(topics=['Last']), identifier='second'),
                  messages.AIMessageChunk(content='Done')]
@@ -149,7 +148,8 @@ async def test_runner_startup_fallback_and_exhaustion(monkeypatch, tmp_path, can
     second = candidate | {'model': 'second'}
     calls = []
     client = SimpleNamespace(aclose=AsyncMock())
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         calls.append(selected)
         if selected is candidate or all_failed:
             raise RuntimeError('synthetic construction failure')
@@ -173,7 +173,8 @@ async def test_no_fallback_after_tool_effect_and_all_clients_close(tmp_path, mon
     builds = []
     first = SimpleNamespace(close=Mock())
     second = SimpleNamespace(aclose=AsyncMock())
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         builds.append(selected)
         return scripted_agent([tool_call(messages, submission()), RuntimeError('later failure')],
                               options['tools'])[0], [first, second]
@@ -193,7 +194,8 @@ async def test_runner_close_failure_does_not_prevent_other_client_cleanup(tmp_pa
     isolate(monkeypatch, tmp_path, module)
     first = SimpleNamespace(close=Mock(side_effect=RuntimeError('synthetic close failure')))
     second = SimpleNamespace(aclose=AsyncMock())
-    async def build(selected, state, **options):
+    async def build(selected, system_prompt, tools):
+        options = dict(system_prompt=system_prompt, tools=tools)
         return scripted_agent([messages.AIMessageChunk(content='Done')], options['tools'])[0], [first, second]
     patch_dependency(monkeypatch, module, 'build_agent', build)
     patch_dependency(monkeypatch, module, 'order_runners', lambda values: values)
