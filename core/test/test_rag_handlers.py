@@ -58,8 +58,17 @@ async def test_meeting_visibility_indexes_only_new_linked_task_histories(monkeyp
 
 
 @pytest.mark.parametrize('route',['tasks/delete','meetings/delete','organizations/delete'])
-async def test_deletions_publish_source_ids_only_after_database_commit(monkeypatch,route):
+async def test_deletions_publish_source_ids_only_after_database_commit(monkeypatch,route,tmp_path):
     endpoint=Endpoint(monkeypatch,api(route));endpoint.app.state.search=resources()
+    if route=='meetings/delete':
+        transcript=tmp_path/'transcript'/'31.md'
+        summary=tmp_path/'summary'/'31.json'
+        transcript.parent.mkdir()
+        summary.parent.mkdir()
+        transcript.write_text('source')
+        summary.write_text('{}')
+        monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(transcript.parent))
+        monkeypatch.setenv('SUMMARY_DIRECTORY',str(summary.parent))
     endpoint.overrides['load_one_task_full_history']=[snapshot(task_history_id=101),snapshot(task_history_id=102)]
     endpoint.overrides['load_organization_tasks']=[snapshot()]
     endpoint.overrides['load_organization_meetings']=[dict(meeting_id=31)]
@@ -72,6 +81,7 @@ async def test_deletions_publish_source_ids_only_after_database_commit(monkeypat
     assert (await endpoint.invoke())[0]==204
     expected=(set(),{101,102}) if route=='tasks/delete' else ({31},set()) if route=='meetings/delete' else ({31},{101,102})
     assert seen==[expected]
+    if route=='meetings/delete':assert not transcript.exists() and not summary.exists()
 
 
 async def test_manual_extraction_indexes_committed_tasks_without_changing_ready_status(tmp_path,monkeypatch):

@@ -215,8 +215,15 @@ async def handle_delete_meeting(request: Request):
         # Return the meeting and check if the meeting belongs to the org.
         # User belongs to the org && meeting belongs to the org => user can read the meeting.
         await validate_change_meeting(connection, user_id, org_id, meeting_id)
+        transcript_directory = os.environ.get('TRANSCRIPT_DIRECTORY')
+        summary_directory = os.environ.get('SUMMARY_DIRECTORY')
+        if not transcript_directory or not transcript_directory.strip() or not summary_directory or not summary_directory.strip():
+            raise HTTPException(500, detail='Internal server error.')
         await delete_meeting(connection, meeting_id)
     await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
+    core = Path(__file__).resolve().parents[1]
+    await shield_operation((core / transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
+    await shield_operation((core / summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
     return Response(status_code=204)
 
 
