@@ -79,3 +79,43 @@ max_tokens = 4192
 max_retries = 0
 weight = 0.2
 api_key_env = "OPENROUTER_API_KEY"
+
+[[runners]]
+model_provider = "groq"
+model = "qwen/qwen3.8-27b"
+max_tokens = 4192
+max_retries = 0
+weight = 0.1
+api_key_env = "GROQ_API_KEY"
+
+[[runners]]
+model_provider = "groq"
+model = "openai/gpt-oss-120b"
+max_tokens = 4192
+max_retries = 0
+weight = 0.1
+api_key_env = "GROQ_API_KEY"
+
+[[runners]]
+model_provider = "groq"
+model = "openai/gpt-oss-20b"
+max_tokens = 4192
+max_retries = 0
+weight = 0.1
+api_key_env = "GROQ_API_KEY"
+
+[[runners]]
+model_provider = "openrouter"
+model = "nvidia/nemotron-3.5-lightning:free"
+max_tokens = 4192
+max_retries = 0
+weight = 0.2
+api_key_env = "OPENROUTER_API_KEY"
+
+[[runners]]
+model_provider = "openrouter"
+model = "openrouter/free"
+max_tokens = 4192
+max_retries = 0
+weight = 0.2
+api_key_env = "OPENROUTER_API_KEY"

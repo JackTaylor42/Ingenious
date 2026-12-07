@@ -93,7 +93,7 @@ core/
 | core/utils/verify/verify.py | Shared JSON parsing, session authentication, metadata-only logging, and generated request identity |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
 | core/utils/harness/runners.py | Startup TOML validation/key resolution and weighted candidate ordering |
-| core/utils/harness/runners.toml | Eleven flat backend-owned runner entries with key-variable names, without secret values |
+| core/utils/harness/runners.toml | Sixteen flat backend-owned runner entries with key-variable names, without secret values |
 | core/utils/harness/agent.py | Fixed system prompt, native agent/tool assembly, history restoration, terminal invalid-call repair, current-message selection, and native message/error conversion |
 | core/utils/harness/toolbox.py | Top-level async get_weather definition, exposed to models as getWeather |
 | core/utils/db/users.py | User existence reads and account SQL |
@@ -146,6 +146,11 @@ Each runners.toml table has model_provider, model, api_key_env, weight, and exac
 | nvidia | meta/muse-glimmer-30b | 0.1 | NVIDIA_API_KEY |
 | nvidia | moonshotai/kimi-k3 | 0.1 | NVIDIA_API_KEY |
 | openrouter | openrouter/auto | 0.2 | OPENROUTER_API_KEY |
+| groq | qwen/qwen3.8-27b | 0.1 | GROQ_API_KEY |
+| groq | openai/gpt-oss-120b | 0.1 | GROQ_API_KEY |
+| groq | openai/gpt-oss-20b | 0.1 | GROQ_API_KEY |
+| openrouter | nvidia/nemotron-3.5-lightning:free | 0.2 | OPENROUTER_API_KEY |
+| openrouter | openrouter/free | 0.2 | OPENROUTER_API_KEY |
 
 These configured model IDs are deployment choices; account access and provider availability are external prerequisites. Weights are relative per-entry preferences rather than percentages. Each request orders active entries once using ascending -log(1 - random()) / max(weight, 1e-9). Zero retains near-zero priority. Entries remain separate candidates; definitions are not mutated and there is no global cursor, health cache, or cooldown.
 
