@@ -9,7 +9,7 @@ from utils.information.members import Role, can_view, validate_member, validate_
 from utils.information.tasks import validate_task_fields
 from utils.db.organizations import lock_organization
 from utils.db.users import load_users
-from utils.db.tasks import (load_organization_tasks, load_task_history, count_task_history,
+from utils.db.tasks import (load_organization_tasks, load_one_task_full_history, count_task_history,
                             insert_task, insert_manual_snapshot, delete_task)
 from utils.information.tasks import (validate_read_task, validate_change_task, validate_assignees,
                                       visibility_effects, change_task_field)
@@ -110,7 +110,7 @@ async def handle_read_task_history(request: Request):
         current, role = await validate_read_task(connection, user_id, task_id)
 
         # Load all snapshots.
-        snapshots = await load_task_history(connection, task_id)
+        snapshots = await load_one_task_full_history(connection, task_id)
         # Get all user IDs in all past assignees and editor of each history and their info.
         user_ids = {user_id for snapshot in snapshots for user_id in snapshot['assignees']}
         user_ids.update(snapshot['editor'] for snapshot in snapshots if snapshot['editor'] is not None)

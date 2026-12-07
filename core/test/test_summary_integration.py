@@ -215,7 +215,7 @@ async def test_native_existing_task_with_same_name_is_preserved_and_new_tasks_ar
     row, generated, _ = await stored(p, w.meeting)
     assert len(generated) == 2 and original not in [task['task_id'] for task in generated]
     async with p.pool.connection() as connection:
-        existing = await load('utils.db.tasks').load_task_history(connection, original)
+        existing = await load('utils.db.tasks').load_one_task_full_history(connection, original)
         assert len(existing) == 1 and existing[0]['overview'] == 'Existing task'
         assert existing[0]['task_history_id'] == history[0]
 

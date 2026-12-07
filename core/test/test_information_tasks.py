@@ -69,7 +69,7 @@ async def test_task_read_and_history_latest_visibility(route,role,visibility,mon
     assert status==(422 if denied else 200)
     if denied:
         assert body=={'detail':'Requested item is unavailable.'}
-        assert not endpoint.named('load_task_history') and not endpoint.named('load_users')
+        assert not endpoint.named('load_one_task_full_history') and not endpoint.named('load_users')
     elif route=='tasks/read':
         assert set(body)==TASK_KEYS|{'overview','to_dos','history_count'}
         assert body['history_count']==3 and body['assignees']==[person(7),person(8)]
@@ -92,7 +92,7 @@ async def test_history_full_snapshots_source_access_and_editor_fallback(role,mon
       for history,visibility,source,editor,org,meeting_visibility in
       [(105,'executives',31,None,11,'all'),(104,'all',32,None,11,'executives'),
        (103,'all',33,None,None,None),(102,'all',34,None,11,'all'),(101,'all',None,99,None,None)]]
-    endpoint.overrides['load_task_history']=rows
+    endpoint.overrides['load_one_task_full_history']=rows
     def identities(connection,ids):
         return [person(i) if i!=99 else dict(user_id=99,user_name=None,first_name=None,last_name=None) for i in ids]
     endpoint.overrides['load_users']=identities
@@ -200,7 +200,7 @@ async def test_batched_people_preserve_order_missing_names_and_per_task_membersh
                    meeting_visibility=None),
           snapshot(task_id=22,task_history_id=101,assignees=[8],editor=None,
                    meeting_visibility=None)]
-    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=rows
+    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_one_task_full_history']=rows
     endpoint.overrides['load_users']=ordered
     status,body=await endpoint.invoke()
     assert status==200
@@ -215,7 +215,7 @@ async def test_batched_people_preserve_order_missing_names_and_per_task_membersh
 async def test_empty_identity_sets_return_empty_people(route, monkeypatch):
     endpoint=Endpoint(monkeypatch,api(route))
     row=snapshot(assignees=[],editor=None,meeting_visibility=None)
-    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_task_history']=[row]
+    endpoint.overrides['load_organization_tasks' if route=='tasks/list' else 'load_one_task_full_history']=[row]
     assert (await endpoint.invoke())[0]==200
     assert endpoint.named('load_users')==[(endpoint.db,[])]
 

@@ -57,7 +57,7 @@ SQL={
   'insert_organization':('club',7,NOW), 'update_organization_leader':(11,8), 'delete_organization':(11,)}),
  'members':(2,{'list_organization_members':(11,[7,8]), 'insert_member':(11,8),
   'update_member_role':(11,8,'Executive'), 'delete_member':(11,8)}),
- 'tasks':(3,{'load_organization_tasks':(11,), 'load_task_row':(21,), 'load_task_detail':(21,), 'load_task_history':(21,), 'count_task_history':(21,),
+ 'tasks':(3,{'load_organization_tasks':(11,), 'load_task_row':(21,), 'load_task_detail':(21,), 'load_one_task_full_history':(21,), 'count_task_history':(21,),
   'load_meeting_related_tasks':(31,), 'insert_task':(11,False,7,None), 'insert_manual_snapshot':(21,7,None), 'delete_task':(21,)}),
  'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting_row':(31,), 'load_meeting_detail':(31,), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}
 

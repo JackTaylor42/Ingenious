@@ -129,12 +129,12 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,assignee_id=p.user)]==[updated]
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,meeting_id=meeting)]==[task,updated]
         assert [r['task_id'] for r in await tasks.load_organization_tasks(c,org,assignee_id=p.user,task_visibility='all')]==[updated]
-        history=await tasks.load_task_history(c,task)
+        history=await tasks.load_one_task_full_history(c,task)
         assert [r['task_history_id'] for r in history]==ids[::-1]
         assert history[-1]['meeting_title']=='Meeting'
         assert history[0]['meeting_title'] is None
         assert await tasks.count_task_history(c,task)==2 and await tasks.count_task_history(c,no_history)==0
-        assert await tasks.load_task_history(c,-1)==[]
+        assert await tasks.load_one_task_full_history(c,-1)==[]
         related=await tasks.load_meeting_related_tasks(c,meeting)
         assert [(row['task_id'],row['created_by_meeting']) for row in related]==[(task,True),(updated,False)]
         assert related[0]['task_name']=='Latest' and related[0]['assignees']==[]
@@ -142,7 +142,7 @@ async def test_native_latest_task_filters_history_and_outcomes(postgres):
         assert await tasks.load_meeting_related_tasks(c,-1)==[]
         manual=changing(current)|{'overview':'manual','assignees':[p.user]}
         new_id=await tasks.insert_manual_snapshot(c,task,p.user,manual)
-        new=(await tasks.load_task_history(c,task))[0]
+        new=(await tasks.load_one_task_full_history(c,task))[0]
         assert new_id>ids[-1] and new['editor']==p.user and new['meeting_id'] is None
         assert changing(new)==manual and new['task_history_ts']>NOW-timedelta(days=1)
         assert await tasks.delete_task(c,task)==1 and await tasks.delete_task(c,task)==0
@@ -172,7 +172,7 @@ async def test_native_meeting_metadata_order_preserved_sources_and_org_cascades(
         assert await meetings.set_meeting_visibility(c,first,'executives')==1
         assert await meetings.set_meeting_visibility(c,-1,'all')==0
         assert await meetings.delete_meeting(c,first)==1 and await meetings.delete_meeting(c,first)==0
-        history=await load('utils.db.tasks').load_task_history(c,task)
+        history=await load('utils.db.tasks').load_one_task_full_history(c,task)
         assert history[0]['meeting_id']==first and history[0]['meeting_title'] is None
         await c.execute("INSERT INTO messages (user_id,message_type,message_data,message_ts,error) VALUES (%s,'human',%s,%s,false)",(p.user,'{"type":"human","data":{"content":"synthetic"}}',NOW))
         assert await load('utils.db.organizations').delete_organization(c,org)==1

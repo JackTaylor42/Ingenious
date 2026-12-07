@@ -11,7 +11,7 @@ CASES=[pytest.param(module,name,args,marks=pytest.mark.information(step),id=f'{m
        for module,(step,functions) in SQL.items() for name,args in functions.items()]
 MANY={'load_users','list_user_organizations','list_all_organizations','list_user_led_organizations',
       'list_organization_members','load_organization_tasks',
-      'load_task_history','load_meeting_related_tasks','load_organization_meetings'}
+      'load_one_task_full_history','load_meeting_related_tasks','load_organization_meetings'}
 ONE={'get_organization','find_organization','load_task_row','load_task_detail','load_meeting_row','load_meeting_detail'}
 IDS={'insert_organization':'org_id','insert_task':'task_id','insert_manual_snapshot':'task_history_id'}
 
