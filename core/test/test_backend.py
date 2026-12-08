@@ -28,7 +28,7 @@ def backend(modules,messages,candidate,monkeypatch):
         async def __aenter__(self):trace.append('startup');return pool
         async def __aexit__(self,*args):trace.append('shutdown')
     bind(monkeypatch,main,'AsyncConnectionPool',Pool)
-    bind(monkeypatch,main,'load_runners',lambda *args:(candidate,))
+    bind(monkeypatch,main,'load_runners',lambda *args,**kwargs:(candidate,))
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     async def exists(connection,user):return user in {7,8}
     async def validate(pool,user,ticket,logout=False):

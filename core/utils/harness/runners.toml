@@ -1,4 +1,14 @@
 [[runners]]
+model_provider = "openai"
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com"
+use_responses_api = true
+max_tokens = 4192
+max_retries = 0
+weight = 1.0
+api_key_env = "DEEPSEEK_API_KEY"
+
+[[runners]]
 model_provider = "cerebras"
 model = "qwen-3.8-27b"
 max_tokens = 4192

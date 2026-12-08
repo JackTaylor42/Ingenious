@@ -41,13 +41,13 @@ def meeting_bodies(markdown):
     return bodies
 
 
-def chunk_meeting_summary(markdown, tokenizer, splitter):
+def chunk_meeting_summary(markdown, tokenizer, splitter, max_tokens=500):
     """Split meeting bodies into token-bounded chunks with original-file byte ranges."""
     chunks = []
     for body in meeting_bodies(markdown):
         start = body['start_index']
         text = markdown[start:body['end_index']]
-        fragments = [(0, text)] if count_tokens(tokenizer, text) <= 500 else splitter.chunk_indices(text)
+        fragments = [(0, text)] if count_tokens(tokenizer, text) <= max_tokens else splitter.chunk_indices(text)
         for offset, fragment in fragments:
             if not fragment.strip():
                 continue
@@ -67,16 +67,16 @@ def chunk_meeting_summary(markdown, tokenizer, splitter):
 
 
 def render_task_snapshot(history):
-    """Produce the stable task text used for embedding and passage recovery."""
+    """Produce stable task source text for chunking and passage recovery."""
     return '\n'.join([
-        f"Task name: {history['task_name']}", '', 'Overview:', history['overview'], '', 'To-dos:',
+        'Overview:', history['overview'], '', 'To-dos:',
         *(f'- {item}' for item in history['to_dos']),
     ])
 
 
-def chunk_task_snapshot(history, tokenizer, splitter):
+def chunk_task_snapshot(history, tokenizer, splitter, max_tokens=500):
     """Split one rendered task snapshot into token-bounded chunks with character ranges."""
     text = render_task_snapshot(history)
-    fragments = [(0, text)] if count_tokens(tokenizer, text) <= 500 else splitter.chunk_indices(text)
+    fragments = [(0, text)] if count_tokens(tokenizer, text) <= max_tokens else splitter.chunk_indices(text)
     return [dict(start_index=start, end_index=start + len(fragment), text=fragment)
             for start, fragment in fragments if fragment.strip()]

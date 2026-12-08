@@ -27,6 +27,7 @@ def test_load_active_native_configuration(modules, candidate, tmp_path, monkeypa
     result = module.load_runners(config(tmp_path,candidate))
     assert isinstance(result,list) and len(result)==1
     assert result[0] == candidate
+    assert module.load_runners(config(tmp_path,candidate), reasoning_effort='high') == [candidate]
     assert candidate['api_key'] not in caplog.text
 
 
@@ -119,3 +120,20 @@ def test_nvidia_rejects_wrong_constructor_fields(modules,candidate,tmp_path,monk
     candidate.update(extra)
     monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
     with pytest.raises(Exception):modules('runners').load_runners(config(tmp_path,candidate))
+
+
+def test_deepseek_runner_loads_and_precedes_weighted_fallbacks(modules,candidate,tmp_path,monkeypatch):
+    deepseek=dict(candidate,model_provider='openai',model='deepseek-flash',weight=0,
+                  base_url='https://api.deepseek.com',use_responses_api=True)
+    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
+    module=modules('runners')
+    path=config(tmp_path,deepseek)
+    assert module.load_runners(path)==[dict(deepseek,reasoning_effort='low')]
+    assert module.load_runners(path,reasoning_effort='high')==[dict(deepseek,reasoning_effort='high')]
+    assert module.order_runners((candidate,dict(deepseek,reasoning_effort='high')))[0]['model']=='deepseek-flash'
+
+
+@pytest.mark.parametrize('effort',[None,'none','medium','max',''])
+def test_load_rejects_unsupported_reasoning_effort(modules,candidate,tmp_path,effort):
+    with pytest.raises(ValueError, match='reasoning_effort'):
+        modules('runners').load_runners(config(tmp_path,candidate),reasoning_effort=effort)

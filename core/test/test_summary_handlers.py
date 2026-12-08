@@ -90,6 +90,7 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
     before = deepcopy(endpoint.payload)
     async def verify_inputs():
         args, kwargs = endpoint.named('run_summary_agent')[0]
+        assert args[0] is endpoint.app.state.summary_runners
         values = [*args, *kwargs.values()]
         assert SOURCE in values and MEETING_DATE in values and 31 in values
         assert START not in values

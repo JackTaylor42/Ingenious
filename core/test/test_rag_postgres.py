@@ -338,7 +338,7 @@ async def test_native_meeting_passage_returns_complete_model_field_mapping(postg
 async def test_native_passage_loading_does_not_recheck_candidate_access(postgres,tmp_path):
     p=postgres;org=await create_organization(p);task,ids,chunks=await chunked_task(p,org,[dict(overview='available source')])
     # Access is intentionally absent from this API: candidate search owns that policy.
-    selected=[hit(chunks[0]['chunk_id'],task=task,parent=ids[0],start_index=0,end_index=len('Task name:'),chunk_ids=[chunks[0]['chunk_id']])]
+    selected=[hit(chunks[0]['chunk_id'],task=task,parent=ids[0],start_index=0,end_index=len('Overview:'),chunk_ids=[chunks[0]['chunk_id']])]
     assert await function(load('chunks'),'load_chunk_passages')(p.pool,selected,tmp_path,ZoneInfo('UTC'))
     assert await load('chunks').load_chunk_passages(p.pool,[],tmp_path,ZoneInfo('UTC'))==[]
 

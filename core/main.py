@@ -5,7 +5,6 @@ import os
 import logging
 import httpx
 from contextlib import asynccontextmanager
-from functools import partial
 from pathlib import Path
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
@@ -29,7 +28,6 @@ from handlers.users import handle_create_user, handle_login_user, handle_logout_
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
 from utils.harness.runners import load_runners
-from utils.search.chunking import count_tokens
 from utils.search.embedding import load_embedding_model
 from utils.search.keyword import open_keyword_index
 
@@ -47,6 +45,7 @@ async def lifespan(app):
     
     # Model providers
     runners = load_runners()
+    summary_runners = load_runners(reasoning_effort='high')
 
     # row_factory returns db cursor in dict
     async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
@@ -54,12 +53,13 @@ async def lifespan(app):
         app.state.zoom_client = client
         app.state.pool = pool
         app.state.runners = runners
+        app.state.summary_runners = summary_runners
         # Prevent two simultaneous chat requests from the same user.
         app.state.chat_guards = {}
         # Prevent two simultaneous requests to modify the same meeting record.
         app.state.meeting_guards = {}
         core = Path(__file__).resolve().parent
-        search = dict(session=None, tokenizer=None, markdown_splitter=None, text_splitter=None,
+        search = dict(session=None, tokenizer=None,
                       index=None, writer=None, writer_lock=asyncio.Lock(), inference_lock=asyncio.Lock(),
                       transcript_directory=os.environ.get('TRANSCRIPT_DIRECTORY'))
         model_directory = os.environ.get('EMBEDDING_MODEL_DIRECTORY')
@@ -68,15 +68,6 @@ async def lifespan(app):
                 search.update(await asyncio.to_thread(load_embedding_model, core / model_directory))
             except Exception as error:
                 logger.warning('Embedding model unavailable', extra=dict(error_type=type(error).__name__))
-        if search['tokenizer'] is not None:
-            try:
-                from semantic_text_splitter import MarkdownSplitter, TextSplitter
-
-                counter = partial(count_tokens, search['tokenizer'])
-                search.update(markdown_splitter=MarkdownSplitter.from_callback(counter, 500, overlap=64, trim=False),
-                              text_splitter=TextSplitter.from_callback(counter, 500, overlap=64, trim=False))
-            except Exception as error:
-                logger.warning('Passage splitters unavailable', extra=dict(error_type=type(error).__name__))
         index_directory = os.environ.get('SEARCH_INDEX_DIRECTORY')
         if index_directory and index_directory.strip():
             try:

@@ -309,7 +309,7 @@ async def handle_generate_meeting_summary(request: Request):
             roster = [{key: member[key] for key in user_keys} for member in members]
 
             # Run the agent!!! Pass transcript, meeting_id, meeting_date, and the roster to the model.
-            await run_summary_agent(request.app.state.runners, transcript, meeting_id, meeting_date, roster)
+            await run_summary_agent(request.app.state.summary_runners, transcript, meeting_id, meeting_date, roster)
 
             # Load the agent-generated temporary json summary and check structure.
             result = json.loads(await asyncio.to_thread(tmp_path.read_text, encoding='utf-8'))

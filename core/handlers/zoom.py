@@ -250,7 +250,7 @@ async def handle_zoom_meeting_transcript(request: Request):
         # The shared HTTP handler formats and logs the original failure.
         raise
     else:
-        await embed_index_meeting_summary(pool, request.app.state.search, meeting_id, content)
+        await embed_index_meeting_summary(pool, request.app.state.search, meeting_id, content, meeting['meeting_title'])
         return Response(status_code=204)
     finally:
         # Release the guard owned by this request, including on cancellation.

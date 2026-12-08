@@ -15,26 +15,44 @@ from utils.search.keyword import delete_keyword_chunks, upsert_keyword_chunks
 logger = logging.getLogger(__name__)
 
 
-async def prepare_meeting_chunks(markdown, resources):
+async def prepare_meeting_chunks(markdown, meeting_title, resources):
     """Prepare all embeddings for one meeting before storing any chunks."""
+    from semantic_text_splitter import MarkdownSplitter
+
     tokenizer = resources['tokenizer']
-    chunks = await asyncio.to_thread(chunk_meeting_summary, markdown, tokenizer, resources['markdown_splitter'])
-    texts = [chunk['text'] for chunk in chunks]
+    prefix = f'Meeting title: {meeting_title}\n\n'
+    limit = 500 - count_tokens(tokenizer, prefix)
+    if limit < 1:
+        raise ValueError('Meeting title exceeds embedding input limit')
+    splitter = MarkdownSplitter.from_callback(partial(count_tokens, tokenizer), limit,
+                                              overlap=min(64, limit - 1), trim=False)
+    chunks = await asyncio.to_thread(chunk_meeting_summary, markdown, tokenizer, splitter, limit)
+    texts = [prefix + chunk['text'] for chunk in chunks]
     if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > 500:
         raise ValueError('Prepared meeting chunk exceeds 500 tokens')
     embeddings = await embed_texts(resources, texts)
-    return [chunk | dict(embedding=embedding) for chunk, embedding in zip(chunks, embeddings, strict=True)]
+    return [chunk | dict(search_text=text, embedding=embedding)
+            for chunk, text, embedding in zip(chunks, texts, embeddings, strict=True)]
 
 
 async def prepare_task_chunks(history, resources):
     """Prepare all embeddings for one task history before storing any chunks."""
+    from semantic_text_splitter import TextSplitter
+
     tokenizer = resources['tokenizer']
-    chunks = await asyncio.to_thread(chunk_task_snapshot, history, tokenizer, resources['text_splitter'])
-    texts = [chunk['text'] for chunk in chunks]
+    prefix = f"Task name: {history['task_name']}\n\n"
+    limit = 500 - count_tokens(tokenizer, prefix)
+    if limit < 1:
+        raise ValueError('Task name exceeds embedding input limit')
+    splitter = TextSplitter.from_callback(partial(count_tokens, tokenizer), limit,
+                                          overlap=min(64, limit - 1), trim=False)
+    chunks = await asyncio.to_thread(chunk_task_snapshot, history, tokenizer, splitter, limit)
+    texts = [prefix + chunk['text'] for chunk in chunks]
     if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > 500:
         raise ValueError('Prepared task chunk exceeds 500 tokens')
     embeddings = await embed_texts(resources, texts)
-    return [chunk | dict(embedding=embedding) for chunk, embedding in zip(chunks, embeddings, strict=True)]
+    return [chunk | dict(search_text=text, embedding=embedding)
+            for chunk, text, embedding in zip(chunks, texts, embeddings, strict=True)]
 
 
 async def embed_index_task_history(pool, resources, history_ids):
@@ -53,24 +71,24 @@ async def embed_index_task_history(pool, resources, history_ids):
                 continue
             async with pool.connection() as connection:
                 saved = await save_task_chunks(connection, history_id, chunks)
-            documents = [row | dict(source_type='task', parent_id=history_id, text=chunk['text'])
+            documents = [row | dict(source_type='task', parent_id=history_id, text=chunk['search_text'])
                          for row, chunk in zip(saved, chunks, strict=True)]
             await publish_keyword_changes(resources, [], [], documents)
         except Exception as error:
             logger.warning('Task history indexing failed', extra=dict(error_type=type(error).__name__))
 
 
-async def embed_index_meeting_summary(pool, resources, meeting_id, markdown):
+async def embed_index_meeting_summary(pool, resources, meeting_id, markdown, meeting_title):
     """Attempt atomic indexing of a saved meeting without changing source readiness."""
     if resources.get('tokenizer') is None:
         return
     try:
-        chunks = await prepare_meeting_chunks(markdown, resources)
+        chunks = await prepare_meeting_chunks(markdown, meeting_title, resources)
         if not chunks:
             return
         async with pool.connection() as connection:
             saved = await save_meeting_chunks(connection, meeting_id, chunks)
-        documents = [row | dict(source_type='meeting', parent_id=meeting_id, text=chunk['text'])
+        documents = [row | dict(source_type='meeting', parent_id=meeting_id, text=chunk['search_text'])
                      for row, chunk in zip(saved, chunks, strict=True)]
         await publish_keyword_changes(resources, [], [], documents)
     except Exception as error:

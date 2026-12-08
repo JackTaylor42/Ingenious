@@ -21,28 +21,30 @@ def lifetime(modules,monkeypatch,candidate):
             if controls.open_error:raise controls.open_error
             return pool
         async def __aexit__(self,*exc):events.append('close')
-    def runners(*args):
-        events.append('runners')
+    def runners(*args,**kwargs):
+        events.append(('runners',kwargs.get('reasoning_effort','low')))
         if controls.runner_error:raise controls.runner_error
-        return (candidate,)
+        return (candidate,kwargs.get('reasoning_effort','low'))
     bind(monkeypatch,module,'AsyncConnectionPool',Pool)
     bind(monkeypatch,module,'load_runners',runners)
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     return SimpleNamespace(module=module,events=events,controls=controls,pool=pool)
 
 
-async def test_lifespan_loads_once_and_closes(lifetime,candidate):
+async def test_lifespan_loads_chat_and_summary_runners_and_closes(lifetime,candidate):
     x=lifetime
     async with x.module.lifespan(x.module.app):
         assert x.module.app.state.pool is x.pool
-        assert x.module.app.state.runners==(candidate,)
+        assert x.module.app.state.runners==(candidate,'low')
+        assert x.module.app.state.summary_runners==(candidate,'high')
         assert x.module.app.state.chat_guards=={}
         client=x.module.app.state.zoom_client
         assert not client.is_closed
         assert 'close' not in x.events
     assert client.is_closed
-    assert x.events.count('runners')==1 and x.events.count('open')==1 and x.events[-1]=='close'
-    args,kwargs=next(e[1:] for e in x.events if isinstance(e,tuple))
+    assert x.events.count(('runners','low'))==1 and x.events.count(('runners','high'))==1
+    assert x.events.count('open')==1 and x.events[-1]=='close'
+    args,kwargs=next(e[1:] for e in x.events if isinstance(e,tuple) and e[0]=='construct')
     assert 'dbname=ingenious_test_not_connected' in (*args,*kwargs.values())
 
 

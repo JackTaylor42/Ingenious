@@ -84,7 +84,7 @@ def test_oversized_meeting_offsets_add_body_position_before_utf8_conversion():
 @pytest.mark.parametrize('overview,todos',[('',[]),('line one\nline two',['first','世界']),(' overview ',[' same ','same'])])
 def test_task_rendering_exact_labels_order_and_no_trailing_newline(overview,todos):
     row=snapshot(task_name='Task 世界',overview=overview,to_dos=todos);before=deepcopy(row)
-    expected='Task name: Task 世界\n\nOverview:\n'+overview+'\n\nTo-dos:'
+    expected='Overview:\n'+overview+'\n\nTo-dos:'
     if todos:expected+='\n'+'\n'.join('- '+item for item in todos)
     assert function(load('chunking'),'render_task_snapshot')(row)==expected
     assert row==before
@@ -93,7 +93,7 @@ def test_task_rendering_exact_labels_order_and_no_trailing_newline(overview,todo
 def test_task_rendering_excludes_mutable_metadata_and_current_label():
     module=load('chunking');row=snapshot()
     a=function(module,'render_task_snapshot')(row)
-    changed=row|dict(status='complete',due_date=None,assignees=[999],task_visibility='executives',
+    changed=row|dict(task_name='Another title',status='complete',due_date=None,assignees=[999],task_visibility='executives',
                      editor=999,meeting_id=123,snapshot_status='historical')
     assert module.render_task_snapshot(changed)==a
 

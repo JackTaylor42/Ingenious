@@ -8,7 +8,7 @@ Decided to use ONNX Runtime for local embedding inference with the matching fixe
 
 Decided to use one embed_texts function for passages and queries. A query is a one-item batch. Process at most 4 texts in each native call and allow only 1 active inference call across queries and indexing on the 1 GB server. Do not wait for four texts to arrive. Keep the inference slot until a started native call actually finishes, including on cancellation. Decided NOT to add a separate query embedding function, batches of 32, or four concurrent inference calls.
 
-Decided to count tokens locally with the tokenizer published with the model. A token is a piece of text the model reads. Count only the text sent as chunk content, before the model adds its special tokens. The limit is 500 tokens for both meeting and task chunks, leaving room under the model's 512-token input limit.
+Decided to count tokens locally with the tokenizer published with the model. A token is a piece of text the model reads. Count the title prefix together with each source fragment before the model adds its special tokens. The combined input is limited to 500 tokens for both meeting and task chunks, leaving room under the model's 512-token input limit.
 
 Decided to allow up to 64 tokens of overlap when splitting oversized text. A fragment may repeat text from the end of the previous fragment. The repeated text counts toward the 500-token limit. The splitter may carry over less than 64 tokens or none when the available boundaries do not fit.
 
@@ -22,9 +22,9 @@ Decided NOT to send meeting or task text to a hosted embedding provider, use a s
 
 Decided to use the saved Zoom summary Markdown as the meeting source. Use markdown-it-py to locate the second- and third-level headings in the original file. A second-level heading gives the section title, and a third-level heading starts a subsection. Text directly under a section heading forms its own body, including text before the first subsection. Treat preamble, entirely unheaded content, and nested or unsupported headings as normal body text. Bodies outside recognized sections have absent heading metadata. Skip empty bodies and reject incomplete source-range reads.
 
-Decided to keep each heading occurrence separate and process the bodies in file order. Keep a body of 500 tokens or fewer as one chunk. For an oversized body, use the Markdown splitter from semantic-text-splitter on that body alone. It reports where each fragment begins within the body. Add the body's starting position and convert the resulting range to UTF-8 byte offsets in the original file.
+Decided to keep each heading occurrence separate and process the bodies in file order. Keep a body within the 500-token budget remaining after its meeting-title prefix as one chunk. For an oversized body, use the Markdown splitter from semantic-text-splitter on that body alone. It reports where each fragment begins within the body. Add the body's starting position and convert the resulting range to UTF-8 byte offsets in the original file.
 
-Decided to keep the headings in the original Markdown and store their titles in the meeting chunk table. Each fragment inherits the heading and subheading of its body, when present. The saved range and the embedding cover only the body text.
+Decided to keep the headings in the original Markdown and store their titles in the meeting chunk table. Each fragment inherits the heading and subheading of its body, when present. The saved range covers only the body text; the embedding and keyword index include the meeting title before that text.
 
 Decided to store the meeting ID, chunk ID, heading, subheading, start index, end index, and embedding. The meeting ID and chunk ID together identify the row. Deleting the meeting deletes its chunk rows.
 
@@ -42,15 +42,15 @@ Decided NOT to store a file revision or recheck a chunk's identity after reading
 
 ## Task history
 
-Decided to attempt embedding every task history row, accepting that a failed source can remain absent from RAG. Render the task name, overview, and ordered to-dos as text. Put the name and overview in separate paragraphs and each to-do on its own line.
+Decided to attempt embedding every task history row, accepting that a failed source can remain absent from RAG. Render only the overview and ordered to-dos as source text. Keep the task name as metadata and prefix it to each fragment when embedding and keyword indexing.
 
-Decided to use a fixed rendering format: Task name followed by the name on the same line, a blank line, Overview followed by its text on the next line, a blank line, and To-dos followed by one dash-prefixed item per line. Each label ends with a colon. Keep labels even when their fields are empty, preserve field text and to-do order, use newline characters consistently, and omit the final newline.
+Decided to use a fixed rendering format: Overview followed by its text on the next line, a blank line, and To-dos followed by one dash-prefixed item per line. Each label ends with a colon. Keep labels even when their fields are empty, preserve field text and to-do order, use newline characters consistently, and omit the final newline.
 
-Decided to keep a rendered snapshot of 500 tokens or fewer as one chunk. Use the plain text splitter from semantic-text-splitter for longer snapshots. It prefers blank lines and line breaks, with smaller boundaries available when needed. Each fragment belongs to the same history row.
+Decided to keep a rendered snapshot within the 500-token budget remaining after its task-name prefix as one chunk. Use the plain text splitter from semantic-text-splitter for longer snapshots. It prefers blank lines and line breaks, with smaller boundaries available when needed. Each fragment belongs to the same history row.
 
 Decided to store the task history ID, chunk ID, start index, end index, and embedding. The task history ID and chunk ID together identify the row. The range uses character positions in the rendered snapshot. Keep each range unique within its history row, save all fragments of a snapshot together, and delete its chunks when the history row is deleted.
 
-Decided to return the task name as metadata from the indexed history row. Use the same rendering format when reading the stored range. A rendering change would invalidate affected ranges; no maintenance function to regenerate those ranges is included in this phase.
+Decided to return the task name as metadata from the indexed history row. Use the same rendering format when reading the stored range. A rendering change invalidates affected ranges, so existing chunks must be reindexed.
 
 Decided NOT to split a normal snapshot into separate chunks for its overview or individual to-dos, force every line to stay whole, or shorten an oversized snapshot to make it fit one chunk.
 
@@ -66,7 +66,7 @@ Decided to store the embedding vector on each chunk row. Decided NOT to add a sh
 
 Decided to use Tantivy through its Python bindings for BM25 keyword search over the same chunks used for vector search. Keep its index in a local directory separate from PostgreSQL. Tantivy is an embedded library, not another database server.
 
-Decided to index chunk text in Tantivy without storing a retrievable copy of that text. Store the source type, meeting or task history ID, and chunk ID so that hits can be matched to PostgreSQL rows. The search index still contains words and their search information; the original Markdown or rendered task history remains the source for returned passages.
+Decided to index each source title with its chunk text in Tantivy without storing a retrievable copy of that text. Store the source type, meeting or task history ID, and chunk ID so that hits can be matched to PostgreSQL rows. The search index still contains words and their search information; the original Markdown or rendered task history remains the source for returned passages.
 
 Decided to use English word tokenization, lowercase conversion, and stemming for BM25. This search tokenization is separate from the embedding model's tokenizer used to enforce chunk sizes.
 

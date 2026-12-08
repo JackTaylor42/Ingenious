@@ -121,3 +121,43 @@ async def test_owned_client_construction_failure(construction,candidate,stage):
     if stage=='sdk':candidate['model_provider']='openrouter'
     with pytest.raises(RuntimeError) as raised:await c.module.build_agent(candidate,'Fixed chat prompt',[])
     assert raised.value is c.controls.error and all(client.closes==1 for client in c.made)
+
+
+async def test_deepseek_uses_low_reasoning_and_owned_http_clients(construction,candidate):
+    candidate.update(model_provider='openai',model='deepseek-flash',
+                     base_url='https://api.deepseek.com',reasoning_effort='low',
+                     use_responses_api=True)
+    agent,clients=await construction.module.build_agent(candidate,'Fixed chat prompt',[])
+    assert agent is construction.graph
+    options=construction.calls[0]
+    assert options['model_provider']=='openai' and options['model']=='deepseek-flash'
+    assert options['base_url']=='https://api.deepseek.com'
+    assert options['reasoning_effort']=='low' and options['use_responses_api'] is True
+    assert options['http_client'] is clients[0] and options['http_async_client'] is clients[1]
+    for client in clients:
+        if hasattr(client,'aclose'):await client.aclose()
+        else:client.close()
+
+
+async def test_chat_retrieval_tools_have_independent_run_limits(construction,candidate,monkeypatch):
+    captured=[]
+    def make_agent(**kwargs):
+        captured.append(kwargs)
+        return construction.graph
+    monkeypatch.setattr(construction.module,'create_agent',make_agent)
+    names=('search_information','get_task_history','get_meeting_summary')
+    tools=[SimpleNamespace(name=name) for name in names]
+    _,clients=await construction.module.build_agent(candidate,'Fixed chat prompt',tools)
+    limits=captured[0]['middleware']
+    assert {limit.tool_name:limit.run_limit for limit in limits}==dict.fromkeys(names,10)
+    assert all(limit.exit_behavior=='continue' for limit in limits)
+    for client in clients:
+        if hasattr(client,'aclose'):await client.aclose()
+        else:client.close()
+
+    _,clients=await construction.module.build_agent(candidate,'Fixed summary prompt',
+                                                    [SimpleNamespace(name='summary_submission')])
+    assert captured[1]['middleware']==[]
+    for client in clients:
+        if hasattr(client,'aclose'):await client.aclose()
+        else:client.close()

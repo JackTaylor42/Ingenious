@@ -99,7 +99,8 @@ async def test_manual_extraction_indexes_committed_tasks_without_changing_ready_
 async def test_zoom_source_is_ready_before_embedding_and_chunk_replacement_is_guarded(tmp_path,monkeypatch):
     from zoom_meeting_support import Endpoint as Zoom
     endpoint=Zoom(monkeypatch,'transcript',tmp_path);seen=[]
-    async def index(pool,search,meeting_id,markdown):
+    async def index(pool,search,meeting_id,markdown,meeting_title):
+        assert meeting_title=='User Defined Title'
         assert endpoint.app.state.meeting_guards=={31:'meeting-request'}
         assert endpoint.events[-1]=='lease_exit'
         assert 'status:ready' in endpoint.events

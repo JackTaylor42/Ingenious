@@ -26,11 +26,11 @@ async def test_native_source_to_both_searches_and_recovered_passages(postgres,tm
     monkeypatch.setenv('TRANSCRIPT_DIRECTORY',str(tmp_path))
     shared['transcript_directory']=tmp_path
     task,ids=await add_task(p,org,[dict(task_name='Release checklist',overview='Confirm release owners',assignees=[p.user])])
-    meeting=await add_meeting(p,org,transcript_status='ready')
+    meeting=await add_meeting(p,org,meeting_title='TS3010d Detailed Design',transcript_status='ready')
     markdown='## Release\n### Owners\nConfirm the release owners.\n'
     (tmp_path/f'{meeting}.md').write_bytes(markdown.encode())
     await function(indexing,'embed_index_task_history')(p.pool,shared,ids)
-    await function(indexing,'embed_index_meeting_summary')(p.pool,shared,meeting,markdown)
+    await function(indexing,'embed_index_meeting_summary')(p.pool,shared,meeting,markdown,'TS3010d Detailed Design')
     results=await function(retrieval,'search_chunks')(p.pool,shared,p.user,'release',org_id=org,caller_timezone=ZoneInfo('UTC'))
     assert {row['Source type'] for row in results}=={'task','meeting'}
     assert all('release' in row['Passage text'].lower() for row in results)
@@ -39,15 +39,23 @@ async def test_native_source_to_both_searches_and_recovered_passages(postgres,tm
     assert all(row['Organization ID']==org for row in results)
     task_result=next(row for row in results if row['Source type']=='task')
     assert task_result['Task ID']==task and task_result['Assignee user IDs']==[p.user]
+    assert task_result['Task name']=='Release checklist' and 'checklist' not in task_result['Passage text'].lower()
     assert task_result['Task visibility']=='all' and task_result['Produced by']=='manual edition'
     assert task_result['Source meeting ID'] is None and task_result['Editor user ID']==p.user
     meeting_result=next(row for row in results if row['Source type']=='meeting')
-    assert meeting_result['Meeting title']=='Meeting' and meeting_result['Meeting visibility']=='all'
+    assert meeting_result['Meeting title']=='TS3010d Detailed Design' and meeting_result['Meeting visibility']=='all'
+    assert 'TS3010d' not in meeting_result['Passage text']
+    assert handles['index'].searcher().search(handles['index'].parse_query('TS3010d',['body']),limit=10).hits
+    assert handles['index'].searcher().search(handles['index'].parse_query('checklist',['body']),limit=10).hits
     assert meeting_result['Registered by user ID']==p.user
     assert meeting_result['Zoom summary processing status']=='ready' and meeting_result['Summary/task extraction processing status']=='pending'
     assert meeting_result['Actual meeting time'] is None and meeting_result['Zoom meeting UUID'] is None
     assert meeting_result['Zoom occurrence ID'] is None
     assert not {'start_index','end_index','Source start index','Source end index'} & meeting_result.keys()
+    title_results=await retrieval.search_chunks(p.pool,shared,p.user,'TS3010d',org_id=org,caller_timezone=ZoneInfo('UTC'))
+    assert any(row['Meeting ID']==meeting for row in title_results if row['Source type']=='meeting')
+    task_results=await retrieval.search_chunks(p.pool,shared,p.user,'checklist',org_id=org,caller_timezone=ZoneInfo('UTC'))
+    assert any(row['Task ID']==task for row in task_results if row['Source type']=='task')
     async with p.pool.connection() as connection:
         assert (await load('utils.db.meetings').load_meeting_row(connection,meeting))['transcript_status']=='ready'
     function(keyword,'delete_keyword_chunks')(handles,task_history_ids=ids)

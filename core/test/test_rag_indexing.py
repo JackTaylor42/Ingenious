@@ -24,12 +24,15 @@ async def test_prepare_completes_all_embeddings_without_allocating_ids(source,mo
     embed=AsyncMock(return_value=[vector(),vector(1)])
     patch_dependency(monkeypatch,module,'embed_texts',embed)
     before=deepcopy(rows);shared=resources(session=object(),tokenizer=tokenizer())
-    output=await function(module,'prepare_task_chunks' if source=='task' else 'prepare_meeting_chunks')(
-        snapshot() if source=='task' else '## Meeting\ntext',shared)
+    args=(snapshot(),shared) if source=='task' else ('## Meeting\ntext','Meeting',shared)
+    output=await function(module,'prepare_task_chunks' if source=='task' else 'prepare_meeting_chunks')(*args)
     assert [r['embedding'] for r in output]==[vector(),vector(1)]
     assert [r['text'] for r in output]==['text','ext!'] and rows==before
     assert all('chunk_id' not in row for row in output)
     embed.assert_awaited_once()
+    prefix='Task name: Task' if source=='task' else 'Meeting title: Meeting'
+    assert embed.await_args.args[1]==[prefix+'\n\ntext',prefix+'\n\next!']
+    assert [r['search_text'] for r in output]==embed.await_args.args[1]
 
 
 @pytest.mark.parametrize('source',['task','meeting'])
@@ -38,8 +41,23 @@ async def test_prepare_embedding_failure_does_not_return_partial_chunks(source,m
     patch_dependency(monkeypatch,module,'chunk_task_snapshot' if source=='task' else 'chunk_meeting_summary',Mock(return_value=[dict(start_index=0,end_index=4,text='text')]))
     patch_dependency(monkeypatch,module,'embed_texts',AsyncMock(side_effect=RuntimeError('synthetic embedding failure')))
     with pytest.raises(RuntimeError):
-        await function(module,'prepare_task_chunks' if source=='task' else 'prepare_meeting_chunks')(
-            snapshot() if source=='task' else 'text',resources(session=object(),tokenizer=tokenizer()))
+        shared=resources(session=object(),tokenizer=tokenizer())
+        args=(snapshot(),shared) if source=='task' else ('text','Meeting',shared)
+        await function(module,'prepare_task_chunks' if source=='task' else 'prepare_meeting_chunks')(*args)
+
+
+@pytest.mark.parametrize('source',['task','meeting'])
+async def test_title_shares_embedding_budget_without_changing_source_text(source,monkeypatch):
+    module=load('indexing');body=' '.join(['word']*500)
+    embed=AsyncMock(side_effect=lambda resources,texts:[vector() for _ in texts])
+    patch_dependency(monkeypatch,module,'embed_texts',embed)
+    shared=resources(session=object(),tokenizer=tokenizer())
+    chunks=await (module.prepare_task_chunks(snapshot(task_name='Distinct Task Title',overview=body),shared)
+                  if source=='task' else module.prepare_meeting_chunks('## Topic\n'+body,'Distinct Meeting Title',shared))
+    assert len(chunks)>1
+    assert all(module.count_tokens(shared['tokenizer'],chunk['search_text'])<=500 for chunk in chunks)
+    assert all('Distinct' not in chunk['text'] and 'Distinct' in chunk['search_text'] for chunk in chunks)
+    assert embed.await_args.args[1]==[chunk['search_text'] for chunk in chunks]
 
 
 @pytest.fixture
@@ -47,7 +65,7 @@ def indexer(monkeypatch):
     module=load('indexing');pool=Transactions();shared=resources(session=object(),tokenizer=tokenizer())
     rows=[snapshot(task_history_id=i) for i in [101,102,103]]
     patch_dependency(monkeypatch,module,'load_task_histories',AsyncMock(return_value=rows))
-    prepare=AsyncMock(return_value=[prepared()]);patch_dependency(monkeypatch,module,'prepare_task_chunks',prepare)
+    prepare=AsyncMock(return_value=[prepared()|dict(search_text='Task name: Task\n\npassage')]);patch_dependency(monkeypatch,module,'prepare_task_chunks',prepare)
     saved=[]
     async def save(connection,history_id,parts):
         saved.append((connection,history_id,deepcopy(parts)))
@@ -65,13 +83,15 @@ async def test_task_indexing_uses_ids_returned_by_postgres_and_publishes_after_c
     for save,call in zip(saved,publish.await_args_list):
         assert ('commit',save[0]) in pool.events
         assert [row['chunk_id'] for row in documents(call)]==[1000+save[1]]
-        assert documents(call)[0]['text']=='passage'
+        assert documents(call)[0]['text']=='Task name: Task\n\npassage'
 
 
 @pytest.mark.parametrize('phase',['prepare','save','commit','keyword'])
 async def test_task_index_failure_is_nonfatal_and_later_sources_continue(indexer,monkeypatch,phase):
     module,pool,shared,prepare,saved,publish=indexer
-    if phase=='prepare':prepare.side_effect=[ [prepared()],RuntimeError('synthetic preparation'),[prepared()] ]
+    if phase=='prepare':prepare.side_effect=[[prepared()|dict(search_text='Task name: Task\n\npassage')],
+                             RuntimeError('synthetic preparation'),
+                             [prepared()|dict(search_text='Task name: Task\n\npassage')]]
     elif phase=='save':
         async def save(connection,history_id,parts):
             if history_id==102:raise RuntimeError('synthetic chunk write')
@@ -105,13 +125,13 @@ async def test_empty_or_deleted_history_ids_do_not_prepare_or_publish(indexer,mo
 @pytest.mark.parametrize('failure',[None,'prepare','save','keyword'])
 async def test_meeting_indexing_is_independent_of_source_readiness_and_nonfatal(monkeypatch,failure):
     module=load('indexing');pool=Transactions();shared=resources(session=object(),tokenizer=tokenizer())
-    prepare=AsyncMock(return_value=[prepared()])
+    prepare=AsyncMock(return_value=[prepared()|dict(search_text='Meeting title: Meeting\n\npassage')])
     save=AsyncMock(return_value=[dict(chunk_id=500,start_index=0,end_index=7)])
     publish=AsyncMock()
     for name,spy in [('prepare_meeting_chunks',prepare),('save_meeting_chunks',save),('publish_keyword_changes',publish)]:patch_dependency(monkeypatch,module,name,spy)
     if failure: {'prepare':prepare,'save':save,'keyword':publish}[failure].side_effect=RuntimeError('synthetic indexing failure')
     status=AsyncMock();patch_dependency(monkeypatch,module,'set_zoom_transcript_status',status,required=False)
-    await function(module,'embed_index_meeting_summary')(pool,shared,31,'## Heading\npassage')
+    await function(module,'embed_index_meeting_summary')(pool,shared,31,'## Heading\npassage','Meeting')
     status.assert_not_called()
     if failure=='prepare':save.assert_not_called();publish.assert_not_called()
     elif failure=='save':publish.assert_not_called()
