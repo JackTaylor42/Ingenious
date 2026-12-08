@@ -20,7 +20,7 @@ private nonisolated struct Login: Decodable {
 ///          (roster, meetings, tasks) and chat. Sends ticket-authenticated JSON POSTs to the server.
 @Observable
 final class AppModel {
-    static let defaultServer = "https://34.46.152.14"
+    static let defaultServer = "https://34.134.20.230"
 
     var server = defaultServer
     var userID: Int?

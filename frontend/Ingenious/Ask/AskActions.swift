@@ -35,14 +35,15 @@ extension AppModel {
 
     /// REQUIRES: Signed in; onText is safe to call once per received text event.
     /// MODIFIES: The server's chat data (POST /chat); whatever onText changes; session state on a 401 reply.
-    /// EFFECTS: Sends prompt to chat and calls onText with the data of each text event, joining multi-line
-    ///          data with newlines. Returns on the "done" event or when the stream ends. Throws an APIError
-    ///          for an "error" event, a non-200 status (401 also ends the session), or if signed out.
+    /// EFFECTS: Sends prompt and the device timezone to chat and calls onText with the data of each
+    ///          text event, joining multi-line data with newlines. Returns on the "done" event or when
+    ///          the stream ends. Throws an APIError for an "error" event, a non-200 status (401 also ends
+    ///          the session), or if signed out.
     ///          Network errors from URLSession also propagate.
     // POST /chat replies with server-sent events: plain text chunks, then an optional error event, then done.
     private func streamAnswer(_ prompt: String, onText: (String) -> Void) async throws {
         // Tool rounds can leave the stream silent for most of the agent's 120-second budget, longer than the default 60-second idle limit.
-        guard let userID, var request = request("chat", ["user_id": userID, "args": ["prompt": prompt]], timeout: 150) else { throw APIError("Sign in again.") }
+        guard let userID, var request = request("chat", ["user_id": userID, "args": ["prompt": prompt, "timezone": TimeZone.current.identifier]], timeout: 150) else { throw APIError("Sign in again.") }
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
