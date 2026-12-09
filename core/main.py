@@ -27,7 +27,7 @@ from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle
 from handlers.users import handle_create_user, handle_login_user, handle_logout_user, handle_delete_user
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
-from utils.harness.runners import load_runners
+from utils.harness.runners import load_runner
 from utils.search.embedding import load_embedding_model
 from utils.search.keyword import open_keyword_index
 
@@ -43,31 +43,34 @@ async def lifespan(app):
     if not dsn or not dsn.strip():
         raise ValueError('DATABASE_DSN must be configured.')
     
-    # Model providers
-    runners = load_runners()
-    summary_runners = load_runners(reasoning_effort='high')
+    # Chat and summary use different reasoning effort for the same configured model.
+    runner = load_runner()
+    summary_runner = load_runner(reasoning_effort='high')
 
     # row_factory returns db cursor in dict
     async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
         # Client for sending request to zoom
         app.state.zoom_client = client
         app.state.pool = pool
-        app.state.runners = runners
-        app.state.summary_runners = summary_runners
+        app.state.runner = runner
+        app.state.summary_runner = summary_runner
         # Prevent two simultaneous chat requests from the same user.
         app.state.chat_guards = {}
         # Prevent two simultaneous requests to modify the same meeting record.
         app.state.meeting_guards = {}
         core = Path(__file__).resolve().parent
+        # RAG search settings.
         search = dict(session=None, tokenizer=None,
                       index=None, writer=None, writer_lock=asyncio.Lock(), inference_lock=asyncio.Lock(),
                       transcript_directory=os.environ.get('TRANSCRIPT_DIRECTORY'))
+        # The embedding model.
         model_directory = os.environ.get('EMBEDDING_MODEL_DIRECTORY')
         if model_directory and model_directory.strip():
             try:
                 search.update(await asyncio.to_thread(load_embedding_model, core / model_directory))
             except Exception as error:
                 logger.warning('Embedding model unavailable', extra=dict(error_type=type(error).__name__))
+        # The Tantivy BM25 keyword search indexing database.
         index_directory = os.environ.get('SEARCH_INDEX_DIRECTORY')
         if index_directory and index_directory.strip():
             try:

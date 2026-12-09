@@ -21,22 +21,22 @@ def lifetime(modules,monkeypatch,candidate):
             if controls.open_error:raise controls.open_error
             return pool
         async def __aexit__(self,*exc):events.append('close')
-    def runners(*args,**kwargs):
+    def runner(*args,**kwargs):
         events.append(('runners',kwargs.get('reasoning_effort','low')))
         if controls.runner_error:raise controls.runner_error
-        return (candidate,kwargs.get('reasoning_effort','low'))
+        return dict(candidate,reasoning_effort=kwargs.get('reasoning_effort','low'))
     bind(monkeypatch,module,'AsyncConnectionPool',Pool)
-    bind(monkeypatch,module,'load_runners',runners)
+    bind(monkeypatch,module,'load_runner',runner)
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     return SimpleNamespace(module=module,events=events,controls=controls,pool=pool)
 
 
-async def test_lifespan_loads_chat_and_summary_runners_and_closes(lifetime,candidate):
+async def test_lifespan_loads_chat_and_summary_runner_and_closes(lifetime,candidate):
     x=lifetime
     async with x.module.lifespan(x.module.app):
         assert x.module.app.state.pool is x.pool
-        assert x.module.app.state.runners==(candidate,'low')
-        assert x.module.app.state.summary_runners==(candidate,'high')
+        assert x.module.app.state.runner==dict(candidate,reasoning_effort='low')
+        assert x.module.app.state.summary_runner==dict(candidate,reasoning_effort='high')
         assert x.module.app.state.chat_guards=={}
         client=x.module.app.state.zoom_client
         assert not client.is_closed

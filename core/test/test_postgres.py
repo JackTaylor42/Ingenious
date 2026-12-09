@@ -134,7 +134,7 @@ async def test_user_cascade_removes_messages(postgres,modules,messages):
 async def test_actual_chat_stores_history_in_postgres(postgres,modules,messages,candidate,monkeypatch):
     main=modules('main');chat=modules('chat');db=modules('db');p=postgres
     monkeypatch.setenv('DATABASE_DSN',p.dsn)
-    bind(monkeypatch,main,'load_runners',lambda *args,**kwargs:(candidate,))
+    bind(monkeypatch,main,'load_runner',lambda *args,**kwargs:candidate)
     from session_support import digest, function, load
     from datetime import timedelta
     ticket=secrets.token_urlsafe(32);now=datetime.now(UTC)

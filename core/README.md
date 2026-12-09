@@ -21,13 +21,13 @@ Keep `core/pyproject.toml` and `core/uv.lock` in Git, along with `.python-versio
 Create a PostgreSQL login role named `ingenious` with `CREATEDB` permission. In the ignored `core/.env`, set:
 
 - `DATABASE_DSN` with the correct host, port, database name, user (`ingenious`), and password if required. The database name must be an application database, not `postgres` or a template database.
-- At least one configured provider key: `CEREBRAS_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `NVIDIA_API_KEY`, or `OPENROUTER_API_KEY`.
+- `DEEPSEEK_API_KEY` for the model in `core/runner.toml`.
 
 For `create_db.sh` and `delete_db.sh`, supply `host`, `port`, `dbname`, and `user` as space-separated keyword settings with unquoted values containing no spaces. An optional `password` setting is passed through `PGPASSWORD`; otherwise supply authentication through the environment.
 
 ## Local development
 
-Start your local PostgreSQL 18 instance and configure `DATABASE_DSN` in the local, ignored `core/.env` to use that database. Keep at least one provider key configured for chat. Create the database with `./core/bin/create_db.sh` only if it does not exist yet.
+Start your local PostgreSQL 18 instance and configure `DATABASE_DSN` and `DEEPSEEK_API_KEY` in the local, ignored `core/.env`. Chat loads the model in `core/runner.toml` with low reasoning effort; meeting extraction loads the same model with high effort. Create the database with `./core/bin/create_db.sh` only if it does not exist yet.
 
 From the repository root, start the local backend:
 

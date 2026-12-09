@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
-from copy import copy
 from datetime import date
 from math import hypot, sumprod
 
@@ -28,14 +27,22 @@ async def keyword_search_chunks(pool, index, scope, query, *, initial_limit=100,
             keys = await load_visible_chunk_keys(connection, scope, **filters)
         if not keys:
             return []
+        # Keyword search from Tantivy.
         hits = await asyncio.to_thread(search_keyword_chunks, index, query, keys, initial_limit)
         if not hits:
             return []
         keys = [(row['source_type'], row['parent_id'], row['chunk_id']) for row in hits]
+        # Get the actual data from PostgreSQL.
         async with pool.connection() as connection:
             rows = await load_chunks(connection, scope, keys)
         rows = {(row['source_type'], row['parent_id'], row['chunk_id']): row for row in rows}
-        candidates = (rows[key] | dict(score=hit['score']) for key, hit in zip(keys, hits, strict=True) if key in rows)
+        # Append score to the chunk rows.
+        candidates = []
+        for key, hit in zip(keys, hits, strict=True):
+            if key in rows:
+                candidate = rows[key] | {'score': hit['score']}
+                candidates.append(candidate)
+        # Only return the top 30 after limiting task histories.
         return [row | dict(rank=rank) for rank, row in enumerate(
             limit_task_histories(candidates, candidate_limit=candidate_limit), 1)]
     except Exception as error:
@@ -48,6 +55,7 @@ async def semantic_search_chunks(pool, scope, query_vector, *, initial_limit=100
     if not scope:
         return []
     try:
+        # cos sim is 1 - cos dist. <=> calculates cos dist.
         async with pool.connection() as connection:
             cursor = await connection.execute(
                 _ELIGIBLE_CHUNKS + """
@@ -59,6 +67,7 @@ async def semantic_search_chunks(pool, scope, query_vector, *, initial_limit=100
                 (*_eligibility_parameters(scope, **filters), json.dumps(query_vector), initial_limit),
             )
             rows = await cursor.fetchall()
+        # Apply task limit.
         return [row | dict(rank=rank) for rank, row in enumerate(
             limit_task_histories(rows, candidate_limit=candidate_limit), 1)]
     except Exception as error:
@@ -95,11 +104,13 @@ def limit_task_histories(rows, history_limit=3, candidate_limit=30):
     candidates = []
     for row in rows:
         if row['source_type'] == 'task':
+            # Get the recorded set of the task_id, skip if the size reached the limit, and add to set if not.
             task = histories[row['task_id']]
             history = row['task_history_id']
             if history not in task and len(task) >= history_limit:
                 continue
             task.add(history)
+        # Add to total count and stop if reaches total limit.
         candidates.append(row)
         if len(candidates) == candidate_limit:
             break
@@ -121,14 +132,20 @@ def select_mmr_chunks(candidates, query_vector, limit=10, relevance_weight=0.5):
         -row['rrf_score'], row['source_type'] != 'meeting', row['chunk_id']))
     query = unit(query_vector)
     vectors = [unit(row['embedding']) for row in candidates]
+    # Dot product of query and chunk embeddings.
     relevance = [sumprod(query, vector) for vector in vectors]
+    # Start with 0 redundancy.
     redundancy = [0.0] * len(vectors)
+    # Remaining and selected chunks
     remaining = dict.fromkeys(range(len(vectors)))
     selected = []
+    # Choose up to limit chunks.
     for _ in range(min(limit, len(candidates))):
+        # Select the best chunk based on MMR score.
         best = max(remaining, key=lambda i: relevance_weight * relevance[i] - (1 - relevance_weight) * redundancy[i])
         selected.append(candidates[best])
         del remaining[best]
+        # Add the similarity to the selected chunk as redundancy of all remaining chunks.
         for i in remaining:
             redundancy[i] = max(redundancy[i], sumprod(vectors[best], vectors[i]))
     return selected
@@ -137,6 +154,7 @@ def select_mmr_chunks(candidates, query_vector, limit=10, relevance_weight=0.5):
 def merge_passage_ranges(selected):
     """Combine overlapping selected ranges without repeating their shared text."""
     groups = defaultdict(list)
+    # Append all chunks of the same source in one list.
     for rank, row in enumerate(selected):
         groups[row['source_type'], row['parent_id'], row.get('heading'), row.get('subheading')].append((rank, row))
 
@@ -152,6 +170,7 @@ def merge_passage_ranges(selected):
                 passage.update(first_rank=rank, ranges=[(rank, fragment)],
                                heading=row.get('heading'), subheading=row.get('subheading'))
                 merged.append(passage)
+            # Merge the chunks into one passage using the highest rank.
             else:
                 passage['end_index'] = max(passage['end_index'], end)
                 passage['first_rank'] = min(passage['first_rank'], rank)
@@ -167,7 +186,7 @@ def merge_passage_ranges(selected):
 async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org_id=None,
                         creation_start_date=None, creation_end_date=None, due_start_date=None,
                         due_end_date=None, assignee_ids=None):
-    """Coordinate filtered hybrid search with empty-list degradation."""
+    """Coordinate filtered hybrid search."""
     if not isinstance(query, str) or not query.strip():
         return []
     try:
@@ -176,10 +195,6 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
         if not embedding_available and resources.get('index') is None:
             return []
         if tokenizer is not None:
-            if tokenizer.truncation is not None or tokenizer.padding is not None:
-                tokenizer = copy(tokenizer)
-                tokenizer.no_truncation()
-                tokenizer.no_padding()
             if len(tokenizer.encode(query, add_special_tokens=True).ids) > 512:
                 return []
         if org_id is not None:
@@ -229,18 +244,23 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
                 logger.warning('Semantic candidate collection failed', extra=dict(error_type=type(error).__name__))
                 return query_vector, []
 
+        # Get both results
         async with asyncio.TaskGroup() as group:
             keyword = group.create_task(keyword_candidates())
             semantic = group.create_task(semantic_candidates())
         keyword_rows = keyword.result()
         query_vector, semantic_rows = semantic.result()
+        # Empty result if both searches are unavailable.
         if not keyword_rows and not semantic_rows:
             return []
+        # Directly return top-10 keyword search results if semantic is unavailable.
         if query_vector is None:
             selected = keyword_rows[:10]
         else:
+            # Limit task history again after fusion and perform MMR.
             fused = limit_task_histories(reciprocal_rank_fusion(keyword_rows, semantic_rows), candidate_limit=None)
             selected = select_mmr_chunks(fused, query_vector)
+        # Finally load the actual chunks.
         return await load_chunk_passages(pool, merge_passage_ranges(selected), resources.get('transcript_directory'),
                                          caller_timezone)
     except Exception as error:

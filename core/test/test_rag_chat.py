@@ -69,7 +69,7 @@ async def test_chat_binds_tools_once_and_passes_visible_profile_only_in_prompt(c
     patch_dependency(monkeypatch,chat,'build_agent',build)
     patch_dependency(monkeypatch,chat,'save_model_response',AsyncMock())
     queue=asyncio.Queue()
-    await chat.run_agent([candidate],[messages.HumanMessage(content='My tasks',id='request')],queue,state,state['pool'])
+    await chat.run_agent(candidate,[messages.HumanMessage(content='My tasks',id='request')],queue,state,state['pool'])
     builder.assert_called_once_with(state)
     assert len(seen)==1 and list(queue._queue)[-1]==('completed',None)
 
@@ -109,7 +109,7 @@ async def test_retrieval_tool_calls_and_results_persist_without_new_sse_events(c
     db=Database();state=context(pool=db);queue=asyncio.Queue();saved=[]
     async def save(connection,user_id,rows):saved.extend(rows);return list(range(len(rows)))
     patch_dependency(monkeypatch,chat,'save_messages',save)
-    await chat.run_agent([candidate],[messages.HumanMessage(content='Question',id='request')],queue,state,db)
+    await chat.run_agent(candidate,[messages.HumanMessage(content='Question',id='request')],queue,state,db)
     entries=list(queue._queue)
     assert {item[0] for item in entries}<={'text','completed'} and entries[-1][0]=='completed'
     assert ''.join(value for kind,value in entries if kind=='text')=='Looking at the meeting.Final answer'

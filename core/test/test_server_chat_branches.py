@@ -3,7 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -42,20 +42,18 @@ def test_db_message_rejects_nonfinal_conversation_types(modules,messages,message
 
 
 @pytest.mark.parametrize('status,response_status,expected',[(429,None,429),(None,503,503),(True,'503',None)])
-async def test_producer_numeric_error_status_and_sync_transport_cleanup(chat,messages,candidate,request_state,monkeypatch,status,response_status,expected):
+async def test_producer_numeric_error_status_and_async_transport_cleanup(chat,messages,candidate,request_state,monkeypatch,status,response_status,expected):
     error=RuntimeError('synthetic provider failure');error.status_code=status;error.response=SimpleNamespace(status_code=response_status)
     graph,_=native_graph([[messages.AIMessageChunk(content='started'),error]])
-    client=SimpleNamespace(close=Mock());build=AsyncMock(return_value=built(graph,[client]))
+    client=SimpleNamespace(aclose=AsyncMock());build=AsyncMock(return_value=built(graph,client))
     save=AsyncMock();bind(monkeypatch,chat,'build_agent',build);bind(monkeypatch,chat,'save_model_response',save)
     queue=asyncio.Queue()
-    await chat.run_agent([candidate,candidate],[messages.HumanMessage(content='input',id='41')],queue,request_state,object())
+    await chat.run_agent(candidate,[messages.HumanMessage(content='input',id='41')],queue,request_state,object())
     assert list(queue._queue)[-1][1]['status_code']==expected
-    assert build.await_count==1;client.close.assert_called_once();save.assert_not_called()
+    assert build.await_count==1;client.aclose.assert_awaited_once();save.assert_not_called()
 
 
-@pytest.mark.parametrize('replay',['empty','local-start','content','failure','cancel'])
-async def test_text_projection_failure_replays_progress_before_fallback(chat,candidate,request_state,monkeypatch,replay):
-    ready=asyncio.Event()
+async def test_text_projection_failure_reports_error(chat,candidate,request_state,monkeypatch):
     class Message:
         @property
         def text(self):
@@ -63,13 +61,6 @@ async def test_text_projection_failure_replays_progress_before_fallback(chat,can
                 raise RuntimeError('projection failed')
                 yield
             return failed()
-        def __aiter__(self):
-            async def events():
-                if replay=='failure':raise RuntimeError('replay failed')
-                if replay=='cancel':ready.set();await asyncio.Event().wait()
-                if replay=='local-start':yield {'event':'message-start'}
-                if replay=='content':yield {'event':'content-block-delta'}
-            return events()
     @asynccontextmanager
     async def stream():
         async def messages():yield Message()
@@ -77,17 +68,7 @@ async def test_text_projection_failure_replays_progress_before_fallback(chat,can
     build=AsyncMock(return_value=built(SimpleNamespace(astream_events=AsyncMock(side_effect=lambda *a,**kw:stream()))))
     bind(monkeypatch,chat,'build_agent',build);save=AsyncMock();bind(monkeypatch,chat,'save_model_response',save)
     queue=asyncio.Queue()
-    if replay=='cancel':
-        async with asyncio.TaskGroup() as group:
-            task=group.create_task(chat.run_agent([candidate,candidate],[],queue,request_state,object()))
-            try:
-                async with asyncio.timeout(2):await ready.wait()
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):await task
-            finally:task.cancel()
-        assert queue.empty() and build.await_count==1
-    else:
-        await chat.run_agent([candidate,candidate],[],queue,request_state,object())
-        assert build.await_count==(1 if replay=='content' else 2)
-        assert len(list(queue._queue))==1 and list(queue._queue)[0][0]=='error'
+    await chat.run_agent(candidate,[],queue,request_state,object())
+    assert build.await_count==1
+    assert len(list(queue._queue))==1 and list(queue._queue)[0][0]=='error'
     save.assert_not_called()

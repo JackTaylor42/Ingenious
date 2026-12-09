@@ -81,5 +81,5 @@ async def test_conversion_failure_precedes_any_database_work(modules,messages,da
     bind(monkeypatch,module,'db_message',Mock(side_effect=TypeError('serialization failed')))
     final=[messages.HumanMessage(content='input',id='41'),messages.AIMessage(content='x')]
     with pytest.raises(TypeError):
-        await module.save_model_response(final,{'request_id':41,'human_message_id':'41'},database)
+        await module.save_model_response(final,{'request_id':'41'},database)
     assert not database.events and not database.calls

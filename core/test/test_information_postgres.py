@@ -271,7 +271,7 @@ async def test_native_pending_chat_rechecks_user_after_account_deleted(postgres,
     import asyncio
     from information_support import patch_dependency
     p=postgres;other=await second_user(p);app=app_for(p,9);chat=load('handlers.chat')
-    app.add_api_route('/chat',chat.handle_chat,methods=['POST']);app.state.runners=()
+    app.add_api_route('/chat',chat.handle_chat,methods=['POST']);app.state.runner={}
     ready=asyncio.Event();resume=asyncio.Event();original=chat.parse_chat_input
     async def paused(request):
         parsed=await original(request);ready.set();await resume.wait();return parsed

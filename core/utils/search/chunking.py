@@ -1,15 +1,10 @@
 """Exact source ranges for token-bounded passages."""
 
 import re
-from copy import copy
 
 
 def count_tokens(tokenizer, text):
     """Measure chunk size using the embedding model tokenizer without special tokens."""
-    if tokenizer.truncation is not None or tokenizer.padding is not None:
-        tokenizer = copy(tokenizer)
-        tokenizer.no_truncation()
-        tokenizer.no_padding()
     return len(tokenizer.encode(text, add_special_tokens=False).ids)
 
 
@@ -17,25 +12,36 @@ def meeting_bodies(markdown):
     """Locate meeting-summary bodies without losing ordinary unheaded content."""
     from markdown_it import MarkdownIt
 
+    # Find all character offsets of characters after line breaks.
     line_offsets = [0, *(match.end() for match in re.finditer(r'\r\n|\r|\n', markdown))]
     line_offsets.append(len(markdown))
     bodies = []
     start = 0
     heading = subheading = None
+    # Parse into tokens.
     tokens = MarkdownIt('commonmark').parse(markdown)
+    # Chunk by markdown sections.
     for index, token in enumerate(tokens):
+        # Looks for tokens indicating section begin as the sign to end a previous chunk.
         if token.type != 'heading_open' or token.level or token.markup not in ('##', '###'):
             continue
+        # The heading's starting and next line.
         first, after = token.map
+        # The offset of the start of the heading is the end of the previous chunk.
         end = line_offsets[first]
+        # Append non-empty section.
         if markdown[start:end].strip():
             bodies.append(dict(start_index=start, end_index=end, heading=heading, subheading=subheading))
+        # Extract the title stored in the next token to the header.
         title = tokens[index + 1].content
+        # Update the type of parser for the next heading.
         if token.markup == '##':
             heading, subheading = title, None
         else:
             subheading = title
+        # Update the start to be the next line after this heading.
         start = line_offsets[after]
+    # The ending chunk.
     if markdown[start:].strip():
         bodies.append(dict(start_index=start, end_index=len(markdown), heading=heading, subheading=subheading))
     return bodies
@@ -47,12 +53,14 @@ def chunk_meeting_summary(markdown, tokenizer, splitter, max_tokens=500):
     for body in meeting_bodies(markdown):
         start = body['start_index']
         text = markdown[start:body['end_index']]
+        # Split if exceeds the token limit.
         fragments = [(0, text)] if count_tokens(tokenizer, text) <= max_tokens else splitter.chunk_indices(text)
         for offset, fragment in fragments:
             if not fragment.strip():
                 continue
             chunks.append(body | dict(start_index=start + offset, end_index=start + offset + len(fragment), text=fragment))
 
+    # Convert character offsets to utf-8 byte offsets.
     positions = sorted({chunk[key] for chunk in chunks for key in ('start_index', 'end_index')})
     offsets = {}
     previous = size = 0

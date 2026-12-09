@@ -115,15 +115,15 @@ async def test_only_mmr_selected_chunks_load_source_text(search,monkeypatch):
     assert all('user_id' not in row for row in descriptors)
 
 
-async def test_keyword_boundary_ties_are_not_cut_back_to_100_before_history_limit(monkeypatch):
+async def test_keyword_history_limit_keeps_later_task_within_initial_cap(monkeypatch):
     module=load('retrieval');pool=Transactions()
-    rows=[hit(i,parent=100+i,task=21) for i in range(1,120)]+[hit(120,parent=500,task=22)]
+    rows=[hit(i,parent=100+i,task=21) for i in range(1,100)]+[hit(100,parent=500,task=22)]
     raw=[{key:row[key] for key in ['source_type','parent_id','chunk_id','score']} for row in rows]
     patch_dependency(monkeypatch,module,'load_visible_chunk_keys',AsyncMock(return_value=[identity(row) for row in rows]))
     query=Mock(return_value=raw);patch_dependency(monkeypatch,module,'search_keyword_chunks',query)
     patch_dependency(monkeypatch,module,'load_chunks',AsyncMock(return_value=rows))
     result=await function(module,'keyword_search_chunks')(pool,object(),{11:('all',)},'query',caller_timezone=ZoneInfo('UTC'))
-    assert [row['chunk_id'] for row in result]==[1,2,3,120]
+    assert [row['chunk_id'] for row in result]==[1,2,3,100]
     assert query.call_count==1
 
 

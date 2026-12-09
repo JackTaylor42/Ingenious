@@ -42,13 +42,12 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
             dict(name='summary_submission', args=controls.payload, id='submit', type='tool_call')])
         graph, model = scripted_agent([tool_call, messages.AIMessageChunk(content='Done')], options['tools'])
         controls.models.append(model)
-        return graph, []
+        return graph, None
     patch_dependency(monkeypatch, model_module, 'build_agent', build)
-    patch_dependency(monkeypatch, model_module, 'order_runners', lambda values: values)
     main = load('main')
     monkeypatch.setattr(main.app.state, 'pool', p.pool, raising=False)
     monkeypatch.setattr(main.app.state, 'search', {}, raising=False)
-    monkeypatch.setattr(main.app.state, 'runners', [candidate], raising=False)
+    monkeypatch.setattr(main.app.state, 'runner', candidate, raising=False)
     monkeypatch.setattr(main.app.state, 'chat_guards', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'meeting_guards', {}, raising=False)
     async def call(route='meetings/summary', args=None, user=None):

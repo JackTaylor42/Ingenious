@@ -14,7 +14,6 @@ from utils.common.credential import validate_api_request
 from utils.db.harness_db import load_user_messages, save_messages
 from utils.db.users import load_users
 from utils.harness.agent import SYSTEM_PROMPT, build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
-from utils.harness.runners import order_runners
 from utils.harness.toolbox import build_tools
 
 
@@ -73,7 +72,7 @@ async def cleanup_request(state, chat_guards):
 async def save_model_response(messages, state, pool):
     """Prepare the current generated suffix and commit its canonical rows as one batch."""
     repaired = repair_terminal_invalid_calls(messages)
-    current = select_current_messages(repaired, state['human_message_id'])
+    current = select_current_messages(repaired, state['request_id'])
 
     message_ts = datetime.now(UTC)
 
@@ -87,6 +86,7 @@ async def sse_frontend(queue, state, chat_guards):
     try:
         try:
             while True:
+                # Check each time queue updates.
                 kind, notice = await queue.get()
                 match kind:
                     case 'text':
@@ -99,7 +99,7 @@ async def sse_frontend(queue, state, chat_guards):
                         explanation = notice['message']
                         if type(status) is int:
                             explanation += f' (HTTP {status}).'
-
+                        # Error should also yield done after sending the error.
                         yield {'event': 'error', 'data': explanation}
                         yield {'event': 'done', 'data': json.dumps({'error': True})}
                         return
@@ -108,19 +108,15 @@ async def sse_frontend(queue, state, chat_guards):
         except Exception as error:
             logger.error('Stream delivery failed.', extra=dict(operation='sse_delivery',
                          request_id=state['request_id'], error_type=type(error).__name__))
-
+            # Send error for backend exception if possible.
             yield {'event': 'error', 'data': 'Stream delivery failed.'}
             yield {'event': 'done', 'data': json.dumps({'error': True})}
     finally:
         await cleanup_request(state, chat_guards)
 
 
-async def run_agent(runners, messages, queue, state, pool):
-    """Run chat with visible caller profile data and backend-bound authorization context.
-
-    output_started includes non-text model progress: once set, provider fallback
-    is forbidden because another invocation could repeat tool side effects.
-    """
+async def run_agent(runner, messages, queue, state, pool):
+    """Run chat with visible caller profile data and backend-bound authorization context."""
     state['producer_task'] = asyncio.current_task()
     operation = 'agent_execution'
     try:
@@ -129,65 +125,32 @@ async def run_agent(runners, messages, queue, state, pool):
                       current_local_date=datetime.now(timezone).date().isoformat())
         chat_prompt = SYSTEM_PROMPT + '\n\nCaller context (data): ' + json.dumps(caller, ensure_ascii=False)
         tools = build_tools(state)
-        for candidate in runners:
-            clients, message, failure = [], None, None
-            # Track any model progress, including reasoning/tool output with no frontend text.
-            output_started = False
-            try:
-                agent, clients = await build_agent(candidate, chat_prompt, tools)
-                # Construction, teardown, delivery, and saving are outside this budget.
-                async with asyncio.timeout(120):
-                    async with await agent.astream_events({'messages': messages}, version='v3') as stream:
-                        async for message in stream.messages:
-                            async for delta in message.text: 
-                                output_started = True
-                                queue.put_nowait(('text', delta))
-                            output_started = True
-                        final_messages = (await stream.output())['messages']
-
-                        output_started = True
-            except Exception as error:
-                failure = error
-                # Failed text projection may have already consumed reasoning/tool output.
-                if not output_started and message is not None:
-                    try:
-                        async for event in message:
-                            if event['event'] in ('content-block-start', 'content-block-delta',
-                                                  'content-block-finish', 'message-finish'):
-                                # Public replay distinguishes progress from local start notices.
-                                output_started = True
-                                break
-                    except (Exception, asyncio.CancelledError):
-                        if asyncio.current_task().cancelling():
-                            raise
-            finally:
-                cleanup_error = None
-                for client in clients:
-                    # Attempt every owned transport even after an ordinary close failure.
-                    try:
-                        if hasattr(client, 'aclose'):
-                            await client.aclose()
-                        else:
-                            client.close()
-                    except Exception as error:
-                        cleanup_error = cleanup_error or error
-                if cleanup_error is not None and not asyncio.current_task().cancelling():
-                    # Cleanup failures terminate routing, preserving an earlier failure.
-                    raise failure or cleanup_error
-            if failure is not None:
-                if output_started:
-                    raise failure
-
-                logger.error('Agent startup failed.', extra=dict(operation='agent_startup',
-                             request_id=state['request_id'], error_type=type(failure).__name__))
-                continue
-            break
-        else:
-            queue.put_nowait(('error', dict(message='No available runner could complete the request.')))
-            return
+        client, failure = None, None
+        try:
+            agent, client = await build_agent(runner, chat_prompt, tools)
+            # Construction, teardown, delivery, and saving are outside this budget.
+            async with asyncio.timeout(120):
+                async with await agent.astream_events({'messages': messages}, version='v3') as stream:
+                    # Append delta immediately to the queue for frontend SSE.
+                    async for message in stream.messages:
+                        async for delta in message.text:
+                            queue.put_nowait(('text', delta))
+                    # The full message for storage.
+                    final_messages = (await stream.output())['messages']
+        except BaseException as error:
+            failure = error
+            raise
+        finally:
+            if client is not None:
+                try:
+                    await client.aclose()
+                except Exception:
+                    if failure is None and not asyncio.current_task().cancelling():
+                        raise
         operation = 'save_model_response'
         # Serialization/database failures cannot restart model execution or its tools.
         await save_model_response(final_messages, state, pool)
+        # Finally tell the frontend the request completes.
         queue.put_nowait(('completed', None))
     except Exception as error:
         status = getattr(error, 'status_code', None)
@@ -208,38 +171,42 @@ async def handle_chat(request: Request):
     """Prepare authenticated user context and search resources for a chat request."""
     pool, chat_guards = request.app.state.pool, request.app.state.chat_guards
 
+    # State variables of the requests that could be used by model/tools.
     state = dict(user_id=None, request_id=None, producer_task=None)
     try:
+        # Parse input args.
         parsed = await parse_chat_input(request)
         state.update(user_id=parsed['user_id'], pool=pool, search=request.app.state.search,
                      timezone=parsed['args']['timezone'])
 
         state['request_id'] = request.state.request_id
 
+        # Aquire the lock and formulate the query message.
         if not lock_user(chat_guards, state['user_id'], state['request_id']):
             raise HTTPException(409, detail='A chat request is already active.')
-        state['human_message_id'] = str(state['request_id'])
-        human = HumanMessage(content=parsed['args']['prompt'], id=state['human_message_id'])
-
+        human = HumanMessage(content=parsed['args']['prompt'], id=state['request_id'])
         row = db_message(human, datetime.now(UTC))
+
         async with pool.connection() as connection:
+            # Get the caller's name.
             people = await load_users(connection, [state['user_id']])
             if not people or people[0]['user_name'] is None:
                 raise HTTPException(422, detail='User not found.')
             person = people[0]
             name = ' '.join(part for part in (person['first_name'], person['last_name']) if part) or person['user_name']
             state['profile'] = dict(user_id=person['user_id'], name=name)
+            # Save the query.
             await save_messages(connection, state['user_id'], [row])
         # The initial input must commit before history is read or generation starts.
         async with pool.connection() as connection:
             rows = await load_user_messages(connection, state['user_id'])
         history = restore_history(rows)
-        runners = order_runners(request.app.state.runners)
+        runner = request.app.state.runner
         queue = asyncio.Queue()
         return EventSourceResponse(
             sse_frontend(queue, state, chat_guards),
-
-            data_sender_callable=partial(run_agent, runners, history, queue, state, pool),
+            # partial makes it a callable function with set params.
+            data_sender_callable=partial(run_agent, runner, history, queue, state, pool),
         )
     except BaseException:
         try:

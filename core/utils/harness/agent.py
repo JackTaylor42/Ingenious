@@ -3,12 +3,9 @@
 import json
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_to_dict, messages_from_dict
 import httpx
-import openrouter
-from openrouter.utils import BackoffStrategy, RetryConfig
 from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain.chat_models import init_chat_model
-from langchain_cerebras import ChatCerebras
 
 
 SYSTEM_PROMPT = (
@@ -116,54 +113,25 @@ def select_current_messages(messages, human_message_id):
             if isinstance(message, (AIMessage, ToolMessage))]
 
 
-async def build_agent(candidate, system_prompt, tools):
+async def build_agent(runner, system_prompt, tools):
     """Build the native agent from an explicit provider configuration, prompt, and tool list."""
-    clients = []
+    async_client = None
     try:
-        options = {name: value for name, value in candidate.items()
+        options = {name: value for name, value in runner.items()
                    if name not in ('weight', 'api_key_env')}
-        provider = options['model_provider']
+        async_client = httpx.AsyncClient()
+        model = init_chat_model(**options, http_async_client=async_client)
 
-        if provider in ('cerebras', 'groq', 'openrouter', 'openai'):
-            client = httpx.Client()
-            clients.append(client)
-            async_client = httpx.AsyncClient()
-            clients.append(async_client)
-            if provider == 'openrouter':
-                # The native SDK expresses retries as an elapsed-time window, in milliseconds.
-                retries = options['max_retries']
-                retry_config = RetryConfig(strategy='backoff', backoff=BackoffStrategy(
-                    initial_interval=500, max_interval=60000, exponent=1.5,
-                    max_elapsed_time=retries * 150_000,
-                ), retry_connection_errors=True) if retries else None
-
-                options['client'] = openrouter.OpenRouter(
-                    api_key=options['api_key'], retry_config=retry_config,
-                    client=client, async_client=async_client,
-                )  # Explicit None disables the SDK's default retries.
-            else:
-                options.update(http_client=client, http_async_client=async_client)
-
-        if provider == 'cerebras':
-            options.pop('model_provider')
-            model = ChatCerebras(**options)
-        else:
-            model = init_chat_model(**options)
-        if provider == 'mistralai':
-            clients.extend([model.client, model.async_client])
-
+        # Limit max of 10 runs for each retrieval tool to prevent excessive tries.
         limited_tools = {'search_information', 'get_task_history', 'get_meeting_summary'}
         middleware = [ToolCallLimitMiddleware(tool_name=tool.name, run_limit=10, exit_behavior='continue')
                       for tool in tools if tool.name in limited_tools]
         graph = create_agent(model=model, tools=tools, system_prompt=system_prompt, middleware=middleware)
-        return graph, clients
+        return graph, async_client
     except BaseException:
-        for client in clients:
+        if async_client is not None:
             try:
-                if hasattr(client, 'aclose'):
-                    await client.aclose()
-                else:
-                    client.close()
+                await async_client.aclose()
             except Exception:
                 pass  # A teardown error must not replace the initiating failure.
         raise

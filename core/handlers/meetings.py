@@ -220,8 +220,10 @@ async def handle_delete_meeting(request: Request):
         if not transcript_directory or not transcript_directory.strip() or not summary_directory or not summary_directory.strip():
             raise HTTPException(500, detail='Internal server error.')
         await delete_meeting(connection, meeting_id)
+    # Clear Tantivy indexing.
     await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
     core = Path(__file__).resolve().parents[1]
+    # Remove summary files.
     await shield_operation((core / transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
     await shield_operation((core / summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
     return Response(status_code=204)
@@ -309,7 +311,7 @@ async def handle_generate_meeting_summary(request: Request):
             roster = [{key: member[key] for key in user_keys} for member in members]
 
             # Run the agent!!! Pass transcript, meeting_id, meeting_date, and the roster to the model.
-            await run_summary_agent(request.app.state.summary_runners, transcript, meeting_id, meeting_date, roster)
+            await run_summary_agent(request.app.state.summary_runner, transcript, meeting_id, meeting_date, roster)
 
             # Load the agent-generated temporary json summary and check structure.
             result = json.loads(await asyncio.to_thread(tmp_path.read_text, encoding='utf-8'))

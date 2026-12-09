@@ -21,7 +21,7 @@ def request_for(app,body):
 @pytest.fixture
 def preparation(chat,modules,messages,candidate,monkeypatch):
     db=Database();guards={};order=[];saved=[]
-    app=SimpleNamespace(state=SimpleNamespace(pool=db,runners=(candidate,),chat_guards=guards,search={}))
+    app=SimpleNamespace(state=SimpleNamespace(pool=db,runner=candidate,chat_guards=guards,search={}))
     controls=SimpleNamespace(fail=None,cancel=False,exists=True)
     def step(name):
         order.append(name)
@@ -41,7 +41,6 @@ def preparation(chat,modules,messages,candidate,monkeypatch):
         step('load');return [saved[-1]]
     restore=modules('agent').restore_history
     def restoring(rows):step('restore');return restore(rows)
-    def ordering(values):step('order');return list(values)
     async def validate(pool,user,ticket,logout=False):
         from fastapi import HTTPException
         async with pool.connection() as connection:
@@ -49,7 +48,7 @@ def preparation(chat,modules,messages,candidate,monkeypatch):
     bind(monkeypatch,modules('verify'),'validate_session',validate)
     for name,value in [('parse_chat_input',parsing),
         ('lock_user',locking),('save_messages',save),('load_user_messages',load),
-        ('restore_history',restoring),('order_runners',ordering)]:bind(monkeypatch,chat,name,value)
+        ('restore_history',restoring)]:bind(monkeypatch,chat,name,value)
     producer=AsyncMock();bind(monkeypatch,chat,'run_agent',producer)
     return SimpleNamespace(app=app,guards=guards,order=order,saved=saved,
                            controls=controls,producer=producer,db=db)
@@ -60,7 +59,7 @@ async def test_handler_prepares_before_configuring_siblings(chat,preparation):
     p=preparation
     response=await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'  exact\n','timezone':'UTC'}}))
     assert isinstance(response,EventSourceResponse)
-    assert p.order==['parse','user','lock','profile','human','load','restore','order']
+    assert p.order==['parse','user','lock','profile','human','load','restore']
     assert p.saved[0]['message_data']['data']['content']=='  exact\n'
     UUID(p.saved[0]['message_data']['data']['id'])
     assert p.db.released
@@ -69,18 +68,19 @@ async def test_handler_prepares_before_configuring_siblings(chat,preparation):
     assert callable(response.data_sender_callable)
     hook=response.data_sender_callable
     assert hook.func is p.producer
+    assert hook.args[0] is p.app.state.runner
     queues=[v for v in (*hook.args,*hook.keywords.values()) if isinstance(v,asyncio.Queue)]
     assert len(queues)==1 and queues[0].maxsize==0
     await response.body_iterator.aclose()
 
 
-@pytest.mark.parametrize('phase',['parse','user','lock','profile','human','load','restore','order'])
+@pytest.mark.parametrize('phase',['parse','user','lock','profile','human','load','restore'])
 @pytest.mark.parametrize('cancel',[False,True])
 async def test_every_preparation_failure_stops_later_work(chat,preparation,phase,cancel):
     p=preparation;p.controls.fail=phase;p.controls.cancel=cancel
     with pytest.raises(asyncio.CancelledError if cancel else Exception):
         await chat.handle_chat(request_for(p.app,{'user_id':7,'args':{'prompt':'x','timezone':'UTC'}}))
-    sequence=['parse','user','lock','profile','human','load','restore','order']
+    sequence=['parse','user','lock','profile','human','load','restore']
     assert p.order==sequence[:sequence.index(phase)+1]
     assert not p.guards and p.producer.await_count==0
     assert not any('insert' in query.lower() for query, _ in p.db.calls)

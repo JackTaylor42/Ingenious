@@ -14,12 +14,6 @@ def test_content_token_count_excludes_special_tokens(text,count):
     assert function(load('chunking'),'count_tokens')(tokenizer(),text)==count
 
 
-def test_sizing_does_not_silently_accept_truncated_input():
-    native=tokenizer();native.enable_truncation(max_length=8)
-    count=function(load('chunking'),'count_tokens')(native,' '.join(['word']*501))
-    assert count==501
-
-
 @pytest.mark.parametrize('source,expected',[
     ('',[]),('## Empty\n### Empty too\n',[]),('## Empty\n \n\t\n',[]),
     ('preamble\n',[(None,None,'preamble\n')]),

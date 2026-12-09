@@ -63,7 +63,7 @@ def resources(**changes):
 
 
 def context(pool=None, **changes):
-    return dict(user_id=7, request_id='request', human_message_id='request', producer_task=None,
+    return dict(user_id=7, request_id='request', producer_task=None,
                 profile={'user_id': 7, 'name': 'Example User'},
                 timezone=ZoneInfo('America/Detroit'), pool=pool or Database(),
                 search=resources(transcript_directory='/synthetic/transcripts')) | changes

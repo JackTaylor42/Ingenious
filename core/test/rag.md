@@ -10,7 +10,7 @@ These tests specify the approved behavior in `core/implementation/rag.md` and `c
 | test_rag_embedding.py | Local model validation, inference output, batch size, concurrency, cancellation, and shield return values |
 | test_rag_sql.py | SQL helper inputs, parameterization, caller-owned transactions, empty inputs, and propagation of database failures |
 | test_rag_indexing.py | Preparation, complete-source writes, generated IDs, commit ordering, failure isolation, and keyword publication |
-| test_rag_keyword.py | Native Tantivy schema, composite identities, replacement/deletion, eligibility, and the complete hit-100 tie group |
+| test_rag_keyword.py | Native Tantivy schema, composite identities, replacement/deletion, eligibility, and the hard 100-hit limit |
 | test_rag_ranking.py | RRF arithmetic, cosine MMR, three-history limits, deterministic ties, and overlap unions |
 | test_rag_retrieval.py | Candidate collection, filters, independent search failures, query sizing, combined history restriction, and late passage loading |
 | test_rag_sources_tools.py | Exact file reads, reusable history assembly, native tool schemas/results, caller identity, authorization, and failed tool messages |
@@ -44,13 +44,13 @@ Unit tests replace external boundaries, not the algorithm under test. Ranking ex
 | open_keyword_index | New and reopened index, indexed-but-unstored body, exact identity fields, and invalid directory: keyword |
 | delete_keyword_chunks | Each source type, whole source versus selected chunk IDs, other sources preserved, and no internal commit: keyword and indexing |
 | upsert_keyword_chunks | Exact identity replacement, same chunk ID in other sources preserved, delete before add, no internal commit, and no input mutation: keyword |
-| search_keyword_chunks | Zero terms, unmatched terms, 0/1/99/100 hits, 145 equal scores crossing 100, descending-score boundary termination, eligible-key filtering before cutoff, and application tie order: keyword |
+| search_keyword_chunks | Zero terms, unmatched terms, 0/1/99/100 hits, 145 equal scores capped at 100, eligible-key filtering before cutoff, and application tie order within returned hits: keyword |
 | prepare_task_chunks, prepare_meeting_chunks | Complete embeddings attached in order without IDs/input mutation, embedding failure propagates without a partial result: indexing |
 | embed_index_task_history | Deduplicated source IDs, empty/deleted inputs, all-source preparation, actual saved IDs published after commit, preparation/save/commit/keyword failures, later sources still attempted, cancellation stops later work, safe logs: indexing |
 | embed_index_meeting_summary | Success, preparation/save/keyword failures, no readiness mutation, and post-commit publication: indexing; existing guard and ready-source ordering: handlers |
 | publish_keyword_changes | Successful delete/upsert/one commit/reload, lock held through reload, each failure stage, rollback before commit only, no retry, and cancellation waits for native completion: indexing |
 | load_search_scope | All permitted organizations, explicit permitted or inaccessible org, Member/Executive roles, current task visibility, and task/meeting visibility independence: retrieval, PostgreSQL |
-| keyword_search_chunks | All dependency failure stages return empty, tie extension survives the history restriction, filters forwarded, and no source-text loading: retrieval, pipeline |
+| keyword_search_chunks | All dependency failure stages return empty, history restriction after the hard hit limit, filters forwarded, and no source-text loading: retrieval, pipeline |
 | semantic_search_chunks | SQL failure returns empty, exact cosine competition across both source types, readiness/access filters, hard global 100 before history cap, indexed assignee/due dates, caller-local creation dates, and registration rather than occurrence time: retrieval, PostgreSQL |
 | reciprocal_rank_fusion | Neither/one/both rankings, exact reciprocal-rank sums, configurable constant, full composite identity, equal weights, meeting-first/chunk-ID ties, and no input mutation: ranking |
 | limit_task_histories | Empty/count limits, first three distinct histories, multiple chunks per admitted history, later tasks and meetings retained, no grouping by parent ID alone, and stop consuming at the output limit: ranking |

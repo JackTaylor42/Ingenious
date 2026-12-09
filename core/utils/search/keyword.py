@@ -47,7 +47,7 @@ def upsert_keyword_chunks(handles, documents):
 
 
 def search_keyword_chunks(index, query, eligible_keys, initial_limit=100):
-    """Retrieve the initial keyword hits without cutting an equal-score boundary group."""
+    """Retrieve at most the initial keyword hit limit."""
     if not eligible_keys or initial_limit <= 0 or not any(character.isalnum() for character in query):
         return []
 
@@ -55,26 +55,15 @@ def search_keyword_chunks(index, query, eligible_keys, initial_limit=100):
 
     key_filter = Query.term_set_query(index.schema, 'chunk_key',
                                       [f'{source}:{parent}:{chunk}' for source, parent, chunk in eligible_keys])
+    # Must match the query and meet the key filter.
     native_query = Query.boolean_query([
         (Occur.Must, index.parse_query(query, ['body'])),
         (Occur.Must, Query.const_score_query(key_filter, 0.0)),
     ])
     searcher = index.searcher()
-    offset = 0
-    boundary = None
     rows = []
-    while True:
-        page = searcher.search(native_query, limit=initial_limit, offset=offset, count=False).hits
-        for score, address in page:
-            if boundary is not None and score < boundary:
-                break
-            source, parent, chunk = searcher.doc(address).get_first('chunk_key').split(':')
-            rows.append(dict(source_type=source, parent_id=int(parent), chunk_id=int(chunk), score=score))
-        else:
-            if len(page) == initial_limit:
-                if boundary is None:
-                    boundary = page[-1][0]
-                offset += len(page)
-                continue
-        break
+    # Search.
+    for score, address in searcher.search(native_query, limit=initial_limit, count=False).hits:
+        source, parent, chunk = searcher.doc(address).get_first('chunk_key').split(':')
+        rows.append(dict(source_type=source, parent_id=int(parent), chunk_id=int(chunk), score=score))
     return sorted(rows, key=lambda row: (-row['score'], row['source_type'] != 'meeting', row['chunk_id']))

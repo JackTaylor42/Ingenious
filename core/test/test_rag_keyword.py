@@ -1,4 +1,4 @@
-"""Native Tantivy integration: composite identities, filtering, replacement, and boundary-score ties."""
+"""Native Tantivy integration: composite identities, filtering, replacement, and hit limits."""
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -65,13 +65,14 @@ def test_delete_by_source_and_optional_chunk_ids(keyword,source,individual):
     assert found=={identity(row) for row in docs}-removed
 
 
-def test_tie_group_crossing_100_is_complete_before_application_order(keyword):
+def test_tie_group_is_capped_at_initial_limit(keyword):
     module,handles=keyword
     docs=[document(i,source='meeting' if i%2 else 'task',parent=1000+i) for i in range(1,146)]
     module.upsert_keyword_chunks(handles,docs);commit(handles)
     rows=search(module,handles,'release',docs)
-    assert len(rows)==145 and len({row['score'] for row in rows})==1
-    assert [identity(row) for row in rows]==[identity(row) for row in sorted(docs,key=lambda r:(r['source_type']!='meeting',r['chunk_id']))]
+    assert len(rows)==100 and len({row['score'] for row in rows})==1
+    assert {identity(row) for row in rows}<={identity(row) for row in docs}
+    assert [identity(row) for row in rows]==[identity(row) for row in sorted(rows,key=lambda r:(r['source_type']!='meeting',r['chunk_id']))]
 
 
 @pytest.mark.parametrize('count',[0,1,99,100])

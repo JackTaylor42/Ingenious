@@ -93,8 +93,8 @@ class Endpoint:
         self.app = FastAPI()
         self.app.state.pool = self.db
         self.app.state.search = {}
-        self.app.state.runners = [{'model': 'configured-test-model'}]
-        self.app.state.summary_runners = [{'model': 'configured-summary-test-model'}]
+        self.app.state.runner = {'model': 'configured-test-model'}
+        self.app.state.summary_runner = {'model': 'configured-summary-test-model'}
         self.app.state.chat_guards = {7: 'unrelated-chat'}
         self.app.state.meeting_guards = {}
         self.app.add_api_route('/meetings/summary', handler, methods=['POST'], status_code=204)

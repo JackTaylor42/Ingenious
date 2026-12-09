@@ -20,36 +20,8 @@ from utils.search.retrieval import search_chunks
 logger = logging.getLogger(__name__)
 
 
-@tool('getWeather')
-async def get_weather(lat: float, lon: float) -> float:
-    """Return the current temperature in Celsius at latitude lat and longitude lon."""
-    try:
-        if not math.isfinite(lat) or not math.isfinite(lon) or not -90 <= lat <= 90 or not -180 <= lon <= 180:
-            raise ValueError('Coordinates must be finite and within geographic bounds.')
-        async with httpx.AsyncClient(timeout=None) as client:
-            # The agent's total budget governs this single, unretried HTTP attempt.
-            response = await client.get('https://api.open-meteo.com/v1/forecast', params={
-                'latitude': lat, 'longitude': lon,
-                'current': 'temperature_2m', 'temperature_unit': 'celsius',
-            })
-
-            response.raise_for_status()
-            temperature = response.json()['current']['temperature_2m']
-            if temperature is None:
-                raise ValueError('Current temperature is unavailable.')
-            return temperature
-    except Exception as error:
-        status = getattr(getattr(error, 'response', None), 'status_code', None)
-
-        metadata = dict(operation='weather_request', error_type=type(error).__name__)
-        if type(status) is int:
-            metadata['status_code'] = status
-        logger.error('Weather request failed', extra=metadata)
-        raise
-
-
 def build_tools(state):
-    """Assemble request-bound tools using the authenticated caller’s context."""
+    """Assemble request-bound tools using the authenticated caller's context."""
     user_id, pool, search, timezone = (state[key] for key in ('user_id', 'pool', 'search', 'timezone'))
 
     @tool
@@ -57,7 +29,7 @@ def build_tools(state):
                                  creation_start_date: str | None = None, creation_end_date: str | None = None,
                                  due_start_date: str | None = None, due_end_date: str | None = None,
                                  assignee_ids: list[int] | None = None) -> list | str:
-        """Let the agent search accessible passages with optional organization, date, and assignment filters."""
+        """Search accessible query-related passages with optional organization, date, and assignment filters."""
         passages = await search_chunks(
             pool, search, user_id, query, caller_timezone=timezone, org_id=org_id,
             creation_start_date=creation_start_date, creation_end_date=creation_end_date,
@@ -68,7 +40,7 @@ def build_tools(state):
 
     @tool
     async def get_task_history(task_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Let the agent inspect a task’s complete history without terminating chat on an expected lookup failure."""
+        """Inspect a task's complete history."""
         try:
             validate_id(task_id, 'task_id')
             async with pool.connection() as connection:
@@ -108,7 +80,7 @@ def build_tools(state):
 
     @tool
     async def get_meeting_summary(meeting_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Let the agent read identifiers and complete Markdown for an accessible meeting."""
+        """Read identifiers and complete Markdown for an accessible meeting."""
         try:
             validate_id(meeting_id, 'meeting_id')
             async with pool.connection() as connection:
@@ -126,7 +98,7 @@ def build_tools(state):
 
     @tool
     async def get_my_organizations(runtime: ToolRuntime) -> list | ToolMessage:
-        """Let the agent discover the caller’s organization IDs and names."""
+        """Read organization IDs and names the caller is in."""
         try:
             async with pool.connection() as connection:
                 rows = await list_user_organizations(connection, user_id)
@@ -137,7 +109,7 @@ def build_tools(state):
 
     @tool
     async def get_organization_roster(org_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Let the agent resolve people in an organization the caller belongs to."""
+        """Read all people in an organization the caller belongs to."""
         try:
             validate_id(org_id, 'org_id')
             async with pool.connection() as connection:
@@ -153,5 +125,5 @@ def build_tools(state):
             for member in members
         ]}
 
-    return [get_weather, search_information, get_task_history, get_meeting_summary,
+    return [search_information, get_task_history, get_meeting_summary,
             get_my_organizations, get_organization_roster]

@@ -1,139 +1,75 @@
-import copy
-import math
-from pathlib import Path
-from unittest.mock import Mock
+"""Check the single model configuration without provider or network calls."""
+
+import json
 
 import pytest
 
-from support import bind
 
-
-def config(tmp_path, candidate, text=None):
-    path = tmp_path/'runners.toml'
-    values = {k:v for k,v in candidate.items() if k!='api_key'}
-    import json
-    path.write_text(text if text is not None else '[[runners]]\n'+'\n'.join(
-        f'{k} = {json.dumps(v)}' for k,v in values.items()))
+def config(tmp_path, *, model='deepseek-flash', text=None):
+    path = tmp_path / 'runner.toml'
+    options = dict(model_provider='openai', model=model, base_url='https://api.deepseek.com',
+                   use_responses_api=True, max_tokens=4192, max_retries=0,
+                   api_key_env='INGENIOUS_TEST_KEY')
+    path.write_text(text if text is not None else '[runner]\n' + '\n'.join(
+        f'{name} = {json.dumps(value)}' for name, value in options.items()))
     return path
 
 
-@pytest.mark.parametrize('provider',['cerebras','groq','mistralai','nvidia','openrouter','custom_provider'])
-def test_load_active_native_configuration(modules, candidate, tmp_path, monkeypatch, provider, caplog):
+def test_loads_model_from_file_with_selected_effort(modules, tmp_path, monkeypatch, canary):
+    monkeypatch.setenv('INGENIOUS_TEST_KEY', canary)
     module = modules('runners')
-    candidate['model_provider'] = provider
-    if provider=='nvidia':
-        candidate.pop('max_retries'); candidate['max_completion_tokens']=candidate.pop('max_tokens')
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    result = module.load_runners(config(tmp_path,candidate))
-    assert isinstance(result,list) and len(result)==1
-    assert result[0] == candidate
-    assert module.load_runners(config(tmp_path,candidate), reasoning_effort='high') == [candidate]
-    assert candidate['api_key'] not in caplog.text
+    path = config(tmp_path, model='configured-model')
+    low = module.load_runner(path)
+    high = module.load_runner(path, reasoning_effort='high')
+    assert low['model'] == high['model'] == 'configured-model'
+    assert low['reasoning_effort'] == 'low' and high['reasoning_effort'] == 'high'
+    assert low['api_key'] == high['api_key'] == canary
+    assert low['api_key_env'] == high['api_key_env'] == 'INGENIOUS_TEST_KEY'
 
 
-@pytest.mark.parametrize('field,value',[('weight',True),('weight',-0.1),('weight',1.1),
-    ('weight','0.1'),('weight',float('inf')),('weight',float('nan')),
-    ('model',''),('model',9),('model_provider',''),
-    ('api_key_env',''),('max_tokens',0),('max_tokens',-1),('max_tokens',True),('max_tokens',1.5),
-    ('max_retries',-1),('max_retries',False),('max_retries',1.5),
-    ('base_url','https://invalid.test'),('client','x'),('unexpected','x'),('api_key','raw')])
-def test_load_rejects_bad_fields(modules,candidate,tmp_path,monkeypatch,field,value):
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    values = {k:v for k,v in candidate.items() if k!='api_key'}
-    values[field]=value
-    import json
-    def literal(x):
-        return 'nan' if isinstance(x,float) and math.isnan(x) else 'inf' if x==float('inf') else json.dumps(x)
-    text='[[runners]]\n'+'\n'.join(f'{k} = {literal(v)}' for k,v in values.items())
+@pytest.mark.parametrize('text', [
+    '', 'runners = []', '[runner]\nmodel = "x"',
+    '[runner]\nmodel = "x"\n[other]\nmodel = "y"',
+    '[runner]\nmodel = "x"\n[runner]\nmodel = "y"',
+])
+def test_rejects_missing_or_multiple_models(modules, tmp_path, text):
     with pytest.raises(Exception):
-        modules('runners').load_runners(config(tmp_path,candidate,text))
+        modules('runners').load_runner(config(tmp_path, text=text))
 
 
-# Administrators may change token budgets and native retries without a code change.
-@pytest.mark.parametrize('provider',['groq','nvidia','custom_provider'])
-@pytest.mark.parametrize('tokens',[1,4096,8192])
-def test_load_preserves_configured_limits(modules,candidate,tmp_path,monkeypatch,provider,tokens):
-    candidate.update(model_provider=provider,max_tokens=tokens,max_retries=3)
-    if provider=='nvidia':
-        candidate.pop('max_retries');candidate['max_completion_tokens']=candidate.pop('max_tokens')
-    # Loading verifies configuration shape without constructing a provider.
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    assert modules('runners').load_runners(config(tmp_path,candidate))==[candidate]
+@pytest.mark.parametrize('field,value', [
+    ('model', ''), ('model_provider', 1), ('base_url', ''), ('api_key_env', ''),
+    ('use_responses_api', 'yes'), ('max_tokens', 0), ('max_tokens', True),
+    ('max_retries', -1), ('max_retries', False), ('api_key', 'raw'),
+])
+def test_rejects_invalid_runner_options(modules, tmp_path, monkeypatch, canary, field, value):
+    monkeypatch.setenv('INGENIOUS_TEST_KEY', canary)
+    path = config(tmp_path)
+    lines = path.read_text().splitlines()
+    lines = [f'{field} = {json.dumps(value)}' if line.startswith(f'{field} = ') else line
+             for line in lines]
+    if field == 'api_key':
+        lines.append(f'{field} = {json.dumps(value)}')
+    path.write_text('\n'.join(lines))
+    with pytest.raises(ValueError):
+        modules('runners').load_runner(path)
 
 
-@pytest.mark.parametrize('text',['', 'runners = []','runners = 3','runners = [3]',
-    'runners = [','[[runners]]\nmodel="x"'])
-def test_load_rejects_structure(modules,tmp_path,candidate,text):
-    with pytest.raises(Exception):
-        modules('runners').load_runners(config(tmp_path,candidate,text))
-
-
-@pytest.mark.parametrize('key_value',[None,''])
-def test_load_no_active_runners_fails(modules,tmp_path,candidate,monkeypatch,key_value):
-    monkeypatch.delenv(candidate['api_key_env'],raising=False)
-    if key_value is not None:monkeypatch.setenv(candidate['api_key_env'],key_value)
-    with pytest.raises(Exception):modules('runners').load_runners(config(tmp_path,candidate))
-
-
-def test_load_filters_missing_key_keeps_other_entries(modules,tmp_path,candidate,monkeypatch):
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    path=config(tmp_path,candidate)
-    path.write_text(path.read_text()+ '\n' + path.read_text().replace('INGENIOUS_TEST_KEY','INGENIOUS_TEST_ABSENT'))
-    monkeypatch.delenv('INGENIOUS_TEST_ABSENT',raising=False)
-    assert len(modules('runners').load_runners(path))==1
-
-
-def test_load_missing_file(modules,tmp_path):
-    with pytest.raises(OSError):modules('runners').load_runners(tmp_path/'absent.toml')
-
-
-def test_weighted_order_matches_scores_without_mutation(modules,candidate,monkeypatch):
-    module=modules('runners')
-    values=tuple(dict(candidate,model=str(i),weight=w) for i,w in enumerate([0,0.1,0.8,0.8]))
-    before=copy.deepcopy(values)
-    draws=[0.1,0.9,0.5,0.0]
-    random=Mock(side_effect=draws*2)
-    bind(monkeypatch,module,'random',random) if callable(getattr(module,'random',None)) else monkeypatch.setattr(module.random,'random',random)
-    expected=[values[i] for i in sorted(range(4),key=lambda i:-math.log(1-draws[i])/max(values[i]['weight'],1e-9))]
-    assert module.order_runners(values)==expected
-    assert module.order_runners(values)==expected
-    assert random.call_count==8 and values==before
-    assert module.order_runners(())==[]
-
-
-def test_single_entry_keeps_zero_weight(modules,candidate):
-    candidate['weight']=0
-    assert modules('runners').order_runners((candidate,))==[candidate]
-
-
-@pytest.mark.parametrize('field',['model_provider','model','weight','api_key_env','max_tokens','max_retries'])
-def test_load_rejects_each_missing_required_field(modules,candidate,tmp_path,monkeypatch,field):
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    candidate.pop(field)
-    with pytest.raises(Exception):modules('runners').load_runners(config(tmp_path,candidate))
-
-
-@pytest.mark.parametrize('extra',[{'max_tokens':4192},{'max_retries':0},{'max_completion_tokens':0}])
-def test_nvidia_rejects_wrong_constructor_fields(modules,candidate,tmp_path,monkeypatch,extra):
-    candidate['model_provider']='nvidia'
-    candidate.pop('max_retries');candidate['max_completion_tokens']=candidate.pop('max_tokens')
-    candidate.update(extra)
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    with pytest.raises(Exception):modules('runners').load_runners(config(tmp_path,candidate))
-
-
-def test_deepseek_runner_loads_and_precedes_weighted_fallbacks(modules,candidate,tmp_path,monkeypatch):
-    deepseek=dict(candidate,model_provider='openai',model='deepseek-flash',weight=0,
-                  base_url='https://api.deepseek.com',use_responses_api=True)
-    monkeypatch.setenv(candidate['api_key_env'],candidate['api_key'])
-    module=modules('runners')
-    path=config(tmp_path,deepseek)
-    assert module.load_runners(path)==[dict(deepseek,reasoning_effort='low')]
-    assert module.load_runners(path,reasoning_effort='high')==[dict(deepseek,reasoning_effort='high')]
-    assert module.order_runners((candidate,dict(deepseek,reasoning_effort='high')))[0]['model']=='deepseek-flash'
-
-
-@pytest.mark.parametrize('effort',[None,'none','medium','max',''])
-def test_load_rejects_unsupported_reasoning_effort(modules,candidate,tmp_path,effort):
+@pytest.mark.parametrize('effort', [None, '', 'medium', 'max'])
+def test_rejects_unsupported_effort(modules, tmp_path, effort):
     with pytest.raises(ValueError, match='reasoning_effort'):
-        modules('runners').load_runners(config(tmp_path,candidate),reasoning_effort=effort)
+        modules('runners').load_runner(config(tmp_path), reasoning_effort=effort)
+
+
+@pytest.mark.parametrize('value', [None, '', '  '])
+def test_requires_configured_api_key(modules, tmp_path, monkeypatch, value):
+    monkeypatch.delenv('INGENIOUS_TEST_KEY', raising=False)
+    if value is not None:
+        monkeypatch.setenv('INGENIOUS_TEST_KEY', value)
+    with pytest.raises(ValueError, match='API key'):
+        modules('runners').load_runner(config(tmp_path))
+
+
+def test_missing_file(modules, tmp_path):
+    with pytest.raises(OSError):
+        modules('runners').load_runner(tmp_path / 'absent.toml')

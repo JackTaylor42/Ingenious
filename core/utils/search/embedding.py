@@ -19,7 +19,9 @@ def load_embedding_model(directory):
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     tokenizer.no_padding()
     tokenizer.no_truncation()
+    # Load the inference model and set it to run by CPU.
     session = onnxruntime.InferenceSession(str(model_path), providers=['CPUExecutionProvider'])
+    # Session metadata.
     inputs = session.get_inputs()
     names = {item.name for item in inputs}
     if not {'input_ids', 'attention_mask'} <= names <= {'input_ids', 'attention_mask', 'token_type_ids'}:
@@ -39,6 +41,7 @@ async def embed_texts(resources, texts):
     if resources.get('session') is None or resources.get('tokenizer') is None:
         raise RuntimeError('Embedding model unavailable')
     vectors = []
+    # embedd with a batch limit of 4.
     for batch in batched(texts, 4):
         async with resources['inference_lock']:
             vectors.extend(await shield_operation(_embed_batch, resources, batch))
@@ -47,28 +50,25 @@ async def embed_texts(resources, texts):
 
 def _embed_batch(resources, texts):
     """Encode one small batch through the native embedding model."""
-    from copy import copy
-
     import numpy as np
 
     tokenizer, session = resources['tokenizer'], resources['session']
-    if tokenizer.truncation is not None or tokenizer.padding is not None:
-        tokenizer = copy(tokenizer)
-        tokenizer.no_truncation()
-        tokenizer.no_padding()
     if any(not isinstance(text, str) or not text.strip() for text in texts):
         raise ValueError('Embedding inputs must be nonempty text')
+    # add special tokens make sure structrual tokens like CLS count.
     encodings = tokenizer.encode_batch(list(texts), add_special_tokens=True)
+    # Longest text in the batch.
     width = max(len(item.ids) for item in encodings)
     if width > 512:
         raise ValueError('Embedding input exceeds 512 tokens')
 
     pad_id = tokenizer.token_to_id('[PAD]') or 0
+    # Pad each text to the same length so they can be embedded together.
     for item in encodings:
         item.pad(width, pad_id=pad_id)
     attributes = dict(input_ids='ids', attention_mask='attention_mask', token_type_ids='type_ids')
-    inputs = {item.name: np.asarray([getattr(encoded, attributes[item.name]) for encoded in encodings], dtype=np.int64)
-              for item in session.get_inputs()}
+    inputs = {input.name: np.asarray([getattr(encoded, attributes[input.name]) for encoded in encodings], dtype=np.int64)
+              for input in session.get_inputs()}
     output, = session.run([session.get_outputs()[0].name], inputs)
     if output.ndim == 3:
         output = output[:, 0, :]
@@ -77,4 +77,5 @@ def _embed_batch(resources, texts):
     norms = np.linalg.norm(output, axis=1)
     if not np.isfinite(norms).all() or (norms == 0).any():
         raise ValueError('Invalid embedding norm')
+    # Normalize.
     return (output / norms[:, None]).tolist()

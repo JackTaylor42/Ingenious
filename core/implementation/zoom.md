@@ -138,7 +138,7 @@ handle_generate_meeting_summary takes the application envelope with args.meeting
 2. Load the raw meeting, derive org_id, and validate Executive authority. summary_status ready returns 409; transcript_status other than ready returns 422.
 3. Read the source Markdown using to_thread. Missing/unreadable/non-UTF-8 source changes transcript_status to error through the single-ID helper and returns 500; summary_status stays unchanged. Input/configuration/access/source preconditions do not become extraction errors.
 4. Convert stored actual_time using ZoneInfo(timezone) to its local calendar date. Load roster IDs/names and release the connection before the model call.
-5. run_summary_agent(runners, transcript, meeting_id, meeting_date, roster) uses the fixed prompt/tool and existing runner order. No chat history, Messages, weather tool, or frontend SSE participates.
+5. run_summary_agent(candidate, transcript, meeting_id, meeting_date, roster) uses the fixed prompt/tool and one configured runner. No chat history, Messages, weather tool, or frontend SSE participates.
 6. Read the requested temporary JSON in a thread and call validate_summary_submission. Exact task fields are task_name, overview, to_dos, assignees, due_date. Date becomes datetime.date; assignees are deduplicated; backend sets incomplete status.
 7. Open the final transaction, lock the stored organization, reload its current roster, and call prepare_summary_result with the admitted meeting visibility. Actor authority and meeting state/visibility are deliberately not rechecked after the model call.
 8. Write the final artifact through shield_operation, then call insert_task(connection, org_id, True, meeting_id, task) for each eligible task. This inserts the stable task and awaits its initial meeting-sourced snapshot. Set summary_status ready for the single meeting and commit all task/history/status writes together.
@@ -151,7 +151,7 @@ A final artifact can survive a rolled-back SQL transaction; no filesystem compen
 | Function | File / input | Work / modifications | Output |
 | --- | --- | --- | --- |
 | summary_submission | utils/harness/summary.py; meeting_id, topics, decisions, people_mentioned IDs, SummaryTask list | Create configured temporary summary directory; write submitted-ID JSON through shield_operation | Tool confirmation string |
-| run_summary_agent | utils/harness/summary.py; runners, transcript, meeting_id, local meeting_date, roster | Build fixed prompt/tool agent, consume native stream under 120-second invocation timeout, fail on tool errors/invalid calls, close owned clients; fallback only before progress | None after completed invocation; errors propagate |
+| run_summary_agent | utils/harness/summary.py; one runner, transcript, meeting_id, local meeting_date, roster | Build fixed prompt/tool agent, consume native stream under 120-second invocation timeout, fail on tool errors/invalid calls, close the owned async client | None after completed invocation; errors propagate |
 | validate_summary_submission | utils/information/meetings.py; parsed result | Validate collection/task/date types; construct incomplete proposals with native dates | Prepared submission |
 | prepare_summary_result | Same module; submission, current members, admitted visibility | Reject unknown roster IDs; add visibility; expand names; split restricted tasks containing ordinary Member assignees | (applicable tasks, final artifact) |
 | check_summary_people_format | Same module; value | Require exact Person fields and supported value types | Boolean |

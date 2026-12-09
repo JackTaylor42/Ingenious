@@ -1,0 +1,8 @@
+[runner]
+model_provider = "openai"
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com"
+use_responses_api = true
+max_tokens = 4192
+max_retries = 0
+api_key_env = "DEEPSEEK_API_KEY"

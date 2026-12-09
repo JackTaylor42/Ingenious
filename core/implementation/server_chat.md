@@ -23,7 +23,7 @@ core/
 │   │                            organizations.py, members.py, tasks.py, meetings.py
 │   ├── information/             members.py, tasks.py, meetings.py
 │   ├── zoom/                    credential.py, zoom.py
-│   └── harness/                 agent.py, runners.py, runners.toml, toolbox.py, summary.py
+│   └── harness/                 agent.py, runners.py, toolbox.py, summary.py
 ├── db/                          create.sql, delete.sql
 ├── implementation/              current design and function contracts
 ├── test/                        offline, SDK/ASGI, and native PostgreSQL tests
@@ -46,8 +46,8 @@ core/
 | core/utils/common/verify.py | Envelope/account JSON parsing and ID/login validation without session mutation |
 | core/utils/common/guards.py | Cancellation-safe waiting for started blocking filesystem mutations |
 | core/handlers/chat.py | Parse/admit requests, configure producer/sender, route candidates, deliver SSE, finalize persistence, and clean up |
-| core/utils/harness/runners.py | Startup TOML validation/key resolution and weighted candidate ordering |
-| core/utils/harness/runners.toml | Sixteen flat backend-owned runner entries with key-variable names, without secret values |
+| core/utils/harness/runners.py | Startup TOML validation and key resolution for one model |
+| core/runner.toml | One backend-owned runner table with a key-variable name, without a secret value |
 | core/utils/harness/agent.py | Fixed system prompt, native agent/tool assembly, history restoration, terminal invalid-call repair, current-message selection, and native message/error conversion |
 | core/utils/harness/toolbox.py | Top-level async get_weather definition, exposed to models as getWeather |
 | core/utils/db/users.py | User existence reads and account SQL |
@@ -70,10 +70,10 @@ handlers, utils, utils.db, utils.harness, and utils.common use Python namespace 
 | handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.common.credential, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
 | utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
-| utils/harness/runners.py | None | TOML/environment loading and ordering |
+| utils/harness/runners.py | None | TOML/environment loading |
 | utils/db/users.py, utils/db/sessions.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
 
-The application owns the active runner list, native async database pool with dict rows, a lifespan-scoped Zoom httpx client, chat_guards keyed by user_id, and meeting_guards keyed by meeting_id. Guard values are owning request IDs. Source retrieval and summary generation share meeting_guards; account deletion uses neither guard. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. There are no startup provider calls, shared model agents, migrations, or configuration hot reload. The Zoom HTTP client is shared; chat tool/provider clients keep their own documented lifetime. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
+The application owns one chat runner, native async database pool with dict rows, a lifespan-scoped Zoom httpx client, chat_guards keyed by user_id, and meeting_guards keyed by meeting_id. Guard values are owning request IDs. Source retrieval and summary generation share meeting_guards; account deletion uses neither guard. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. There are no startup provider calls, shared model agents, migrations, or configuration hot reload. The Zoom HTTP client is shared; chat tool/provider clients keep their own documented lifetime. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
 
 ## Environment and process design
 
@@ -85,46 +85,11 @@ Systemd owns process tracking; the launcher no longer creates core/.backend.pid.
 
 The user supplies DATABASE_DSN, provider key variables, and a separate TEST_DATABASE_DSN for database integration tests. Credential files and resolved values are never inspected, printed, searched, diffed, or logged by tooling; authorized execution may load them through source.sh/start.sh. Runner configuration stores variable names only. pyproject.toml and uv.lock remain tracked; environments, credentials, and caches remain local.
 
-## Runner configuration and selection
+## Runner configuration
 
-Each runners.toml table has model_provider, model, api_key_env, weight, and exactly the native constructor options below. Nonblank strings, finite non-Boolean weight in [0, 1], positive integer token limits, and nonnegative integer retry settings are required. Token limits and retries are administrator-configurable. Provider names have no application allowlist; native construction determines integration availability and compatibility at invocation time. Raw keys, arbitrary options, custom endpoints, and client objects are rejected. Missing or empty key variables disable entries; no active entries fails startup. Resolved keys remain in ordinary backend dictionaries in memory.
+`core/runner.toml` contains one `[runner]` table. It supplies the model name, provider, endpoint, token and retry settings, and the environment-variable name for its API key. `load_runner` validates the table, resolves that key, and adds the selected `low` or `high` reasoning effort. Chat loads low effort; meeting extraction loads high effort. The model name comes from TOML, not from the loader.
 
-| model_provider | Model | Weight | api_key_env |
-| --- | --- | --- | --- |
-| cerebras | qwen-3.8-27b | 0.1 | CEREBRAS_API_KEY |
-| groq | qwen/qwen3.6-27b | 0.1 | GROQ_API_KEY |
-| mistralai | ministral-14b-latest | 0.8 | MISTRAL_API_KEY |
-| mistralai | ministral-8b-latest | 0.8 | MISTRAL_API_KEY |
-| nvidia | mistralai/mistral-nemotron | 0.3 | NVIDIA_API_KEY |
-| nvidia | nvidia/nemotron-3.5-lightning-30b-a3b | 0.1 | NVIDIA_API_KEY |
-| nvidia | deepseek-ai/deepseek-v4-pro-0813 | 0.1 | NVIDIA_API_KEY |
-| nvidia | deepseek-ai/deepseek-v4-flash-0731 | 0.1 | NVIDIA_API_KEY |
-| nvidia | meta/muse-glimmer-30b | 0.1 | NVIDIA_API_KEY |
-| nvidia | moonshotai/kimi-k3 | 0.1 | NVIDIA_API_KEY |
-| openrouter | openrouter/auto | 0.2 | OPENROUTER_API_KEY |
-| groq | qwen/qwen3.8-27b | 0.1 | GROQ_API_KEY |
-| groq | openai/gpt-oss-120b | 0.1 | GROQ_API_KEY |
-| groq | openai/gpt-oss-20b | 0.1 | GROQ_API_KEY |
-| openrouter | nvidia/nemotron-3.5-lightning:free | 0.2 | OPENROUTER_API_KEY |
-| openrouter | openrouter/free | 0.2 | OPENROUTER_API_KEY |
-
-These configured model IDs are deployment choices; account access and provider availability are external prerequisites. Weights are relative per-entry preferences rather than percentages. Each request orders active entries once using ascending -log(1 - random()) / max(weight, 1e-9). Zero retains near-zero priority. Entries remain separate candidates; definitions are not mutated and there is no global cursor, health cache, or cooldown.
-
-### Native constructors and resource ownership
-
-build_agent copies candidate fields and removes weight/api_key_env. Native integrations own model calls, tools, endpoints, and streaming. The table lists deployment defaults rather than fixed numeric requirements; configured values pass through unchanged. NVIDIA uses max_completion_tokens without max_retries; other entries use max_tokens and max_retries. Additional provider names pass to init_chat_model without custom resource handling or a compatibility guarantee.
-
-| Provider | Constructor and native options | Owned resources |
-| --- | --- | --- |
-| Cerebras | Direct ChatCerebras after removing model_provider; max_tokens=4192, max_retries=0 | Supply request-local httpx.Client and AsyncClient through http_client/http_async_client; close both directly |
-| Groq | init_chat_model with model_provider=groq; max_tokens=4192, max_retries=0 | Same owned transport options and teardown |
-| Mistral | init_chat_model with model_provider=mistralai; max_tokens=4192, max_retries=0 | Retain public model.client/model.async_client and close them |
-| NVIDIA | init_chat_model with model_provider=nvidia; max_completion_tokens=4192; no max_retries field | Native async request/stream owns its per-call sessions; no application-owned model client handle |
-| OpenRouter | init_chat_model with model_provider=openrouter; max_tokens=4192, max_retries=0; injected native SDK client | Construct openrouter.OpenRouter with the configured retry policy and owned sync/async HTTP transports; close those transports directly |
-
-OpenRouter zero retries passes retry_config=None to disable SDK defaults. Positive settings use the native integration policy: BackoffStrategy/RetryConfig with initial interval 500 ms, maximum interval 60000 ms, exponent 1.5, maximum elapsed window max_retries * 150000 ms, and connection-error retries enabled. This is the native retry-window interpretation rather than an exact attempt-count guarantee. The outer 120-second agent timeout still applies. See the [native integration policy](https://github.com/langchain-ai/langchain/blob/master/libs/partners/openrouter/langchain_openrouter/chat_models.py). There is no provider wrapper or SDK patch.
-
-build_agent retains partial resources until create_agent succeeds and cleans them itself on failure/cancellation. After success, run_agent owns returned handles and closes them before fallback or saving. Remaining closes are attempted if one fails, while preserving the initiating failure. Cleanup uses public handles; hidden SDK partial construction remains SDK-owned. There is no shared close helper or credential preflight.
+`build_agent` passes the configured options to `init_chat_model` with a request-owned asynchronous HTTP client. LangChain supplies its default synchronous client, which this async-only runner does not invoke. It closes partial resources if construction fails. Chat makes one model attempt within a 120-second invocation budget, closes the returned client, then saves the final messages. A provider failure yields one controlled SSE error. Meeting extraction uses the same configured model and its separate high-effort runner.
 
 ## Production function catalog
 
@@ -132,21 +97,20 @@ Functions are ordinary module-level functions; network/database operations and l
 
 | Function | File | Inputs | Modified state/resources | Output and contract |
 | --- | --- | --- | --- | --- |
-| lifespan | main.py | FastAPI application | Load runners, own pool lifetime, initialize guards | Async lifespan context; missing config/DSN or no active runner fails startup |
+| lifespan | main.py | FastAPI application | Load the configured chat and summary runners, own pool lifetime, initialize guards | Async lifespan context; missing config/DSN or key fails startup |
 | handle_unexpected_error | main.py | Request and call_next | Catch pre-response unexpected failures and reuse the formatter without rethrowing | Downstream response or generic 500; cancellation and existing SSE ownership remain unchanged |
 | process_api_http_error | main.py | Request and HTTP/backend exception | Fixed text for HTTPException; original message/traceback for unexpected HTTP errors | Preserve HTTPException status/detail/headers; recognized pool/connection unavailability returns 503; other exceptions return generic 500 JSON |
-| load_runners | utils/harness/runners.py | TOML path, defaulting to RUNNERS_CONFIG beside runners.py | Read configuration and environment once | List of validated active dictionaries; no provider construction or provider allowlist |
-| order_runners | utils/harness/runners.py | Active runner list | Fresh random draws only | New weighted order containing each active entry once |
+| load_runner | utils/harness/runners.py | TOML path, defaulting to core/runner.toml; low or high reasoning effort | Read one model definition and its named key variable | One validated runner dictionary; no provider construction |
 | handle_chat | handlers/chat.py | FastAPI request and app resources | Parse/log metadata, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
 | validate_api_request | utils/common/credential.py | Request only; operation comes from matched route | Generate UUID/time, call parse_request_envelope, validate/refresh session, log safe metadata | Protected user_id/args; creation/login/logout use separate parsing; 400 malformed body, 422 invalid fields, 401 rejected session |
 | parse_chat_input | handlers/chat.py | FastAPI request | Await validate_api_request(request), then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
 | lock_user | handlers/chat.py | Guard dictionary, user_id, request_id | Synchronous check-and-set without await | Boolean; reject busy user without queueing |
 | release_user | handlers/chat.py | Guard dictionary, user_id, request_id | Remove only matching ownership | Boolean; cannot release another request's guard |
-| run_agent | handlers/chat.py | Ordered runners, restored messages, queue, request state, pool | Own candidate execution/resources, final saving, queue production | Text items and one completed/error marker; cancellation propagates |
+| run_agent | handlers/chat.py | One runner, restored messages, queue, request state, pool | Own model execution/resources, final saving, queue production | Text items and one completed/error marker; cancellation propagates |
 | sse_frontend | handlers/chat.py | Queue, request state, guards | Drain queue, yield SSE, request cleanup | Async iterator of data/error/done events; no model call or database work |
-| save_model_response | handlers/chat.py | Canonical final messages, request state, pool | Repair/select messages, prepare rows before borrowing a connection, save one atomic batch | Completion after connection exit; outside agent timeout and fallback |
+| save_model_response | handlers/chat.py | Canonical final messages, request state, pool | Repair/select messages, prepare rows before borrowing a connection, save one atomic batch | Completion after connection exit; outside agent timeout |
 | cleanup_request | handlers/chat.py | Request state, guards | Cancel/await unfinished producer, then release matching guard | Cleanup completion or original/cleanup failure; no second agent close |
-| build_agent | utils/harness/agent.py | Candidate dictionary, candidate state; caller-supplied prompt/tool options with existing chat defaults | Construct native model/agent and selected tools; own partial resources | Completed agent and owned handles; original failure after partial cleanup |
+| build_agent | utils/harness/agent.py | Runner dictionary, caller-supplied prompt and tools | Construct native model/agent with one async client | Completed agent and owned client; original failure after client cleanup |
 | build_tools | utils/harness/agent.py | None | Assemble runtime tool registry | List containing get_weather; no client creation or execution |
 | restore_history | utils/harness/agent.py | Ordered database rows | None | Native messages_from_dict results; no sorting, trimming, or execution |
 | repair_terminal_invalid_calls | utils/harness/agent.py | Completed canonical message list | New list with factual missing terminal error results | Preserve originals; repair last AIMessage invalid-call IDs only; skip ID-less/already-answered/duplicate IDs |
@@ -187,20 +151,18 @@ POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id mus
 
 1. parse_chat_input awaits validate_api_request(request). The parser generates a UUID string on request.state before body parsing, captures arrival time, validates the envelope and bearer session in a short connection, commits its refresh, then logs safe metadata. It returns user_id and original args without a Request insertion. Chat validates the nonblank prompt while preserving its exact value.
 2. Claim the user guard with the generated request ID. A busy call returns 409 without saving messages. Build the HumanMessage with that string ID, prepare its row, recheck the user in the write context, and save under user_id. Connection exit commits the initial input.
-3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, order runners, and create the request-local queue.
+3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, take the configured chat runner, and create the request-local queue.
 4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.
 
 Invalid JSON/envelopes, unknown users, invalid prompts, and busy calls create no Messages. Later failures preserve previously committed input. No generic request table or permanent API-argument store remains. See [Zoom](zoom.md) for the separate callback and lifespan-owned HTTP client; chat provider construction and cleanup remain unchanged.
 
-### Agent invocation, fallback, and final saving
+### Agent invocation and final saving
 
-run_agent stores asyncio.current_task() before its first await. It attempts each ordered candidate at most once, awaiting build_agent before entering that candidate's asyncio.timeout(120). The timeout covers the native v3 stream, all model/tool rounds, and final-output retrieval. It excludes construction, frontend sending, resource cleanup, and database saving; each fallback invocation receives a fresh budget. There is no application model-call counter or graph recursion override.
+run_agent stores asyncio.current_task() before its first await. It builds one agent from the configured chat runner, then enters asyncio.timeout(120). The timeout covers the native v3 stream, all model/tool rounds, and final-output retrieval. It excludes construction, frontend sending, resource cleanup, and database saving.
 
-Inside async with await agent.astream_events(..., version='v3'), iterate stream.messages and each message.text. Queue text with put_nowait. Completed messages, including empty/tool-only messages, count as output. On failure before text, public replayable content events distinguish actual non-text progress from a local message-start notice. Only actual model output fixes the runner; local startup alone does not. Ordinary construction/startup failure may advance to the next candidate only before such output, after resource closure. There is no later failover or application-level same-entry retry. Native SDK retries follow configuration within that invocation.
+Inside async with await agent.astream_events(..., version='v3'), iterate stream.messages and each message.text. Queue text with put_nowait. Read await stream.output() once for canonical final messages. Close owned resources before saving; a failure is reported once without another model invocation. Finalization repairs only missing invalid-call results after the last AIMessage, selects the generated suffix after the unique current HumanMessage, converts the suffix to rows through db_message before acquiring a connection, and saves that ordered batch in one caller-owned connection transaction. It does not execute uncalled tools, rewrite invalid calls, invoke the model again, reconstruct history from chunks, or resave older history.
 
-Read await stream.output() once for canonical final messages. Leave the timeout, close owned resources, and leave the candidate loop before save_model_response. Finalization repairs only missing invalid-call results after the last AIMessage, selects the generated suffix after the unique current HumanMessage, converts the suffix to rows through db_message before acquiring a connection, and saves that ordered batch in one caller-owned connection transaction. It does not execute uncalled tools, rewrite invalid calls, invoke the model again, reconstruct history from chunks, or resave older history.
-
-Only successful final saving queues (completed, None). Candidate exhaustion, post-output failure, cleanup failure, or finalization failure queues a controlled error notice. Saving/serialization failures cannot retry generation. Cancellation propagates without terminal items or partial saves. Tools may have already performed external effects, and committed transactions are not undone.
+Only successful final saving queues (completed, None). Provider, cleanup, or finalization failure queues a controlled error notice. Cancellation propagates without terminal items or partial saves. Tools may have already performed external effects, and committed transactions are not undone.
 
 ### Queue and SSE delivery
 
@@ -253,9 +215,9 @@ Application error logs retain request_id when known, fixed operation, numeric HT
 
 ## Reuse for manual meeting extraction
 
-POST /meetings/summary is implemented separately from chat, as specified in zoom.md. run_summary_agent and summary_submission are implemented in core/utils/harness/summary.py. Reuse order_runners and build_agent's existing provider construction; let build_agent accept the fixed extraction prompt and this native tool list while chat keeps SYSTEM_PROMPT and build_tools. No new provider layer or dependency is introduced.
+POST /meetings/summary is implemented separately from chat, as specified in zoom.md. run_summary_agent and summary_submission are implemented in core/utils/harness/summary.py. It reuses build_agent with the fixed extraction prompt and its native tool list while chat keeps SYSTEM_PROMPT and build_tools. No new provider layer or dependency is introduced.
 
-Do not call handlers.chat.run_agent for extraction: it owns SSE, saved Messages, and chat-specific terminal handling. The runner input is the full stored Zoom summary, meeting ID, backend-derived local meeting_date as YYYY-MM-DD, and roster IDs/names. The extraction handler validates required args.timezone and converts the stored actual start with zoneinfo.ZoneInfo before calling the runner. Neither the runner nor the model converts timezones. The revised fixed prompt uses broad topics and grouped project outcomes, with concrete actions in to_dos; incidental chat is excluded. These input/prompt revisions are implemented. It owns returned client cleanup and reuses allowed startup fallback before progress, without switching after model/tool output. It uses the existing invocation budget. A native tool error, malformed tool call, or later model failure fails extraction even if a temporary submission file exists; chat's corrective tool-error behavior is not the extraction success rule.
+Do not call handlers.chat.run_agent for extraction: it owns SSE, saved Messages, and chat-specific terminal handling. The runner input is the full stored Zoom summary, meeting ID, backend-derived local meeting_date as YYYY-MM-DD, and roster IDs/names. The extraction handler validates required args.timezone and converts the stored actual start with zoneinfo.ZoneInfo before calling the runner. Neither the runner nor the model converts timezones. The revised fixed prompt uses broad topics and grouped project outcomes, with concrete actions in to_dos; incidental chat is excluded. These input/prompt revisions are implemented. It owns returned client cleanup and uses the existing invocation budget. A native tool error, malformed tool call, or later model failure fails extraction even if a temporary submission file exists; chat's corrective tool-error behavior is not the extraction success rule.
 
 summary_submission writes TMP_DATA_DIRECTORY/summary/{submitted_meeting_id}.json, resolving relative settings under core/, and has no special repeat handling. The HTTP handler validates the requested meeting-ID file afterward and owns database/file/status processing. Source retrieval and summary generation share meeting_guards; neither acquires chat_guards. There is no request-specific temporary folder or initial stale-file cleanup. shield_operation keeps started filesystem writes running to completion before cancellation releases the guard. The approved limitations and cleanup scope are in zoom_description.md. Do not log source content, prompts, rosters, submission arguments/results, or provider responses.
 

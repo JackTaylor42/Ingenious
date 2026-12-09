@@ -37,8 +37,10 @@ async def load_meeting_markdown(meeting_id, transcript_directory, start_index=No
     """Read a saved meeting summary or an exact byte range without changing its text."""
     if not transcript_directory:
         raise FileNotFoundError('Meeting summary directory unavailable')
+    # Resolve path.
     path = Path(__file__).resolve().parents[2] / transcript_directory / f'{meeting_id}.md'
     if start_index is None and end_index is None:
+        # Put this blocking function to another thread.
         return (await to_thread(path.read_bytes)).decode('utf-8')
     if start_index is None or end_index is None or not 0 <= start_index < end_index:
         raise ValueError('Invalid meeting summary range')
@@ -46,6 +48,7 @@ async def load_meeting_markdown(meeting_id, transcript_directory, start_index=No
     def read_range():
         """Read only the chosen passage even when the source file is large."""
         with path.open('rb') as source:
+            # Go to the start index and read until the end index.
             source.seek(start_index)
             size = end_index - start_index
             data = source.read(size)

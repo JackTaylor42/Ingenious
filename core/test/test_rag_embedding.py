@@ -159,7 +159,8 @@ def test_model_loader_validates_local_artifact_session_contract(tmp_path,monkeyp
     onnxruntime=pytest.importorskip('onnxruntime',reason='User-provisioned ONNX Runtime required')
     module=load('embedding')
     from types import SimpleNamespace
-    tokenizer().save(str(tmp_path/'tokenizer.json'))
+    native=tokenizer();native.enable_truncation(max_length=8);native.enable_padding(length=8)
+    native.save(str(tmp_path/'tokenizer.json'))
     (tmp_path/'model.onnx').write_bytes(b'synthetic model boundary')
     model=SimpleNamespace(
         get_inputs=lambda:[SimpleNamespace(name=name,type='tensor(int64)',shape=['batch','sequence']) for name in (['unexpected'] if defect=='input-name' else ['input_ids','attention_mask','token_type_ids'])],
@@ -169,6 +170,7 @@ def test_model_loader_validates_local_artifact_session_contract(tmp_path,monkeyp
     if defect is None:
         result=function(module,'load_embedding_model')(tmp_path)
         assert result['session'] is model and result['tokenizer'] is not None
+        assert result['tokenizer'].truncation is None and result['tokenizer'].padding is None
     else:
         with pytest.raises((ValueError,RuntimeError,OSError)):
             function(module,'load_embedding_model')(tmp_path)

@@ -24,10 +24,12 @@ async def prepare_meeting_chunks(markdown, meeting_title, resources):
     limit = 500 - count_tokens(tokenizer, prefix)
     if limit < 1:
         raise ValueError('Meeting title exceeds embedding input limit')
+    # Chunk the meeting into 500 tokens max and 64 overlap.
     splitter = MarkdownSplitter.from_callback(partial(count_tokens, tokenizer), limit,
                                               overlap=min(64, limit - 1), trim=False)
     chunks = await asyncio.to_thread(chunk_meeting_summary, markdown, tokenizer, splitter, limit)
     texts = [prefix + chunk['text'] for chunk in chunks]
+    # Double check length.
     if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > 500:
         raise ValueError('Prepared meeting chunk exceeds 500 tokens')
     embeddings = await embed_texts(resources, texts)
@@ -56,11 +58,13 @@ async def prepare_task_chunks(history, resources):
 
 
 async def embed_index_task_history(pool, resources, history_ids):
-    """Attempt independent atomic indexing of newly committed task snapshots."""
+    """Embedding and indexing of newly committed task snapshots."""
     if resources.get('tokenizer') is None:
         return
+    # Deduplicate.
     for history_id in dict.fromkeys(history_ids):
         try:
+            # Check if the history ID is valid.
             async with pool.connection() as connection:
                 histories = await load_task_histories(connection, [history_id])
             history = next((row for row in histories if row['task_history_id'] == history_id), None)
@@ -69,8 +73,10 @@ async def embed_index_task_history(pool, resources, history_ids):
             chunks = await prepare_task_chunks(history, resources)
             if not chunks:
                 continue
+            # Save embedded chunks and retrieve chunk IDs.
             async with pool.connection() as connection:
                 saved = await save_task_chunks(connection, history_id, chunks)
+            # Update the keyword database.
             documents = [row | dict(source_type='task', parent_id=history_id, text=chunk['search_text'])
                          for row, chunk in zip(saved, chunks, strict=True)]
             await publish_keyword_changes(resources, [], [], documents)
@@ -79,7 +85,7 @@ async def embed_index_task_history(pool, resources, history_ids):
 
 
 async def embed_index_meeting_summary(pool, resources, meeting_id, markdown, meeting_title):
-    """Attempt atomic indexing of a saved meeting without changing source readiness."""
+    """Embedding and indexing of a saved meeting."""
     if resources.get('tokenizer') is None:
         return
     try:
@@ -96,7 +102,7 @@ async def embed_index_meeting_summary(pool, resources, meeting_id, markdown, mee
 
 
 async def publish_keyword_changes(resources, removed_meeting_ids, removed_history_ids, documents):
-    """Publish a complete source batch to Tantivy without changing committed source success."""
+    """Publish a source batch to Tantivy to update keyword indexing."""
     index, writer = resources.get('index'), resources.get('writer')
     if index is None or writer is None or not (removed_meeting_ids or removed_history_ids or documents):
         return

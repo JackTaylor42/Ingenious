@@ -28,7 +28,7 @@ def backend(modules,messages,candidate,monkeypatch):
         async def __aenter__(self):trace.append('startup');return pool
         async def __aexit__(self,*args):trace.append('shutdown')
     bind(monkeypatch,main,'AsyncConnectionPool',Pool)
-    bind(monkeypatch,main,'load_runners',lambda *args,**kwargs:(candidate,))
+    bind(monkeypatch,main,'load_runner',lambda *args,**kwargs:candidate)
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
     async def exists(connection,user):return user in {7,8}
     async def validate(pool,user,ticket,logout=False):
@@ -60,7 +60,7 @@ def backend(modules,messages,candidate,monkeypatch):
         graph,model=native_graph([[messages.AIMessageChunk(content='hello\n'),messages.AIMessageChunk(content='世界')]])
         controls.models.append(model)
         client=SimpleNamespace(aclose=AsyncMock(side_effect=lambda:trace.append('close')))
-        return built(graph,[client])
+        return built(graph,client)
     bind(monkeypatch,chat,'build_agent',build)
     monkeypatch.setattr(chat,'load_users',AsyncMock(side_effect=lambda connection,ids:[dict(user_id=ids[0],user_name='example',first_name='Example',last_name='User')]),raising=False)
     return SimpleNamespace(app=main.app,trace=trace,rows=rows,controls=controls,pool=pool)

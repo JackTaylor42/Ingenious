@@ -56,7 +56,9 @@ WITH scope AS (
 
 def _eligibility_parameters(scope, *, org_id=None, creation_start_date=None, creation_end_date=None,
                             due_start_date=None, due_end_date=None, assignee_ids=None, caller_timezone='UTC'):
-    """Bind the same organization, visibility and filter inputs in both search paths."""
+    """Unpack scopes in search filter."""
+    # First, each org matches a list of visibility levels;
+    # Then, the list is broken into org, visibility pairs.
     pairs = [(org, visibility) for org, visibilities in scope.items() for visibility in visibilities]
     return ([org for org, _ in pairs], [visibility for _, visibility in pairs],
             org_id, str(caller_timezone), creation_start_date, creation_end_date,
@@ -74,14 +76,14 @@ async def save_meeting_chunks(connection, meeting_id, chunks):
             RETURNING chunk_id, heading, subheading, start_index, end_index
             """,
             (meeting_id, chunk.get('heading'), chunk.get('subheading'), chunk['start_index'],
-             chunk['end_index'], json.dumps(chunk['embedding'])),
+             chunk['end_index'], json.dumps(chunk['embedding'])), # Serialize json embedding to a srting, then a postgres vector.
         )
         saved.append(await cursor.fetchone())
     return saved
 
 
 async def save_task_chunks(connection, task_history_id, chunks):
-    """Persist one complete task snapshot’s chunks and return their generated identities."""
+    """Persist one complete task snapshot's chunks and return their generated identities."""
     saved = []
     for chunk in chunks:
         cursor = await connection.execute(
@@ -97,7 +99,7 @@ async def save_task_chunks(connection, task_history_id, chunks):
 
 
 async def delete_meeting_chunks(connection, meeting_id):
-    """Remove a meeting’s old PostgreSQL chunks before replacing its summary."""
+    """Remove a meeting's PostgreSQL chunks before replacing its summary."""
     cursor = await connection.execute('DELETE FROM meeting_chunks WHERE meeting_id = %s', (meeting_id,))
     return cursor.rowcount
 
@@ -117,7 +119,9 @@ async def load_chunks(connection, scope, keys):
     """Resolve keyword-search identities to PostgreSQL candidate rows."""
     if not scope or not keys:
         return []
+    # Unpack keys.
     source_types, parents, chunks = (list(column) for column in zip(*keys, strict=True))
+    # Double-check to fetch only eligible ones by scope.
     cursor = await connection.execute(
         _ELIGIBLE_CHUNKS + """
         SELECT eligible.*
@@ -138,15 +142,19 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
     meeting_ids = list({row['parent_id'] for row in selected if row['source_type'] == 'meeting'})
 
     async with pool.connection() as connection:
+        # Reconstruct history.
         histories = {row['task_history_id']: row for row in await load_task_histories(connection, history_ids)}
         org_ids = list({row['org_id'] for row in histories.values()})
         task_ids = list({row['task_id'] for row in histories.values()})
         organizations = current = meetings = {}
+
         if histories:
+            # Get the names of orgs mentioned in histories.
             cursor = await connection.execute(
                 'SELECT org_id, org_name FROM organizations WHERE org_id = ANY(%s::integer[])', (org_ids,),
             )
             organizations = {row['org_id']: row['org_name'] for row in await cursor.fetchall()}
+            # Get the most recent snapshot of each selected history to know if the selected chunk is old or current.
             cursor = await connection.execute(
                 """
                 SELECT task_id, max(task_history_id) AS task_history_id
@@ -157,6 +165,8 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
                 (task_ids,),
             )
             current = {row['task_id']: row['task_history_id'] for row in await cursor.fetchall()}
+
+        # Get meeting metadata.
         if meeting_ids:
             cursor = await connection.execute(
                 """
@@ -171,6 +181,7 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
             )
             meetings = {row['meeting_id']: row for row in await cursor.fetchall()}
 
+    # Render the chunks.
     passages = []
     rendered = {}
     for row in selected:
@@ -181,6 +192,7 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
             if parent_id not in meetings:
                 continue
             try:
+                # Get the text of the chunk with start and end indices.
                 text = await load_meeting_markdown(parent_id, transcript_directory, start, end)
             except (OSError, ValueError):
                 continue
@@ -212,10 +224,12 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
             task_id, org_id = history['task_id'], history['org_id']
             if task_id not in current or org_id not in organizations:
                 continue
+            # rendered are history rendering of the entire unchunked task history.
             if parent_id not in rendered:
                 rendered[parent_id] = render_task_snapshot(history)
             if end > len(rendered[parent_id]):
                 continue
+            # See if the history is old or current for the task.
             status = 'current' if current[task_id] == parent_id else 'historical'
             text = f'Snapshot status: {status}\n{rendered[parent_id][start:end]}'
             metadata = {
@@ -228,6 +242,7 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
                 'Snapshot recorded at': history['task_history_ts'].astimezone(caller_timezone).isoformat(),
                 'Assignee user IDs': history['assignees'],
                 'Task visibility': history['task_visibility'],
+                # Indetify the source of that history to be meeting-generated or manual.
                 'Produced by': 'meeting' if history['meeting_id'] is not None else 'manual edition',
                 'Source meeting ID': history['meeting_id'],
                 'Editor user ID': history['editor'],

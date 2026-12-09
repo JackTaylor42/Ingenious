@@ -19,17 +19,11 @@ def bind(monkeypatch, module, name, value):
 
 
 def state(user_id=7, request_id=41):
-    return dict(user_id=user_id, request_id=request_id,
-                human_message_id=str(request_id), producer_task=None)
+    return dict(user_id=user_id, request_id=request_id, producer_task=None)
 
 
-def built(agent, clients=()):
-    return agent, list(clients)
-
-
-def unpack_built(result):
-    agent, clients = result
-    return agent, clients
+def built(agent, client=None):
+    return agent, client
 
 
 def error_notice(status=None):
