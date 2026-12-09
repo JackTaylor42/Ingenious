@@ -35,7 +35,7 @@ struct ConnectZoomButton: View {
         isConnecting = true
         defer { isConnecting = false }
         // Cancelling the sign-in sheet throws; that's not a failure worth reporting.
-        guard let callback = try? await webAuthenticationSession.authenticate(using: url, callback: .customScheme("ingenious"), preferredBrowserSession: .shared, additionalHeaderFields: [:]) else { return }
+        guard let callback = try? await webAuthenticationSession.authenticate(using: url, callback: .customScheme("ingenious"), preferredBrowserSession: .ephemeral, additionalHeaderFields: [:]) else { return }
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let value = { (name: String) in items.first { $0.name == name }?.value }
         // A state that doesn't match means the result belongs to some other attempt.
