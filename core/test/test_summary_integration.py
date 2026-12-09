@@ -48,6 +48,7 @@ async def workflow(p, monkeypatch, tmp_path, candidate, messages, *, visibility=
     monkeypatch.setattr(main.app.state, 'pool', p.pool, raising=False)
     monkeypatch.setattr(main.app.state, 'search', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'runner', candidate, raising=False)
+    monkeypatch.setattr(main.app.state, 'summary_runner', candidate, raising=False)
     monkeypatch.setattr(main.app.state, 'chat_guards', {}, raising=False)
     monkeypatch.setattr(main.app.state, 'meeting_guards', {}, raising=False)
     async def call(route='meetings/summary', args=None, user=None):

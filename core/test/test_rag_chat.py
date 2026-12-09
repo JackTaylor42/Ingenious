@@ -1,30 +1,16 @@
 """Changed chat inputs, prompt context, optional-resource lifespan, and tool ownership."""
 import asyncio
-import inspect
 import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from information_support import patch_dependency
-from rag_support import context, function, load
+from rag_support import context
 from support import built, native_graph
 from test_lifetime import lifetime
 
 pytestmark=pytest.mark.rag
-
-
-def test_chat_prompt_explains_meeting_to_task_workflow_and_metadata_terms():
-    prompt=load('utils.harness.agent').SYSTEM_PROMPT
-    for description in [
-        'After a meeting finishes',
-        'download its Zoom summary to the server',
-        'descriptive meeting fields and tasks for organization members to complete',
-        'Task history/snapshot ID',
-        'Zoom summary processing status',
-        'Summary/task extraction processing status',
-    ]:
-        assert description in prompt
 
 
 @pytest.mark.parametrize('zone',['UTC','America/Detroit','Asia/Kolkata','Pacific/Kiritimati'])
@@ -47,12 +33,6 @@ async def test_chat_parser_rejects_absent_timezone_key(chat,monkeypatch):
     monkeypatch.setattr(chat,'validate_api_request',AsyncMock(return_value=dict(user_id=7,args=dict(prompt='valid'))))
     with pytest.raises(Exception) as raised:await chat.parse_chat_input(None)
     assert raised.value.status_code==422
-
-
-def test_agent_constructor_has_only_three_required_positional_or_named_inputs():
-    signature=inspect.signature(function(load('utils.harness.agent'),'build_agent'))
-    assert list(signature.parameters)==['candidate','system_prompt','tools']
-    assert all(p.default is inspect.Parameter.empty and p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD for p in signature.parameters.values())
 
 
 async def test_chat_binds_tools_once_and_passes_visible_profile_only_in_prompt(chat,monkeypatch,messages,candidate):

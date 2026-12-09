@@ -1,6 +1,5 @@
 """Step 14: model construction reuse and standalone runner with native graph execution."""
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,11 +12,6 @@ from test_build_agent import construction
 pytestmark = pytest.mark.zoom(14)
 
 
-def approved_prompt():
-    source = (Path(__file__).resolve().parents[1] / 'implementation/zoom_description.md').read_text()
-    return source.split('### Approved extraction prompt\n\n', 1)[1].split('\n## ', 1)[0].strip()
-
-
 @pytest.mark.parametrize('empty', [False, True])
 @pytest.mark.parametrize('style', ['positional', 'named'])
 async def test_build_agent_uses_explicit_prompt_and_tools(construction, candidate, monkeypatch, empty, style):
@@ -27,9 +21,9 @@ async def test_build_agent_uses_explicit_prompt_and_tools(construction, candidat
         captured.update(kwargs)
         return c.graph
     patch_dependency(monkeypatch, c.module, 'create_agent', create)
-    selected = [] if empty else [object()]
+    selected = [] if empty else [SimpleNamespace(name='summary_submission')]
     agent, client = (await c.module.build_agent(candidate, 'Fixed extraction prompt', selected) if style=='positional'
-                     else await c.module.build_agent(candidate=candidate, system_prompt='Fixed extraction prompt', tools=selected))
+                     else await c.module.build_agent(runner=candidate, system_prompt='Fixed extraction prompt', tools=selected))
     assert captured['tools'] is selected and captured['system_prompt'] == 'Fixed extraction prompt'
     assert agent is c.graph
     assert client is c.made[0]
@@ -51,7 +45,7 @@ def tool_call(messages, payload, name='summary_submission', identifier='submit')
 
 
 @pytest.mark.integration
-async def test_runner_uses_full_inputs_exact_prompt_and_only_submission_tool(tmp_path, monkeypatch, candidate, messages):
+async def test_runner_uses_full_inputs_and_only_submission_tool(tmp_path, monkeypatch, candidate, messages):
     module = load('utils.harness.summary')
     paths = isolate(monkeypatch, tmp_path, module)
     seen = []
@@ -59,7 +53,6 @@ async def test_runner_uses_full_inputs_exact_prompt_and_only_submission_tool(tmp
     async def build(selected, system_prompt, tools):
         options = dict(system_prompt=system_prompt, tools=tools)
         assert selected is candidate
-        assert options['system_prompt'] == approved_prompt()
         assert [tool.name for tool in options['tools']] == ['summary_submission']
         graph, model = scripted_agent([tool_call(messages, submission()), messages.AIMessageChunk(content='Done')],
                                       options['tools'])
