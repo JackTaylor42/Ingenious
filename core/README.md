@@ -8,8 +8,8 @@ Provision Python 3.12+ with the project dependencies in `core/.venv`, PostgreSQL
 | Path | Contents |
 | --- | --- |
 | `core/config.toml` | Shared database defaults, runtime paths, ports, timeouts, session lifetime, and search parameters. |
-| `core/config.local.toml` | Machine-specific overrides. Copy `core/config.local.example.toml` if you need to set `SERVER_IP`, change database connections, or point to your TLS files. |
-| `core/.secret.toml` | Local credentials. Copy `core/secret.example.toml`, restrict the file to the service user, and provide the runner credential and any Zoom credentials you use. |
+| `core/config.local.toml` | Machine-specific overrides. Copy `core/config.local.example.toml` to configure HTTPS, set `SERVER_IP`, or change database connections. |
+| `core/secret.toml` | Local credentials. Copy `core/secret.example.toml`, restrict the file to the service user, and provide the runner credential and any Zoom credentials you use. |
 | `core/runner.toml` and `core/toolbox.toml` | Model options, credential names, and per-tool call limits. |
 | `core/tls/`, `core/data/`, and `core/.rag/` | Local TLS files, application artifacts, and search model/index data. |
 
@@ -20,8 +20,8 @@ Only defaults and examples belong in Git. The local override file, secrets, and 
 From the repository root, copy the credentials example and fill in your own key:
 
 ```sh
-cp -n core/secret.example.toml core/.secret.toml
-chmod 600 core/.secret.toml
+cp -n core/secret.example.toml core/secret.toml
+chmod 600 core/secret.toml
 ./core/bin/create_db.sh
 ./core/bin/start.sh --local
 ```
@@ -41,7 +41,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ingenious.service
 ```
 
-Set `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` in `core/config.local.toml` if you use paths other than `tls/fullchain.pem` and `tls/privkey.pem`. The service account must be able to read both files and write to the configured runtime directories. HTTPS binds to `HTTPS_PORT` (443 by default). The service uses one worker for the in-process meeting and chat guards. Use `sudo systemctl status ingenious.service` to check startup and restart the service after changing TOML.
+For HTTPS, set `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` in `core/config.local.toml` to your existing certificate and private key files. The local HTTP launcher does not require TLS settings. The service account must be able to read both files and write to the configured runtime directories. HTTPS binds to `HTTPS_PORT` (443 by default). The service uses one worker for the in-process meeting and chat guards. Use `sudo systemctl status ingenious.service` to check startup and restart the service after changing TOML.
 
 ## Search setup
 
@@ -120,7 +120,7 @@ sudo systemctl stop ingenious.service
 
 ## Zoom configuration and Local Test
 
-Fill `ZOOM_CLIENT_ID` and `ZOOM_CLIENT_SECRET` in `core/.secret.toml` and set the public `SERVER_IP` in `core/config.local.toml` to enable Zoom OAuth. The backend constructs the callback from `SERVER_IP`, `HTTPS_PORT`, and `/oauth/zoom/callback`. Chat startup does not require Zoom settings.
+Fill `ZOOM_CLIENT_ID` and `ZOOM_CLIENT_SECRET` in `core/secret.toml` and set the public `SERVER_IP` in `core/config.local.toml` to enable Zoom OAuth. The backend constructs the callback from `SERVER_IP`, `HTTPS_PORT`, and `/oauth/zoom/callback`. Chat startup does not require Zoom settings.
 
 Use a Zoom user-managed General App with the confidential authorization-code flow and user-level `user:read:user` scope. For Local Test use development credentials. Register the same HTTPS redirect URL in Zoom's OAuth Redirect URL and allow list, use it in the iOS authorization request, and set `SERVER_IP` to the public address covered by the HTTPS certificate. The iOS app opens `ASWebAuthenticationSession`, generates/retains state, handles `ingenious://oauth/zoom/callback`, compares state, and sends the returned code to `/zoom/connect`. The backend forwards state without authenticating it. Do not display or copy codes/tokens into logs or support messages.
 

@@ -1,9 +1,9 @@
 # Copy to config.local.toml. Set the public IP if enabling Zoom OAuth.
 # SERVER_IP = "203.0.113.10"
 
-# Paths are relative to core/ unless absolute.
-TLS_CERTIFICATE = "./tls/fullchain.pem"
-TLS_PRIVATE_KEY = "./tls/privkey.pem"
+# Fill both paths for HTTPS. Paths are relative to core/ unless absolute.
+TLS_CERTIFICATE = ""
+TLS_PRIVATE_KEY = ""
 
 # Override these only when the default local PostgreSQL setup differs.
 # DATABASE_DSN = "host=localhost port=5432 dbname=ingenious user=ingenious"

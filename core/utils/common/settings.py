@@ -31,7 +31,7 @@ def load_settings():
 
 @cache
 def load_secrets():
-    return read_toml(CORE_DIRECTORY / '.secret.toml', optional=True)
+    return read_toml(CORE_DIRECTORY / 'secret.toml', optional=True)
 
 
 def setting(name):

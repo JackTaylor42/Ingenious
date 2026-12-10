@@ -14,20 +14,21 @@ def configuration(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, 'CORE_DIRECTORY', tmp_path)
     for reader in (settings.load_settings, settings.load_secrets):
         reader.cache_clear()
-    for name in ('DATABASE_DSN', 'TEST_DATABASE_DSN', 'TLS_CERTIFICATE', 'HTTPS_PORT', 'SERVER_IP',
+    for name in ('DATABASE_DSN', 'TEST_DATABASE_DSN', 'TLS_CERTIFICATE', 'TLS_PRIVATE_KEY', 'HTTPS_PORT', 'SERVER_IP',
                  'ZOOM_CLIENT_SECRET', 'ZOOM_REDIRECT_URL'):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / 'config.toml').write_text(
         'DATABASE_DSN = "dbname=application"\nTEST_DATABASE_DSN = "dbname=isolated_tests"\n'
-        'HTTPS_PORT = 443\nTLS_CERTIFICATE = "tls/fullchain.pem"\n', encoding='utf-8')
+        'HTTPS_PORT = 443\n', encoding='utf-8')
     yield tmp_path
     for reader in (settings.load_settings, settings.load_secrets):
         reader.cache_clear()
 
 
 def test_layers_paths_and_secrets(configuration, monkeypatch):
-    (configuration / 'config.local.toml').write_text('HTTPS_PORT = 8443\n', encoding='utf-8')
-    (configuration / '.secret.toml').write_text('ZOOM_CLIENT_SECRET = "fixture-value"\n', encoding='utf-8')
+    (configuration / 'config.local.toml').write_text(
+        'HTTPS_PORT = 8443\nTLS_CERTIFICATE = "tls/fullchain.pem"\n', encoding='utf-8')
+    (configuration / 'secret.toml').write_text('ZOOM_CLIENT_SECRET = "fixture-value"\n', encoding='utf-8')
     monkeypatch.chdir(configuration.parent)
     assert settings.path_setting('TLS_CERTIFICATE') == configuration / 'tls/fullchain.pem'
     assert settings.integer_setting('HTTPS_PORT') == 8443
@@ -82,3 +83,9 @@ def test_database_lifecycle_uses_configured_target(configuration, monkeypatch):
         assert args[-1].endswith(f'/db/{operation}.sql')
         assert 'fixture value' not in ' '.join(args)
         assert kwargs['env']['PGPASSWORD'] == 'fixture value'
+
+
+def test_tls_paths_require_local_configuration(configuration):
+    for name in ('TLS_CERTIFICATE', 'TLS_PRIVATE_KEY'):
+        assert name not in settings.read_toml(Path(__file__).resolve().parents[1] / 'config.toml')
+        assert settings.path_setting(name) is None
