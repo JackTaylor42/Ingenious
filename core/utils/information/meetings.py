@@ -1,12 +1,12 @@
 """Validate meeting access and read stored summary fields without refreshing saved names."""
 
 import json
-import os
 from asyncio import to_thread
 from pathlib import Path
 from datetime import date
 from fastapi import HTTPException
 from utils.common.guards import claim_meeting_guard
+from utils.common.settings import path_setting
 from utils.db.meetings import load_meeting_detail, load_meeting_row, set_meeting_visibility
 from utils.db.organizations import lock_organization
 from utils.information.members import validate_member, require_edit, can_view
@@ -92,12 +92,12 @@ def check_summary_people_format(people):
 async def load_meeting_summary(meeting_id):
     """Read independently validated fields from a saved summary artifact."""
     summary = dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'proposed_tasks'))
-    directory = os.environ.get('SUMMARY_DIRECTORY')
-    if not directory or not directory.strip():
+    directory = path_setting('SUMMARY_DIRECTORY')
+    if directory is None:
         return summary
     try:
         # Resolve relative settings against core/, independent of the launch directory.
-        path = Path(__file__).resolve().parents[2] / directory / f'{meeting_id}.json'
+        path = directory / f'{meeting_id}.json'
         # File access blocks, so only the filesystem read leaves the event loop.
         content = json.loads(await to_thread(path.read_text, encoding='utf-8'))
     except (OSError, ValueError):

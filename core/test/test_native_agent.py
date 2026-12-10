@@ -7,9 +7,9 @@ from support import native_graph
 pytestmark=pytest.mark.integration
 
 
-async def final(graph,messages):
+async def final(graph,messages,**kwargs):
     async with asyncio.timeout(2):
-        async with await graph.astream_events({'messages':messages},version='v3') as stream:
+        async with await graph.astream_events({'messages':messages},version='v3',**kwargs) as stream:
             text=[]
             async for message in stream.messages:
                 async for delta in message.text:text.append(delta)

@@ -15,7 +15,7 @@ Paths are relative to the repository root. Runtime Python files live under core/
 
 | File | Responsibility |
 | --- | --- |
-| core/db/create.sql | Create the named database, connect to it, and create all types, tables, constraints, indexes, and the development identity |
+| core/db/create.sql | Create the named database, connect to it, and create all types, tables, constraints, and indexes |
 | core/db/delete.sql | Drop the named application database from a maintenance connection; fail if connections remain |
 | core/utils/db/users.py | Account creation/login reads, existence checks, and deletion SQL |
 | core/utils/db/sessions.py | Session lookup/row lock by user_id, upsert, refresh, and deletion |
@@ -259,13 +259,13 @@ The implemented meeting/task APIs use the ownership and latest-snapshot rules be
 - Known limitation: delayed processing can skip newer meeting evidence when an earlier meeting's snapshot was created after that newer meeting occurred. Snapshot ID order and this creation-time cutoff are the agreed rules.
 - Current organization membership and role determine authorization. Historical assignment IDs do not grant access; departure, demotion, or visibility changes preserve earlier snapshots.
 
-## Database setup and development identity
+## Database setup and first organization
 
 PostgreSQL 18 and psql are user-provisioned. A running instance and a login role such as ingenious with CREATEDB permission are prerequisites. The user supplies DATABASE_DSN with host, port, application dbname, user, and authentication; TEST_DATABASE_DSN identifies a separate initialized test database and is never replaced by the application DSN.
 
-Both database shell scripts first source core/bin/source.sh. Both use Bash to extract host, port, dbname, and user from the space-separated keyword-format DATABASE_DSN and pass explicit host, port, username, and database-name flags to psql. Their initial connection uses dbname=postgres. Extracted values must be unquoted and contain no spaces; an optional password setting is passed through PGPASSWORD, otherwise authentication comes from the environment. Neither invokes Python. Creation has no custom target blacklist; deletion retains the rejection of postgres, template0, and template1 as targets. Both execute the existing SQL through psql with ON_ERROR_STOP set by the SQL file, suppress raw output, and report fixed success/failure text without connection values or raw exceptions.
+Both database shell scripts activate the backend environment, then use the shared TOML configuration reader and invoke psql. The setup helper extracts the database name and connection parameters from DATABASE_DSN and connects to the postgres maintenance database. Maintenance and template databases are rejected as application targets. Passwords from legacy DSNs are supplied to libpq through its environment, and the scripts report fixed success or failure messages.
 
-CREATE DATABASE runs outside a transaction. After connecting to the new database, create.sql creates the schema and development identity in one transaction. The seed defers only organizations_leader_membership, inserts user_name admin, first_name ingenious, last_name admin, organization ingenious, and the user's Executive membership and leadership. Generated IDs link those records; a fresh database gives the dev user ID 1. The seed stores the precomputed scrypt hash required for admin login. Additional users are created through POST /users/create; duplicate normalized usernames return 409 without changing the existing account.
+CREATE DATABASE runs outside a transaction. After connecting to the new database, create.sql creates the schema in one transaction. Register accounts through POST /users/create, then create the first organization through POST /organizations/register. Registration creates the organization, its two built-in roles, and the creator’s President membership together.
 
 Creation fails if the database already exists. Schema failure may leave the newly created database without the rolled-back schema; there is no automatic destructive cleanup. delete.sql drops the entire named database after backend connections close and does not terminate sessions automatically. Server startup never executes setup SQL. Changes to create.sql apply to fresh creation; existing databases are not automatically altered. User commands are documented in [core/README.md](../README.md).
 

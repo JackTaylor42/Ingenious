@@ -284,6 +284,8 @@ async def test_cancellation_does_not_publish_ready_or_leave_partial_transaction(
 
 async def test_core_relative_directories_are_independent_of_working_directory(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
+    from utils.common import settings
+    monkeypatch.setattr(settings, 'CORE_DIRECTORY', endpoint.paths.core)
     monkeypatch.setenv('TRANSCRIPT_DIRECTORY', 'data/transcript')
     monkeypatch.setenv('SUMMARY_DIRECTORY', 'data/summary')
     monkeypatch.chdir(tmp_path)
@@ -292,13 +294,9 @@ async def test_core_relative_directories_are_independent_of_working_directory(tm
     assert not (tmp_path / 'data/summary/31.json').exists()
 
 
-@pytest.mark.parametrize('mode', ['unset', 'blank'])
-async def test_missing_final_directory_configuration_is_summary_error(mode, tmp_path, monkeypatch):
+async def test_missing_final_directory_configuration_is_summary_error(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    if mode == 'unset':
-        monkeypatch.delenv('SUMMARY_DIRECTORY', raising=False)
-    else:
-        monkeypatch.setenv('SUMMARY_DIRECTORY', '')
+    monkeypatch.setenv('SUMMARY_DIRECTORY', '')
     await endpoint.failure()
     assert endpoint.statuses() == []
     assert not endpoint.named('run_summary_agent')
@@ -319,13 +317,10 @@ async def test_ready_update_affecting_no_meeting_is_not_success(tmp_path, monkey
     assert endpoint.statuses() == ['ready', 'error'] and 'rollback' in endpoint.db.events
 
 
-@pytest.mark.parametrize('directory', [None, '  '])
+@pytest.mark.parametrize('directory', ['', '  '])
 async def test_missing_source_configuration_stops_before_model_or_status_changes(directory, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    if directory is None:
-        monkeypatch.delenv('TRANSCRIPT_DIRECTORY')
-    else:
-        monkeypatch.setenv('TRANSCRIPT_DIRECTORY', directory)
+    monkeypatch.setenv('TRANSCRIPT_DIRECTORY', directory)
     assert (await endpoint.invoke())[0] == 500
     assert not endpoint.named('run_summary_agent') and not endpoint.statuses()
     assert not endpoint.statuses('set_zoom_transcript_status')

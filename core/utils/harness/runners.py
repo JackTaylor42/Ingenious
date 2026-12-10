@@ -1,44 +1,49 @@
-"""Load the single configured chat model with request-specific reasoning effort."""
+"""Build chat models from configuration and environment variables."""
 
-import os
 from pathlib import Path
 import tomllib
+from typing import Literal
+
+from langchain.chat_models import init_chat_model
+from utils.common.settings import secret
 
 
 RUNNER_CONFIG = Path(__file__).resolve().parents[2] / 'runner.toml'
 
 
-def load_runner(path=RUNNER_CONFIG, *, reasoning_effort='low'):
-    """Resolve the configured model and its API key for the selected reasoning effort."""
-    if reasoning_effort not in ('low', 'high'):
-        raise ValueError('reasoning_effort must be low or high.')
+def load_runner(path=RUNNER_CONFIG, *, profile: Literal['chat', 'summary'] = 'chat'):
+    """Create one model for the selected application profile."""
+    if profile not in ('chat', 'summary'):
+        raise ValueError('Runner profile must be chat or summary.')
     with Path(path).open('rb') as source:
         configuration = tomllib.load(source)
-    if configuration.keys() != {'runner'} or not isinstance(configuration['runner'], dict):
+    runner = configuration.get('runner')
+    if configuration.keys() != {'runner'} or not isinstance(runner, dict):
         raise ValueError('A single runner table is required.')
+    if runner.keys() - {'model_provider', 'model', 'options', 'env', 'chat', 'summary'}:
+        raise ValueError('Unknown runner field. Put model options in the options or profile table.')
 
-    runner = configuration['runner']
-    fields = {'model_provider', 'model', 'base_url', 'use_responses_api',
-              'max_tokens', 'max_retries', 'api_key_env'}
-    if runner.keys() != fields:
-        raise ValueError('Runner fields do not match the model constructor contract.')
-    if any(not isinstance(runner[name], str) or not runner[name].strip()
-           for name in ('model_provider', 'model', 'base_url', 'api_key_env')):
-        raise ValueError('Runner names and URL must be nonblank strings.')
-    if (type(runner['use_responses_api']) is not bool or
-            type(runner['max_tokens']) is not int or runner['max_tokens'] < 1 or
-            type(runner['max_retries']) is not int or runner['max_retries'] < 0):
-        raise ValueError('Runner options are invalid.')
+    provider = runner.get('model_provider')
+    model = runner.get('model')
+    if any(not isinstance(value, str) or not value.strip() for value in (provider, model)):
+        raise ValueError('Runner model_provider and model must be nonblank strings.')
 
-    key = os.environ.get(runner['api_key_env'])
-    if not key or not key.strip():
-        raise ValueError('Runner API key is not configured.')
-    return dict(runner, api_key=key, reasoning_effort=reasoning_effort)
+    common, overrides, env = (runner.get(name, {}) for name in ('options', profile, 'env'))
+    if any(not isinstance(table, dict) for table in (common, overrides, env)):
+        raise ValueError('Runner options, profile, and env must be TOML tables.')
 
+    options = common | overrides
+    if {'model', 'model_provider'} & (options.keys() | env.keys()):
+        raise ValueError('Set model and model_provider directly in the runner table.')
+    if options.keys() & env.keys():
+        raise ValueError('Environment-backed options must be supplied only through runner.env.')
 
-# The weighted order_runners function is inactive with one configured model.
-# def order_runners(runners):
-#     """Return a fresh weighted ordering without changing the configured runner entries."""
-#     return sorted(runners, key=lambda runner: (
-#         runner['model_provider'] != 'openai' or runner['model'] != 'deepseek-flash',
-#         -math.log(1 - random()) / max(runner['weight'], 1e-9)))
+    for option, variable in env.items():
+        if not isinstance(variable, str) or not variable.strip():
+            raise ValueError(f'Runner environment variable name for {option} is invalid.')
+        value = secret(variable)
+        if not value or not value.strip():
+            raise ValueError(f'Runner environment variable {variable} is not configured.')
+        options[option] = value
+
+    return init_chat_model(model=model, model_provider=provider, **options)

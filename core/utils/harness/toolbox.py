@@ -1,129 +1,48 @@
-"""Assemble native chat tools and bind authenticated search context."""
+"""Discover the native tools defined in the backend chat toolbox."""
 
-import logging
-import math
-from typing import Annotated
-import httpx
-from pydantic import Strict
-from starlette.exceptions import HTTPException
-from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
-from langchain_core.tools import tool
-from utils.common.verify import validate_id
-from utils.db.members import list_organization_members
-from utils.db.organizations import list_user_organizations
-from utils.information.meetings import load_meeting_markdown, validate_read_meeting
-from utils.information.members import validate_member
-from utils.information.tasks import read_task_history
-from utils.search.retrieval import search_chunks
+from functools import cache
+from importlib import import_module
+from pathlib import Path
+from pkgutil import iter_modules
+import tomllib
 
-logger = logging.getLogger(__name__)
+from langchain_core.tools import BaseTool
+import toolbox
 
 
-def build_tools(state):
-    """Assemble request-bound tools using the authenticated caller's context."""
-    user_id, pool, search, timezone = (state[key] for key in ('user_id', 'pool', 'search', 'timezone'))
+TOOLBOX_CONFIG = Path(__file__).resolve().parents[2] / 'toolbox.toml'
 
-    @tool
-    async def search_information(query: str, org_id: int | None = None,
-                                 creation_start_date: str | None = None, creation_end_date: str | None = None,
-                                 due_start_date: str | None = None, due_end_date: str | None = None,
-                                 assignee_ids: list[int] | None = None) -> list | str:
-        """Search accessible query-related passages with optional organization, date, and assignment filters."""
-        passages = await search_chunks(
-            pool, search, user_id, query, caller_timezone=timezone, org_id=org_id,
-            creation_start_date=creation_start_date, creation_end_date=creation_end_date,
-            due_start_date=due_start_date, due_end_date=due_end_date, assignee_ids=assignee_ids,
-        )
-        # LangChain treats an empty list as content blocks, which some providers reject in tool messages.
-        return passages or '[]'
 
-    @tool
-    async def get_task_history(task_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Inspect a task's complete history."""
-        try:
-            validate_id(task_id, 'task_id')
-            async with pool.connection() as connection:
-                result = await read_task_history(connection, user_id, task_id)
-        except HTTPException:
-            return ToolMessage(content='Task history is unavailable.', status='error',
-                               name='get_task_history', tool_call_id=runtime.tool_call_id)
-        person_labels = (('user_id', 'User ID'), ('user_name', 'Username'),
-                         ('first_name', 'First name'), ('last_name', 'Last name'))
-        history = []
-        for row in result['history']:
-            editor = row['editor']
-            snapshot = {
-                'Task history/snapshot ID': row['task_history_id'],
-                'Snapshot recorded at': row['task_history_ts'].astimezone(timezone).isoformat(),
-                'Task name': row['task_name'],
-                'Task visibility': row['task_visibility'],
-                'Task completion status': row['status'],
-                'Overview': row['overview'],
-                'Task due date': row['due_date'].isoformat() if row['due_date'] is not None else None,
-                'To-dos': row['to_dos'],
-                'Snapshot status': row['snapshot_status'],
-                'Produced by': 'meeting' if editor is None else 'manual edition',
-                'Editor user ID': editor['user_id'] if editor is not None else None,
-                'Editor': {label: editor[field] for field, label in person_labels} if editor is not None else None,
-                'Assignee user IDs': [person['user_id'] for person in row['assignees']],
-                'Assignees': [{label: person[field] for field, label in person_labels} for person in row['assignees']],
-            }
-            if 'meeting_id' in row:
-                snapshot['Source meeting ID'] = row['meeting_id']
-                snapshot['Source meeting title'] = row['meeting_title']
-            elif editor is not None:
-                snapshot['Source meeting ID'] = None
-            history.append(snapshot)
-        return {'Task ID': result['task_id'], 'Task name': result['task_name'],
-                'Organization ID': result['org_id'], 'Organization name': result['org_name'], 'Task history': history}
+@cache
+def load_tool_call_limits(path=TOOLBOX_CONFIG) -> dict[str, int]:
+    """Load the per-run limit for each configured tool."""
+    with Path(path).open('rb') as source:
+        config = tomllib.load(source)
+    limits = config.get('call_limits')
+    if config.keys() != {'call_limits'} or not isinstance(limits, dict):
+        raise ValueError('Toolbox configuration requires a call_limits table.')
+    for name, limit in limits.items():
+        if not name.strip() or type(limit) is not int or limit < 1:
+            raise ValueError(f'Tool call limit for {name!r} must be a positive integer.')
+    return limits
 
-    @tool
-    async def get_meeting_summary(meeting_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Read identifiers and complete Markdown for an accessible meeting."""
-        try:
-            validate_id(meeting_id, 'meeting_id')
-            async with pool.connection() as connection:
-                meeting, _ = await validate_read_meeting(connection, user_id, meeting_id)
-            if meeting['transcript_status'] != 'ready':
-                raise HTTPException(422, detail='Meeting transcript is not ready.')
-            try:
-                markdown = await load_meeting_markdown(meeting_id, search.get('transcript_directory'))
-            except (OSError, ValueError):
-                raise HTTPException(422, detail='Meeting summary could not be read.') from None
-        except HTTPException:
-            return ToolMessage(content='Meeting summary is unavailable.', status='error',
-                               name='get_meeting_summary', tool_call_id=runtime.tool_call_id)
-        return {'Meeting ID': meeting_id, 'Organization ID': meeting['org_id'], 'Zoom summary Markdown': markdown}
 
-    @tool
-    async def get_my_organizations(runtime: ToolRuntime) -> list | ToolMessage:
-        """Read organization IDs and names the caller is in."""
-        try:
-            async with pool.connection() as connection:
-                rows = await list_user_organizations(connection, user_id)
-        except HTTPException:
-            return ToolMessage(content='Organizations are unavailable.', status='error',
-                               name='get_my_organizations', tool_call_id=runtime.tool_call_id)
-        return [{'Organization ID': row['org_id'], 'Organization name': row['org_name']} for row in rows]
-
-    @tool
-    async def get_organization_roster(org_id: Annotated[int, Strict()], runtime: ToolRuntime) -> dict | ToolMessage:
-        """Read all people in an organization the caller belongs to."""
-        try:
-            validate_id(org_id, 'org_id')
-            async with pool.connection() as connection:
-                await validate_member(connection, org_id, user_id)
-                members = await list_organization_members(connection, org_id)
-        except HTTPException:
-            return ToolMessage(content='Organization roster is unavailable.', status='error',
-                               name='get_organization_roster', tool_call_id=runtime.tool_call_id)
-        return {'Organization ID': org_id, 'Members': [
-            {'User ID': member['user_id'], 'Username': member['user_name'],
-             'First name': member['first_name'], 'Last name': member['last_name'],
-             'Role ID': member['role_id'], 'Role name': member['role_name']}
-            for member in members
-        ]}
-
-    return [search_information, get_task_history, get_meeting_summary,
-            get_my_organizations, get_organization_roster]
+@cache
+def build_tools() -> tuple[BaseTool, ...]:
+    """Load public chat tool modules once and reject duplicate tool names."""
+    tools = {}
+    modules = iter_modules(toolbox.__path__, f'{toolbox.__name__}.')
+    for entry in sorted(modules, key=lambda module: module.name):
+        if entry.ispkg or entry.name.rsplit('.', 1)[1].startswith('_'):
+            continue
+        module = import_module(entry.name)
+        for candidate in vars(module).values():
+            if not isinstance(candidate, BaseTool):
+                continue
+            implementation = getattr(candidate, 'coroutine', None) or getattr(candidate, 'func', None)
+            if getattr(implementation, '__module__', None) != module.__name__:
+                continue
+            if candidate.name in tools:
+                raise ValueError(f'Duplicate chat tool name: {candidate.name}.')
+            tools[candidate.name] = candidate
+    return tuple(tools.values())

@@ -27,9 +27,9 @@ Native database tests use only an explicitly supplied dedicated `TEST_DATABASE_D
 
 Use a running PostgreSQL 18 instance and an existing dedicated test database, separate from the application database. The user provisions this database and an account allowed to create schemas in it. The shared `core/.venv` must already contain the project dependencies.
 
-Set `TEST_DATABASE_DSN` in the local, ignored `core/.env` with the test database's connection information. `DATABASE_DSN` is the application setting and is never a test fallback. The lifecycle scripts `core/bin/create_db.sh` and `delete_db.sh` act on `DATABASE_DSN`; they do not automatically create or reset the test database.
+Use the `TEST_DATABASE_DSN` default in `core/config.toml` or override it in the ignored `core/config.local.toml` with the test database's connection information. `DATABASE_DSN` is the application setting and is never a test fallback. The lifecycle scripts `core/bin/create_db.sh` and `delete_db.sh` act on `DATABASE_DSN`; they do not automatically create or reset the test database.
 
-From the repository root, source `core/bin/source.sh` to activate the shared interpreter and export the environment. This loads settings for execution; do not display the credential file, dump connection values, or enable shell tracing. Pytest itself does not read `.env`.
+From the repository root, source `core/bin/source.sh` to activate the shared interpreter. The database test runner reads the TOML configuration. Source an explicit legacy environment file only during migration. Do not display credentials, dump connection values, or enable shell tracing.
 
 The following wrapper is the fresh-schema workflow used for database verification:
 

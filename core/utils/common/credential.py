@@ -7,6 +7,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, Request
+from utils.common.settings import integer_setting
 from utils.common.verify import parse_request_envelope
 from utils.db.sessions import load_session, refresh_session, delete_session
 
@@ -54,7 +55,7 @@ async def validate_session(pool, user_id, ticket):
                 explanation = 'Session has expired.'
             # Refresh.
             else:
-                await refresh_session(connection, user_id, authentication_time + timedelta(hours=1))
+                await refresh_session(connection, user_id, authentication_time + timedelta(seconds=integer_setting('SESSION_TTL_SECONDS')))
     if explanation is not None:
         raise HTTPException(401, detail=explanation)
 

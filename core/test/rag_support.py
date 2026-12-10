@@ -117,12 +117,12 @@ def prepared(text='passage', start=0):
     return dict(start_index=start, end_index=start+len(text), text=text, embedding=vector())
 
 
-def tools(state):
-    selected = function(load('tools'), 'build_tools')(state)
+def tools():
+    selected = function(load('tools'), 'build_tools')()
     return {item.name: item for item in selected}
 
 
-async def invoke(tool, arguments, identifier='lookup'):
+async def invoke(tool, arguments, identifier='lookup', *, run_context=None):
     from langgraph.graph import END, START, StateGraph, MessagesState
     from langgraph.prebuilt import ToolNode
     from langchain_core.messages import AIMessage
@@ -134,5 +134,6 @@ async def invoke(tool, arguments, identifier='lookup'):
     message = AIMessage(content='', tool_calls=[
         dict(name=tool.name, args=arguments, id=identifier, type='tool_call'),
     ])
-    result = await graph.compile().ainvoke({'messages': [message]})
+    result = await graph.compile().ainvoke({'messages': [message]},
+                                           context=context() if run_context is None else run_context)
     return result['messages'][-1]

@@ -18,7 +18,7 @@ def content(message):
 
 
 def test_tool_schemas_expose_filters_but_never_actor_or_timezone():
-    selected=tools(context())
+    selected=tools()
     names={'search_information','get_task_history','get_meeting_summary','get_my_organizations','get_organization_roster'}
     assert names==set(selected)
     for name in names:
@@ -30,16 +30,16 @@ def test_tool_schemas_expose_filters_but_never_actor_or_timezone():
 
 
 async def test_organization_discovery_returns_only_bound_users_ids_and_names(monkeypatch):
-    module=load('tools');spy=AsyncMock(return_value=[dict(org_id=11,org_name='One',position='Leader')])
+    module=load('toolbox.organizations');spy=AsyncMock(return_value=[dict(org_id=11,org_name='One',position='Leader')])
     patch_dependency(monkeypatch,module,'list_user_organizations',spy)
-    state=context();result=await invoke(tools(state)['get_my_organizations'],{})
+    state=context();result=await invoke(tools()['get_my_organizations'],{}, run_context=state)
     assert content(result)==[{'Organization ID':11,'Organization name':'One'}]
     assert spy.await_args.args[1]==7
 
 
 @pytest.mark.parametrize('allowed',[True,False])
 async def test_roster_checks_membership_before_reading_and_returns_native_error(monkeypatch,allowed):
-    module=load('tools');events=[]
+    module=load('toolbox.organizations');events=[]
     async def membership(connection,org_id,user_id):
         events.append(('access',org_id,user_id))
         if not allowed:raise HTTPException(422,'private diagnostic that must not reach model')
@@ -47,7 +47,7 @@ async def test_roster_checks_membership_before_reading_and_returns_native_error(
     async def roster(connection,org_id):events.append(('roster',org_id));return [person(8)|dict(role_id=2,role_name='guest')]
     patch_dependency(monkeypatch,module,'validate_member',membership)
     patch_dependency(monkeypatch,module,'list_organization_members',roster)
-    result=await invoke(tools(context())['get_organization_roster'],{'org_id':11})
+    result=await invoke(tools()['get_organization_roster'],{'org_id':11})
     assert events[0]==('access',11,7)
     if allowed:
         assert result.status=='success' and events[1]==('roster',11)
@@ -60,10 +60,10 @@ async def test_roster_checks_membership_before_reading_and_returns_native_error(
 @pytest.mark.parametrize('role_id,role_name',[(1,'chair'),(7,'reviewer'),(2,'guest')])
 async def test_roster_returns_member_identity_and_role_without_changing_query_rows(monkeypatch,role_id,role_name):
     from copy import deepcopy
-    module=load('tools');rows=[person(8)|dict(role_id=role_id,role_name=role_name)];before=deepcopy(rows)
+    module=load('toolbox.organizations');rows=[person(8)|dict(role_id=role_id,role_name=role_name)];before=deepcopy(rows)
     patch_dependency(monkeypatch,module,'validate_member',AsyncMock(return_value=1))
     patch_dependency(monkeypatch,module,'list_organization_members',AsyncMock(return_value=rows))
-    result=content(await invoke(tools(context())['get_organization_roster'],{'org_id':11}))
+    result=content(await invoke(tools()['get_organization_roster'],{'org_id':11}))
     assert result=={'Organization ID':11,'Members':[{'User ID':8,'Username':'user8',
                    'First name':'first','Last name':'last8','Role ID':role_id,'Role name':role_name}]}
     assert rows==before
@@ -75,48 +75,48 @@ async def test_roster_returns_member_identity_and_role_without_changing_query_ro
     ('get_organization_roster','validate_member',{'org_id':11}),
 ])
 async def test_denied_lookup_is_native_tool_failure_not_raised_http(monkeypatch,name,dependency,args):
-    module=load('tools')
+    module=load(tools()[name].coroutine.__module__)
     patch_dependency(monkeypatch,module,dependency,AsyncMock(side_effect=HTTPException(422,'unsafe detail')))
-    result=await invoke(tools(context())[name],args,'denied')
+    result=await invoke(tools()[name],args,'denied')
     assert result.status=='error' and result.tool_call_id=='denied'
     assert 'unsafe detail' not in result.content and result.content.strip()
 
 
 async def test_full_meeting_tool_returns_only_ids_and_markdown(monkeypatch):
-    module=load('tools');access=AsyncMock(return_value=(dict(meeting_id=31,org_id=11,transcript_status='ready'),2))
+    module=load('toolbox.meetings');access=AsyncMock(return_value=(dict(meeting_id=31,org_id=11,transcript_status='ready'),2))
     read=AsyncMock(return_value='## Decisions\nFull 世界 summary')
     patch_dependency(monkeypatch,module,'validate_read_meeting',access)
     patch_dependency(monkeypatch,module,'load_meeting_markdown',read)
-    result=await invoke(tools(context())['get_meeting_summary'],{'meeting_id':31})
+    result=await invoke(tools()['get_meeting_summary'],{'meeting_id':31})
     assert content(result)=={'Meeting ID':31,'Organization ID':11,'Zoom summary Markdown':'## Decisions\nFull 世界 summary'}
     assert access.await_args.args[1:]==(7,31) and read.await_count==1
 
 
 async def test_full_meeting_not_ready_never_reads_file(monkeypatch):
-    module=load('tools');read=AsyncMock()
+    module=load('toolbox.meetings');read=AsyncMock()
     patch_dependency(monkeypatch,module,'validate_read_meeting',AsyncMock(return_value=(dict(meeting_id=31,org_id=11,transcript_status='pending'),2)))
     patch_dependency(monkeypatch,module,'load_meeting_markdown',read)
-    result=await invoke(tools(context())['get_meeting_summary'],{'meeting_id':31})
+    result=await invoke(tools()['get_meeting_summary'],{'meeting_id':31})
     assert result.status=='error';read.assert_not_called()
 
 
 @pytest.mark.parametrize('error',[FileNotFoundError('unsafe path'),UnicodeError('unsafe content'),ValueError('short source')])
 async def test_full_meeting_source_failure_is_controlled(monkeypatch,error):
-    module=load('tools')
+    module=load('toolbox.meetings')
     patch_dependency(monkeypatch,module,'validate_read_meeting',AsyncMock(return_value=(dict(meeting_id=31,org_id=11,transcript_status='ready'),2)))
     patch_dependency(monkeypatch,module,'load_meeting_markdown',AsyncMock(side_effect=error))
-    result=await invoke(tools(context())['get_meeting_summary'],{'meeting_id':31},'missing-source')
+    result=await invoke(tools()['get_meeting_summary'],{'meeting_id':31},'missing-source')
     assert result.status=='error' and result.tool_call_id=='missing-source'
     assert str(error) not in result.content
 
 
 async def test_search_tool_forwards_filters_with_bound_identity_and_timezone(monkeypatch):
-    module=load('tools');search=AsyncMock(return_value=[])
+    module=load('toolbox.search');search=AsyncMock(return_value=[])
     patch_dependency(monkeypatch,module,'search_chunks',search)
     state=context()
     args=dict(query='my work',org_id=11,creation_start_date='2026-01-01',creation_end_date='2026-02-01',
               due_start_date='2026-03-01',due_end_date='2026-04-01',assignee_ids=[7,8])
-    result=await invoke(tools(state)['search_information'],args)
+    result=await invoke(tools()['search_information'],args, run_context=state)
     assert content(result)==[] and result.status=='success'
     assert result.content=='[]'
     call=search.await_args
@@ -127,27 +127,27 @@ async def test_search_tool_forwards_filters_with_bound_identity_and_timezone(mon
 
 
 async def test_organization_discovery_expected_error_is_native_failure(monkeypatch):
-    module=load('tools')
+    module=load('toolbox.organizations')
     patch_dependency(monkeypatch,module,'list_user_organizations',AsyncMock(side_effect=HTTPException(422,'unsafe detail')))
-    result=await invoke(tools(context())['get_my_organizations'],{},'organizations')
+    result=await invoke(tools()['get_my_organizations'],{},'organizations')
     assert result.status=='error' and result.tool_call_id=='organizations' and 'unsafe detail' not in result.content
 
 
 async def test_unexpected_nonsearch_tool_error_is_left_to_chat_error_path(monkeypatch):
-    module=load('tools');error=RuntimeError('synthetic unexpected execution failure')
+    module=load('toolbox.tasks');error=RuntimeError('synthetic unexpected execution failure')
     patch_dependency(monkeypatch,module,'read_task_history',AsyncMock(side_effect=error))
     with pytest.raises(RuntimeError) as caught:
-        await invoke(tools(context())['get_task_history'],{'task_id':21})
+        await invoke(tools()['get_task_history'],{'task_id':21})
     assert caught.value is error
 
 
 async def test_task_history_metadata_uses_caller_timezone_without_changing_due_date(monkeypatch):
-    module=load('tools');timestamp=datetime(2026,1,1,2,tzinfo=UTC)
+    module=load('toolbox.tasks');timestamp=datetime(2026,1,1,2,tzinfo=UTC)
     row={key:value for key,value in snapshot(task_history_ts=timestamp,snapshot_status='current',
         editor=person(7),assignees=[person(7),person(8)]).items() if key not in ('task_id','org_id','meeting_id')}
     patch_dependency(monkeypatch,module,'read_task_history',AsyncMock(return_value=dict(
         task_id=21,task_name='Task',org_id=11,org_name='One',history=[row])))
-    result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
+    result=content(await invoke(tools()['get_task_history'],{'task_id':21}))
     stamp=datetime.fromisoformat(result['Task history'][0]['Snapshot recorded at'])
     assert stamp.date().isoformat()=='2025-12-31' and stamp.utcoffset().total_seconds()==-18000
     assert result['Task history'][0]['Task due date']=='2026-11-20'
@@ -155,13 +155,13 @@ async def test_task_history_metadata_uses_caller_timezone_without_changing_due_d
 
 @pytest.mark.integration
 async def test_native_graph_continues_after_denied_tool_and_preserves_failed_message(monkeypatch,messages):
-    module=load('tools')
+    module=load('toolbox.organizations')
     patch_dependency(monkeypatch,module,'validate_member',AsyncMock(side_effect=HTTPException(422,'unavailable')))
-    selected=tools(context())['get_organization_roster']
+    selected=tools()['get_organization_roster']
     call=messages.AIMessageChunk(content='',tool_calls=[dict(name=selected.name,args={'org_id':99},id='call',type='tool_call')])
     graph,model=native_graph([[call],[messages.AIMessageChunk(content='I could not access that roster.')]], [selected])
     from test_native_agent import final
-    _,history=await final(graph,[messages.HumanMessage(content='Find the roster')])
+    _,history=await final(graph,[messages.HumanMessage(content='Find the roster')], context=context())
     failed=[item for item in history if isinstance(item,messages.ToolMessage)]
     assert len(failed)==1 and failed[0].status=='error' and failed[0].tool_call_id=='call'
     assert history[-1].text=='I could not access that roster.' and model.calls==2
@@ -214,7 +214,7 @@ async def test_reusable_history_reader_reuses_query_and_filters_linked_meetings(
 @pytest.mark.parametrize('source',['manual','visible-meeting','hidden-meeting'])
 async def test_full_history_uses_readable_labels_and_preserves_people_and_source_visibility(monkeypatch,source):
     from copy import deepcopy
-    module=load('tools')
+    module=load('toolbox.tasks')
     deleted=dict(user_id=99,user_name=None,first_name=None,last_name=None)
     row=dict(task_history_id=105,task_history_ts=datetime(2026,1,1,2,tzinfo=UTC),
              task_name='Historical task name',task_visibility='executives',status='complete',
@@ -225,7 +225,7 @@ async def test_full_history_uses_readable_labels_and_preserves_people_and_source
     data=dict(task_id=21,task_name='Current task name',org_id=11,org_name='One',history=[row])
     before=deepcopy(data)
     query=AsyncMock(return_value=data);patch_dependency(monkeypatch,module,'read_task_history',query)
-    result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
+    result=content(await invoke(tools()['get_task_history'],{'task_id':21}))
     assert set(result)=={'Task ID','Task name','Organization ID','Organization name','Task history'}
     assert result['Task ID']==21 and result['Task name']=='Current task name'
     assert result['Organization ID']==11 and result['Organization name']=='One'
@@ -246,8 +246,24 @@ async def test_full_history_uses_readable_labels_and_preserves_people_and_source
 
 
 async def test_full_history_empty_result_preserves_readable_top_level_fields(monkeypatch):
-    module=load('tools')
+    module=load('toolbox.tasks')
     patch_dependency(monkeypatch,module,'read_task_history',AsyncMock(return_value=dict(
         task_id=21,task_name='Task',org_id=11,org_name='One',history=[])))
-    result=content(await invoke(tools(context())['get_task_history'],{'task_id':21}))
+    result=content(await invoke(tools()['get_task_history'],{'task_id':21}))
     assert result=={'Task ID':21,'Task name':'Task','Organization ID':11,'Organization name':'One','Task history':[]}
+
+
+async def test_cached_tool_keeps_concurrent_caller_context_separate(monkeypatch):
+    import asyncio
+
+    async def organizations(connection, user_id):
+        return [dict(org_id=user_id, org_name=f'Organization {user_id}')]
+
+    monkeypatch.setattr(load('toolbox.organizations'), 'list_user_organizations', organizations)
+    tool = tools()['get_my_organizations']
+    alice, bob = await asyncio.gather(
+        invoke(tool, {}, run_context=context(user_id=12)),
+        invoke(tool, {}, run_context=context(user_id=23)),
+    )
+    assert content(alice) == [{'Organization ID': 12, 'Organization name': 'Organization 12'}]
+    assert content(bob) == [{'Organization ID': 23, 'Organization name': 'Organization 23'}]

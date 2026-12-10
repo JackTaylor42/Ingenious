@@ -358,8 +358,8 @@ async def test_chat_sse_uses_updated_organization_roster(org_api, postgres, app,
     assert await api.assign(org, guest, reviewer) == (204, None)
 
     async def run_model(runner, history, queue, state, pool):
-        roster = next(tool for tool in build_tools(state) if tool.name == 'get_organization_roster')
-        result = await invoke(roster, {'org_id': org})
+        roster = next(tool for tool in build_tools() if tool.name == 'get_organization_roster')
+        result = await invoke(roster, {'org_id': org}, run_context=state)
         members = json.loads(result.content)['Members']
         member = next(item for item in members if item['User ID'] == guest)
         assert member['Role ID'] == reviewer

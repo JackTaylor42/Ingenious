@@ -1,15 +1,14 @@
 """Handle iOS OAuth redirects, Zoom connections, and meeting retrieval."""
 
 import logging
-import os
 import uuid
-from pathlib import Path
 from urllib.parse import urlencode
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
+from utils.common.settings import path_setting
 from utils.information.members import parse_visibility, require_edit, validate_member, validate_visibility
 from utils.information.meetings import validate_meeting_access
 from utils.common.guards import claim_meeting_guard, shield_operation
@@ -212,11 +211,9 @@ async def handle_zoom_meeting_transcript(request: Request):
             content = summary.get('summary_content')
             if not isinstance(content, str) or not content.strip():
                 raise HTTPException(400, detail='Zoom summary content is unavailable.')
-            directory = os.environ.get('TRANSCRIPT_DIRECTORY')
-            if not directory or not directory.strip():
+            directory = path_setting('TRANSCRIPT_DIRECTORY')
+            if directory is None:
                 raise HTTPException(500, detail='Internal server error.')
-            # Resolve relative paths against core.
-            directory = Path(__file__).resolve().parents[1] / directory
 
             # Cancellation cannot release guard before zoom summary is saved.
             await shield_operation(save_zoom_transcript, directory, meeting_id, content)

@@ -26,17 +26,14 @@ async def test_build_agent_uses_explicit_prompt_and_tools(construction, candidat
                      else await c.module.build_agent(runner=candidate, system_prompt='Fixed extraction prompt', tools=selected))
     assert captured['tools'] is selected and captured['system_prompt'] == 'Fixed extraction prompt'
     assert agent is c.graph
-    assert client is c.made[0]
-    await client.aclose()
+    assert captured['model'] is candidate and client is None
 
 
-@pytest.mark.parametrize('stage', ['model', 'agent'])
-async def test_summary_construction_failure_still_closes_owned_client(construction, candidate, stage):
-    c = construction
-    c.controls.stage = stage
+async def test_summary_graph_construction_propagates_failure(construction, candidate):
+    construction.controls.error = RuntimeError('construction failed')
     with pytest.raises(RuntimeError) as caught:
-        await c.module.build_agent(candidate, 'Fixed extraction prompt', [])
-    assert caught.value is c.controls.error and all(client.closes == 1 for client in c.made)
+        await construction.module.build_agent(candidate, 'Fixed extraction prompt', [])
+    assert caught.value is construction.controls.error
 
 
 def tool_call(messages, payload, name='summary_submission', identifier='submit'):

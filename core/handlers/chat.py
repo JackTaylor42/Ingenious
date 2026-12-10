@@ -14,6 +14,7 @@ from utils.common.credential import validate_api_request
 from utils.db.harness_db import load_user_messages, save_messages
 from utils.db.users import load_users
 from utils.harness.agent import SYSTEM_PROMPT, build_agent, restore_history, repair_terminal_invalid_calls, select_current_messages, db_message
+from utils.common.settings import integer_setting
 from utils.harness.toolbox import build_tools
 
 
@@ -124,13 +125,14 @@ async def run_agent(runner, messages, queue, state, pool):
         caller = dict(profile=state['profile'], timezone=str(timezone),
                       current_local_date=datetime.now(timezone).date().isoformat())
         chat_prompt = SYSTEM_PROMPT + '\n\nCaller context (data): ' + json.dumps(caller, ensure_ascii=False)
-        tools = build_tools(state)
+        tools = build_tools()
+        tool_context = {key: state[key] for key in ('user_id', 'pool', 'search', 'timezone')}
         client, failure = None, None
         try:
             agent, client = await build_agent(runner, chat_prompt, tools)
             # Construction, teardown, delivery, and saving are outside this budget.
-            async with asyncio.timeout(120):
-                async with await agent.astream_events({'messages': messages}, version='v3') as stream:
+            async with asyncio.timeout(integer_setting('CHAT_TIMEOUT_SECONDS')):
+                async with await agent.astream_events({'messages': messages}, version='v3', context=tool_context) as stream:
                     # Append delta immediately to the queue for frontend SSE.
                     async for message in stream.messages:
                         async for delta in message.text:

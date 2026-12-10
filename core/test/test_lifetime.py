@@ -22,9 +22,9 @@ def lifetime(modules,monkeypatch,candidate):
             return pool
         async def __aexit__(self,*exc):events.append('close')
     def runner(*args,**kwargs):
-        events.append(('runners',kwargs.get('reasoning_effort','low')))
+        events.append(('runners',kwargs.get('profile','chat')))
         if controls.runner_error:raise controls.runner_error
-        return dict(candidate,reasoning_effort=kwargs.get('reasoning_effort','low'))
+        return dict(candidate,profile=kwargs.get('profile','chat'))
     bind(monkeypatch,module,'AsyncConnectionPool',Pool)
     bind(monkeypatch,module,'load_runner',runner)
     monkeypatch.setenv('DATABASE_DSN','dbname=ingenious_test_not_connected')
@@ -35,23 +35,22 @@ async def test_lifespan_loads_chat_and_summary_runner_and_closes(lifetime,candid
     x=lifetime
     async with x.module.lifespan(x.module.app):
         assert x.module.app.state.pool is x.pool
-        assert x.module.app.state.runner==dict(candidate,reasoning_effort='low')
-        assert x.module.app.state.summary_runner==dict(candidate,reasoning_effort='high')
+        assert x.module.app.state.runner==dict(candidate,profile='chat')
+        assert x.module.app.state.summary_runner==dict(candidate,profile='summary')
         assert x.module.app.state.chat_guards=={}
         client=x.module.app.state.zoom_client
         assert not client.is_closed
         assert 'close' not in x.events
     assert client.is_closed
-    assert x.events.count(('runners','low'))==1 and x.events.count(('runners','high'))==1
+    assert x.events.count(('runners','chat'))==1 and x.events.count(('runners','summary'))==1
     assert x.events.count('open')==1 and x.events[-1]=='close'
     args,kwargs=next(e[1:] for e in x.events if isinstance(e,tuple) and e[0]=='construct')
     assert 'dbname=ingenious_test_not_connected' in (*args,*kwargs.values())
 
 
-@pytest.mark.parametrize('value',[None,'','   '])
+@pytest.mark.parametrize('value',['','   '])
 async def test_missing_database_setting_fails_startup(lifetime,monkeypatch,value):
-    if value is None:monkeypatch.delenv('DATABASE_DSN',raising=False)
-    else:monkeypatch.setenv('DATABASE_DSN',value)
+    monkeypatch.setenv('DATABASE_DSN',value)
     with pytest.raises(Exception):
         async with lifetime.module.lifespan(lifetime.module.app):pytest.fail('Startup must fail')
 

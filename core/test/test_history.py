@@ -110,9 +110,9 @@ def test_select_requires_unique_boundary(modules,messages,count):
 
 def test_build_tools_schema_has_no_resources(monkeypatch):
     import httpx
-    from rag_support import context, tools
+    from rag_support import tools
 
     monkeypatch.setattr(httpx, 'AsyncClient', Mock(side_effect=AssertionError('No HTTP during tool assembly')))
-    for tool in tools(context()).values():
+    for tool in tools().values():
         properties = tool.tool_call_schema.model_json_schema().get('properties', {})
         assert not {'user_id', 'pool', 'search', 'runtime', 'timezone'} & properties.keys()

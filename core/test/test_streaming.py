@@ -99,6 +99,8 @@ async def test_producer_uses_native_v3_final_state_and_saves_once(chat,messages,
     assert items[-1]==('completed',None) and len(r.saved)==1
     assert r.saved[0][-1].text=='ab' and r.order==['close','save']
     assert stream_calls.call_count==1 and stream_calls.call_args.kwargs['version']=='v3'
+    assert stream_calls.call_args.kwargs['context']=={
+        key:r.state[key] for key in ('user_id','pool','search','timezone')}
     assert model.calls==1
 
 

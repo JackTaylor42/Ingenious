@@ -4,6 +4,7 @@ from itertools import batched
 from pathlib import Path
 
 from utils.common.guards import shield_operation
+from utils.common.settings import integer_setting
 
 
 def load_embedding_model(directory):
@@ -41,8 +42,8 @@ async def embed_texts(resources, texts):
     if resources.get('session') is None or resources.get('tokenizer') is None:
         raise RuntimeError('Embedding model unavailable')
     vectors = []
-    # embedd with a batch limit of 4.
-    for batch in batched(texts, 4):
+    # Bound the size of each shared inference call.
+    for batch in batched(texts, integer_setting('EMBEDDING_BATCH_SIZE')):
         async with resources['inference_lock']:
             vectors.extend(await shield_operation(_embed_batch, resources, batch))
     return vectors

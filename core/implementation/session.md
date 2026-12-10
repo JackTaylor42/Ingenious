@@ -34,7 +34,7 @@
 - password_hash is required text with no default.
 - Store the password algorithm, work settings, salt, and derived hash together in this field.
 - Keep the existing identity, name constraints, lowercase naming rules, and explicit sign_up_ts.
-- Supply the seeded admin account's approved password as a precomputed salted hash. Do not put its plaintext password into SQL or documentation.
+- Register accounts through POST /users/create. The schema starts with an empty users table.
 - The encoded admin seed hash has already been generated with the shared scrypt settings and stored in create.sql. Fresh setup reuses it; no provisioning script, environment setting, or recurring hash-generation step is required.
 
 ### sessions
@@ -63,7 +63,7 @@
 
 ### Shared stored format and calculation settings
 
-- Use `scrypt$131072$8$1$<salt_hex>$<hash_hex>` for both runtime hashes and the admin seed. Dollar signs separate six fields; angle-bracketed labels stand for generated values, not literal stored text.
+- Use `scrypt$131072$8$1$<salt_hex>$<hash_hex>` for runtime password hashes. Dollar signs separate six fields; angle-bracketed labels stand for generated values, not literal stored text.
 
 | Field | Meaning |
 | --- | --- |

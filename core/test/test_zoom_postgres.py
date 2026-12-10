@@ -1,5 +1,4 @@
 import asyncio
-import os
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -16,8 +15,8 @@ pytestmark = [pytest.mark.database, pytest.mark.integration]
 
 @pytest.fixture
 async def zoom_database():
-    dsn=os.environ.get('TEST_DATABASE_DSN')
-    if not dsn:pytest.skip('Requires dedicated TEST_DATABASE_DSN')
+    from utils.common.settings import test_database_dsn
+    dsn = test_database_dsn()
     try:
         connection=await psycopg.AsyncConnection.connect(dsn,row_factory=dict_row,connect_timeout=3)
     except psycopg.Error as error:

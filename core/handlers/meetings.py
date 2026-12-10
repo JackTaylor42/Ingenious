@@ -4,14 +4,13 @@ from fastapi import HTTPException, Request
 import asyncio
 import json
 import logging
-import os
 from contextlib import ExitStack
 from datetime import date
-from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from starlette.responses import JSONResponse, Response
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
+from utils.common.settings import path_setting
 from utils.information.members import can_view, parse_visibility, require_edit, validate_member, validate_visibility
 from utils.db.organizations import lock_organization
 from utils.db.members import list_organization_members
@@ -175,17 +174,16 @@ async def handle_delete_meeting(request: Request):
             # Return the meeting and check if the meeting belongs to the org.
             # User belongs to the org && meeting belongs to the org => user can read the meeting.
             await validate_change_meeting(connection, user_id, org_id, meeting_id)
-            transcript_directory = os.environ.get('TRANSCRIPT_DIRECTORY')
-            summary_directory = os.environ.get('SUMMARY_DIRECTORY')
-            if not transcript_directory or not transcript_directory.strip() or not summary_directory or not summary_directory.strip():
+            transcript_directory = path_setting('TRANSCRIPT_DIRECTORY')
+            summary_directory = path_setting('SUMMARY_DIRECTORY')
+            if transcript_directory is None or summary_directory is None:
                 raise HTTPException(500, detail='Internal server error.')
             await delete_meeting(connection, meeting_id)
         # Clear Tantivy indexing.
         await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
-        core = Path(__file__).resolve().parents[1]
         # Remove summary files.
-        await shield_operation((core / transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
-        await shield_operation((core / summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
+        await shield_operation((transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
+        await shield_operation((summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
     return Response(status_code=204)
 
 
@@ -206,25 +204,21 @@ async def handle_generate_meeting_summary(request: Request):
 
     with claim_meeting_guard(request, meeting_id):
         pool = request.app.state.pool
-        # Path to the backend root dir.
-        core = Path(__file__).resolve().parents[1]
-
-        transcript_folder_name = os.environ.get('TRANSCRIPT_DIRECTORY')
-        if not transcript_folder_name or not transcript_folder_name.strip():
+        transcript_folder = path_setting('TRANSCRIPT_DIRECTORY')
+        if transcript_folder is None:
             raise HTTPException(500, detail='Internal server error.')
-        transcript_path = core / transcript_folder_name / f'{meeting_id}.md'
+        transcript_path = transcript_folder / f'{meeting_id}.md'
 
-        summary_folder_name = os.environ.get('SUMMARY_DIRECTORY')
-        if not summary_folder_name or not summary_folder_name.strip():
+        summary_folder_path = path_setting('SUMMARY_DIRECTORY')
+        if summary_folder_path is None:
             raise HTTPException(500, detail='Internal server error.')
-        summary_folder_path = core / summary_folder_name
-        summary_path = core / summary_folder_name / f'{meeting_id}.json'
+        summary_path = summary_folder_path / f'{meeting_id}.json'
         
         # Temporary storage of model-generated unchecked summary.
-        tmp_folder_name = os.environ.get("TMP_DATA_DIRECTORY")
-        if not tmp_folder_name or not tmp_folder_name.strip():
+        tmp_folder = path_setting('TMP_DATA_DIRECTORY')
+        if tmp_folder is None:
             raise HTTPException(500, detail='Internal server error.')
-        tmp_path = core / tmp_folder_name / 'summary' / f'{meeting_id}.json'
+        tmp_path = tmp_folder / 'summary' / f'{meeting_id}.json'
         
 
         # Check if summary can be processed.

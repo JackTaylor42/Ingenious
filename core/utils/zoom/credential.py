@@ -1,10 +1,10 @@
 """Exchange Zoom OAuth tokens and coordinate shared account credentials."""
 
-import os
 from datetime import UTC, datetime, timedelta
 import httpx
 from fastapi import HTTPException
 from psycopg.errors import ForeignKeyViolation
+from utils.common.settings import secret, zoom_redirect_url
 from utils.db.credentials import (load_credential, lock_issuer_credentials, upsert_credential,
                                   update_issuer_credentials, delete_issuer_credentials)
 
@@ -12,9 +12,12 @@ from utils.db.credentials import (load_credential, lock_issuer_credentials, upse
 async def exchange_zoom_code(client, code):
     """Exchange a code to return access token, refresh token, and expiration time."""
     # Load and check Zoom client env variables.
-    client_id = os.environ.get('ZOOM_CLIENT_ID', '')
-    client_secret = os.environ.get('ZOOM_CLIENT_SECRET', '')
-    redirect_url = os.environ.get('ZOOM_REDIRECT_URL', '')
+    client_id = secret('ZOOM_CLIENT_ID')
+    client_secret = secret('ZOOM_CLIENT_SECRET')
+    try:
+        redirect_url = zoom_redirect_url()
+    except ValueError:
+        raise HTTPException(500, detail='Zoom callback address is invalid.') from None
     for name, value in (
         ('ZOOM_CLIENT_ID', client_id),
         ('ZOOM_CLIENT_SECRET', client_secret),
@@ -70,8 +73,8 @@ async def exchange_zoom_code(client, code):
 async def _exchange_zoom_refresh_token(client, refresh_token):
     """Refresh a complete token pair, returning None only for definite refresh rejection."""
     # Load and check Zoom client env variables.
-    client_id = os.environ.get('ZOOM_CLIENT_ID', '')
-    client_secret = os.environ.get('ZOOM_CLIENT_SECRET', '')
+    client_id = secret('ZOOM_CLIENT_ID')
+    client_secret = secret('ZOOM_CLIENT_SECRET')
     for name, value in (
         ('ZOOM_CLIENT_ID', client_id),
         ('ZOOM_CLIENT_SECRET', client_secret),

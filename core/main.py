@@ -1,11 +1,9 @@
 """Own application resources, explicit routes, and controlled HTTP error responses."""
 
 import asyncio
-import os
 import logging
 import httpx
 from contextlib import asynccontextmanager
-from pathlib import Path
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -29,7 +27,9 @@ from handlers.meetings import (handle_list_meetings, handle_read_meeting, handle
 from handlers.users import handle_create_user, handle_login_user, handle_logout_user, handle_delete_user
 from handlers.zoom import (handle_zoom_callback, handle_connect_zoom, handle_check_zoom_meeting,
                            handle_add_zoom_meeting, handle_zoom_meeting_sessions, handle_zoom_meeting_transcript)
+from utils.common.settings import path_setting, setting
 from utils.harness.runners import load_runner
+from utils.harness.toolbox import build_tools, load_tool_call_limits
 from utils.search.embedding import load_embedding_model
 from utils.search.keyword import open_keyword_index
 
@@ -41,13 +41,15 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app):
     """Own bounded optional search resources alongside the existing application resources."""
-    dsn = os.environ.get('DATABASE_DSN')
+    dsn = setting('DATABASE_DSN')
     if not dsn or not dsn.strip():
         raise ValueError('DATABASE_DSN must be configured.')
     
-    # Chat and summary use different reasoning effort for the same configured model.
+    # Model instances are reused by requests in each application profile.
     runner = load_runner()
-    summary_runner = load_runner(reasoning_effort='high')
+    summary_runner = load_runner(profile='summary')
+    build_tools()
+    load_tool_call_limits()
 
     # row_factory returns db cursor in dict
     async with AsyncConnectionPool(conninfo=dsn, open=False, kwargs={'row_factory': dict_row}) as pool, httpx.AsyncClient() as client:
@@ -60,23 +62,22 @@ async def lifespan(app):
         app.state.chat_guards = {}
         # Prevent two simultaneous requests to modify the same meeting record.
         app.state.meeting_guards = {}
-        core = Path(__file__).resolve().parent
         # RAG search settings.
         search = dict(session=None, tokenizer=None,
                       index=None, writer=None, writer_lock=asyncio.Lock(), inference_lock=asyncio.Lock(),
-                      transcript_directory=os.environ.get('TRANSCRIPT_DIRECTORY'))
+                      transcript_directory=path_setting('TRANSCRIPT_DIRECTORY'))
         # The embedding model.
-        model_directory = os.environ.get('EMBEDDING_MODEL_DIRECTORY')
-        if model_directory and model_directory.strip():
+        model_directory = path_setting('EMBEDDING_MODEL_DIRECTORY')
+        if model_directory is not None:
             try:
-                search.update(await asyncio.to_thread(load_embedding_model, core / model_directory))
+                search.update(await asyncio.to_thread(load_embedding_model, model_directory))
             except Exception as error:
                 logger.warning('Embedding model unavailable', extra=dict(error_type=type(error).__name__))
         # The Tantivy BM25 keyword search indexing database.
-        index_directory = os.environ.get('SEARCH_INDEX_DIRECTORY')
-        if index_directory and index_directory.strip():
+        index_directory = path_setting('SEARCH_INDEX_DIRECTORY')
+        if index_directory is not None:
             try:
-                search.update(await asyncio.to_thread(open_keyword_index, core / index_directory))
+                search.update(await asyncio.to_thread(open_keyword_index, index_directory))
             except Exception as error:
                 logger.warning('Keyword index unavailable', extra=dict(error_type=type(error).__name__))
         app.state.search = search

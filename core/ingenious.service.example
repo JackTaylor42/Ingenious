@@ -5,10 +5,9 @@ After=network-online.target postgresql.service
 
 [Service]
 Type=exec
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/home/ubuntu/Ingenious/core
-ExecStart=/home/ubuntu/Ingenious/core/bin/start.sh
+User=YOUR_LINUX_USER
+WorkingDirectory=/absolute/path/to/Ingenious/core
+ExecStart=/bin/bash ./bin/start.sh
 # Grant only the privilege needed to bind HTTPS while retaining the current user.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

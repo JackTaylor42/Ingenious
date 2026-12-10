@@ -300,11 +300,10 @@ async def test_permission_loss_after_association_does_not_add_final_recheck(monk
 
 
 @pytest.mark.zoom(12)
-@pytest.mark.parametrize('directory',[None,'','  '])
+@pytest.mark.parametrize('directory',['','  '])
 async def test_missing_transcript_configuration_is_controlled(monkeypatch,tmp_path,directory):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
-    if directory is None:monkeypatch.delenv('TRANSCRIPT_DIRECTORY')
-    else:monkeypatch.setenv('TRANSCRIPT_DIRECTORY',directory)
+    monkeypatch.setenv('TRANSCRIPT_DIRECTORY',directory)
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert error.value.status_code==500 and e.app.state.meeting_guards=={}
 

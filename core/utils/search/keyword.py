@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from utils.common.settings import integer_setting
+
 
 def open_keyword_index(directory):
     """Open the local Tantivy search files and prepare their schema and analyzer."""
@@ -46,7 +48,7 @@ def upsert_keyword_chunks(handles, documents):
                                                 chunk_key=f'{source_key}:{chunk}'))
 
 
-def search_keyword_chunks(index, query, eligible_keys, initial_limit=100):
+def search_keyword_chunks(index, query, eligible_keys, initial_limit=integer_setting('SEARCH_INITIAL_LIMIT')):
     """Retrieve at most the initial keyword hit limit."""
     if not eligible_keys or initial_limit <= 0 or not any(character.isalnum() for character in query):
         return []

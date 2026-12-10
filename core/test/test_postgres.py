@@ -1,4 +1,3 @@
-import os
 import secrets
 import uuid
 from datetime import UTC,datetime
@@ -20,8 +19,8 @@ pytestmark=[pytest.mark.database,pytest.mark.integration]
 async def postgres():
     from psycopg_pool import AsyncConnectionPool
     from psycopg.rows import dict_row
-    dsn=os.environ.get('TEST_DATABASE_DSN')
-    if not dsn:pytest.fail('--database requires dedicated TEST_DATABASE_DSN; no deployment fallback')
+    from utils.common.settings import test_database_dsn
+    dsn = test_database_dsn()
     users=[];orgs=[]
     async with AsyncConnectionPool(dsn,open=False,kwargs={'row_factory':dict_row}) as pool:
         await pool.wait()

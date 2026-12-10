@@ -9,11 +9,15 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from utils.common.settings import test_database_dsn
+
+
 schema = 'integration_check_' + uuid.uuid4().hex
 created = False
 status = 1
 try:
-    dsn = os.environ['TEST_DATABASE_DSN']
+    dsn = test_database_dsn()
     # Keep schema setup identical to the explicit database creation script.
     source = Path('core/db/create.sql').read_text()
     body = source.split('BEGIN;', 1)[1].rsplit('COMMIT;', 1)[0]

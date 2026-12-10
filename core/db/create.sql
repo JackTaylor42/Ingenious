@@ -159,23 +159,4 @@ CREATE TABLE task_chunks (
 -- Speed up searching.
 CREATE INDEX messages_user_message_idx ON messages (user_id, message_id);
 CREATE INDEX tasks_history_task_history_idx ON tasks_history (task_id, task_history_id);
-
--- Seed the admin organization, its built-in roles, and its President membership.
-WITH admin AS (
-    INSERT INTO users (user_name, first_name, last_name, password_hash, sign_up_ts)
-    VALUES ('admin', 'ingenious', 'admin', 'scrypt$131072$8$1$07256a2e90f3ba6542f2652fc2af50f1$3016ef1f8374bf5009bd0b2c8744ead9f2d109d98c33a22572e47c1a5c2624d9211711873552f10247dca1561d8204b6ea2c402bd8583ec02064f62fee2eae0d', CURRENT_TIMESTAMP)
-    RETURNING user_id
-), organization AS (
-    INSERT INTO organizations (org_name, register_ts)
-    VALUES ('ingenious', CURRENT_TIMESTAMP)
-    RETURNING org_id
-), built_ins AS (
-    INSERT INTO roles (org_id, role_id, role_name, can_edit_meeting, can_edit_task)
-    SELECT org_id, role_id, role_name, editable, editable
-    FROM organization CROSS JOIN (VALUES (1, 'president', true), (2, 'guest', false))
-        AS role(role_id, role_name, editable)
-    RETURNING org_id, role_id
-)
-INSERT INTO belongs (user_id, org_id, role_id)
-SELECT user_id, org_id, role_id FROM admin CROSS JOIN built_ins WHERE role_id = 1;
 COMMIT;

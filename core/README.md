@@ -1,84 +1,53 @@
 # Chat, Information, and Zoom backend
 
 
-Assumes PostgreSQL 18 is running and `psql` is on PATH.
-
 ## Configure once
 
-On macOS or Linux, install uv with its [official standalone installer](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from the repository root:
+Provision Python 3.12+ with the project dependencies in `core/.venv`, PostgreSQL 18 with pgvector, and `psql`. The application defaults to PostgreSQL on localhost and expects a login role named `ingenious` with permission to create the application database and use pgvector. If the application role cannot create pgvector, have the PostgreSQL administrator provision the extension in the template for new application databases before running the creation script. Supply any PostgreSQL password through libpq authentication, for example a private `.pgpass` file.
 
-```sh
-curl -LsSf https://astral.sh/uv/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-uv --version
-uv sync --project core
-```
+| Path | Contents |
+| --- | --- |
+| `core/config.toml` | Shared database defaults, runtime paths, ports, timeouts, session lifetime, and search parameters. |
+| `core/config.local.toml` | Machine-specific overrides. Copy `core/config.local.example.toml` if you need to set `SERVER_IP`, change database connections, or point to your TLS files. |
+| `core/.secret.toml` | Local credentials. Copy `core/secret.example.toml`, restrict the file to the service user, and provide the runner credential and any Zoom credentials you use. |
+| `core/runner.toml` and `core/toolbox.toml` | Model options, credential names, and per-tool call limits. |
+| `core/tls/`, `core/data/`, and `core/.rag/` | Local TLS files, application artifacts, and search model/index data. |
 
-Skip the installer if uv is already installed. `uv sync --project core` creates `core/.venv` and installs the project's declared dependencies. The scripts below activate that environment automatically through `source.sh`.
-
-Keep `core/pyproject.toml` and `core/uv.lock` in Git, along with `.python-version` if used; virtual environments, caches, and `.env` stay local.
-
-Create a PostgreSQL login role named `ingenious` with `CREATEDB` permission. In the ignored `core/.env`, set:
-
-- `DATABASE_DSN` with the correct host, port, database name, user (`ingenious`), and password if required. The database name must be an application database, not `postgres` or a template database.
-- `DEEPSEEK_API_KEY` for the model in `core/runner.toml`.
-
-For `create_db.sh` and `delete_db.sh`, supply `host`, `port`, `dbname`, and `user` as space-separated keyword settings with unquoted values containing no spaces. An optional `password` setting is passed through `PGPASSWORD`; otherwise supply authentication through the environment.
+Only defaults and examples belong in Git. The local override file, secrets, and runtime directories are ignored. Relative paths in TOML resolve from `core/`. Explicit process environment variables take precedence for compatible deployments and tests; the launchers also accept a legacy environment file as an explicit positional argument during migration.
 
 ## Local development
 
-Start your local PostgreSQL 18 instance and configure `DATABASE_DSN` and `DEEPSEEK_API_KEY` in the local, ignored `core/.env`. Chat loads the model in `core/runner.toml` with low reasoning effort; meeting extraction loads the same model with high effort. Create the database with `./core/bin/create_db.sh` only if it does not exist yet.
-
-From the repository root, start the local backend:
+From the repository root, copy the credentials example and fill in your own key:
 
 ```sh
-./core/bin/start_local.sh
-```
-
-This activates `core/.venv`, loads `core/.env`, and runs one Granian worker in the foreground at `http://127.0.0.1:8000`. It uses local HTTP without systemd, sudo, or TLS certificates. Open `http://127.0.0.1:8000/docs` or send API requests from another terminal:
-
-```sh
-curl --no-buffer --show-error \
-  --header 'Content-Type: application/json' \
-  --header "Authorization: Bearer ${SESSION_TICKET}" \
-  --data '{"user_id":1,"args":{"prompt":"Reply with exactly: READY","timezone":"America/Detroit"}}' \
-  http://127.0.0.1:8000/chat
-```
-
-Stop it from another terminal:
-
-```sh
-./core/bin/stop_local.sh
-```
-
-Both local scripts accept an optional environment-file path, such as `./core/bin/start_local.sh /absolute/path/to/environment-file`. The ignored `core/.backend.pid` prevents duplicate local launches and identifies the supervisor to stop. Shutdown gives the worker three seconds to stop gracefully before terminating it, so active test streams may be interrupted. After Ctrl+C or an unclean exit, a stale PID file can remain; the next start replaces it when the process no longer exists. The local backend does not restart automatically.
-
-## Server startup
-
-Install the Ubuntu service once:
-
-```sh
-sudo install -m 644 core/ingenious.service /etc/systemd/system/ingenious.service
-sudo systemctl daemon-reload
-sudo systemctl enable ingenious.service
-```
-
-From the repository root:
-
-```sh
+cp -n core/secret.example.toml core/.secret.toml
+chmod 600 core/.secret.toml
 ./core/bin/create_db.sh
-sudo systemctl start ingenious.service
+./core/bin/start.sh --local
 ```
 
-Creation runs `db/create.sql` and seeds dev user **ingenious admin** (user ID **1**), organization **Ingenious**, and the user's Executive membership and leadership. It fails if the database already exists. Run creation only for an absent database. On Ubuntu, systemd runs `start.sh` from `core/` to launch Granian on HTTPS port 443 with HTTP/2 support, using `core.crt` and `core.key` from the repository root. The service runs as `ubuntu` with only the port-binding capability. It starts after a VM reboot and restarts after a clean, unrequested exit. A crash or startup failure leaves it stopped; HTTP errors do not restart a running backend.
+Run database creation only if the target database does not exist. The schema has no seeded account. Register through `/users/create`, log in, then use `/organizations/register` to become the first President of your organization.
 
-The service launcher loads `core/.env` through the Bash-only `source.sh` and is intended only for systemd on the Linux server. The database scripts retain their optional environment-file argument. Start and stop the service directly with `systemctl`; neither operation requires activating your shell's Python environment. View service state with `sudo systemctl status ingenious.service`.
+The local launcher listens on `127.0.0.1` at `LOCAL_PORT` (8000 by default) over HTTP. Start it in the foreground and stop it with Ctrl+C. Open `http://127.0.0.1:8000/docs` for route documentation.
+
+## Ubuntu service
+
+Copy the template and edit the installed copy. Set `User` to your Linux service account and `WorkingDirectory` to the absolute path to this checkout's `core/` directory.
+
+```sh
+sudo install -m 644 core/ingenious.service.example /etc/systemd/system/ingenious.service
+sudoedit /etc/systemd/system/ingenious.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ingenious.service
+```
+
+Set `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` in `core/config.local.toml` if you use paths other than `tls/fullchain.pem` and `tls/privkey.pem`. The service account must be able to read both files and write to the configured runtime directories. HTTPS binds to `HTTPS_PORT` (443 by default). The service uses one worker for the in-process meeting and chat guards. Use `sudo systemctl status ingenious.service` to check startup and restart the service after changing TOML.
 
 ## Search setup
 
 Provision pgvector for PostgreSQL 18 and the Python libraries `markdown-it-py`, `semantic-text-splitter`, `onnxruntime`, `tantivy`, `tokenizers`, and `numpy` in the backend environment. For a new database, use the existing creation command with a database role authorized to create the vector extension. For an existing database, use psql to apply only the vector extension and the `meeting_chunks` and `task_chunks` definitions from [db/create.sql](db/create.sql) in one transaction before running this code.
 
-Set `EMBEDDING_MODEL_DIRECTORY` to a local directory containing the matching `tokenizer.json` and unquantized `model.onnx` for `BAAI/bge-small-en-v1.5`. Set `SEARCH_INDEX_DIRECTORY` to a writable Tantivy directory. Absolute paths and paths relative to `core/` are supported. The server test paths are `.rag/model` and `.rag/index`, both ignored by Git. The provisioned artifacts come from the same [BAAI model revision](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a). The backend loads resources from disk and uses one active inference call with batches of at most four texts.
+Set `EMBEDDING_MODEL_DIRECTORY` in `config.local.toml` to override the default local directory containing the matching `tokenizer.json` and unquantized `model.onnx` for `BAAI/bge-small-en-v1.5`. Set `SEARCH_INDEX_DIRECTORY` to a writable Tantivy directory. Absolute paths and paths relative to `core/` are supported. The server test paths are `.rag/model` and `.rag/index`, both ignored by Git. The provisioned artifacts come from the same [BAAI model revision](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a). The backend loads resources from disk and uses one active inference call with batches of at most four texts.
 
 Tantivy uses its native query syntax and default writer heap. The application can start with either search resource unavailable. Searchable chunks are created for new committed sources after setup. Existing sources and failed indexing batches receive no automatic backfill or rebuild.
 
@@ -88,7 +57,7 @@ Create an account through `/users/create` with args.user_name, args.first_name, 
 
 Every other frontend POST requires `Authorization: Bearer <ticket>` and the existing user_id/args body. Set SESSION_TICKET from your login response for the chat command above; do not commit credentials. Each admitted call commits a sliding one-hour expiration refresh before domain work. Later endpoint errors do not undo it. Login replaces only that user's previous ticket. `/users/logout` requires empty args and deletes the matching session before returning 204. Missing, expired, incorrect, or replaced tickets return 401. Already-admitted streams and summary operations may finish after logout. Both Zoom browser callback branches remain ticket-free. See [API usage](<API usage.md>) for exact request and response contracts.
 
-Fresh setup requires users.password_hash and sessions. create.sql contains only the seeded admin password's salted hash. Editing it does not update an existing database; startup performs no schema changes. Reconstruction requires separate authorization and removes saved data. The runtime requires the new schema before deployment.
+Fresh setup creates `users.password_hash` and `sessions`. Account registration stores the salted hash for each account. Editing it does not update an existing database; startup performs no schema changes. Reconstruction requires separate authorization and removes saved data. The runtime requires the new schema before deployment.
 
 ## API overview
 
@@ -151,22 +120,13 @@ sudo systemctl stop ingenious.service
 
 ## Zoom configuration and Local Test
 
-The existing launcher exports `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, and `ZOOM_REDIRECT_URL`. Runtime code reads only environment variables. Chat startup does not require Zoom settings. `ZOOM_REDIRECT_URL` must be the trusted HTTPS backend URL ending in `/oauth/zoom/callback`.
+Fill `ZOOM_CLIENT_ID` and `ZOOM_CLIENT_SECRET` in `core/.secret.toml` and set the public `SERVER_IP` in `core/config.local.toml` to enable Zoom OAuth. The backend constructs the callback from `SERVER_IP`, `HTTPS_PORT`, and `/oauth/zoom/callback`. Chat startup does not require Zoom settings.
 
-Use a Zoom user-managed General App with the confidential authorization-code flow and user-level `user:read:user` scope. For Local Test use development credentials. Register the same HTTPS redirect URL in Zoom's OAuth Redirect URL and allow list, use it in the iOS authorization request, and supply it through `ZOOM_REDIRECT_URL`. The iOS app opens `ASWebAuthenticationSession`, generates/retains state, handles `ingenious://oauth/zoom/callback`, compares state, and sends the returned code to `/zoom/connect`. The backend forwards state without authenticating it. Do not display or copy codes/tokens into logs or support messages.
+Use a Zoom user-managed General App with the confidential authorization-code flow and user-level `user:read:user` scope. For Local Test use development credentials. Register the same HTTPS redirect URL in Zoom's OAuth Redirect URL and allow list, use it in the iOS authorization request, and set `SERVER_IP` to the public address covered by the HTTPS certificate. The iOS app opens `ASWebAuthenticationSession`, generates/retains state, handles `ingenious://oauth/zoom/callback`, compares state, and sends the returned code to `/zoom/connect`. The backend forwards state without authenticating it. Do not display or copy codes/tokens into logs or support messages.
 
 Both launchers omit Granian access logging. Any ingress/proxy must also omit query strings and Location headers before live OAuth testing. Tokens are stored in user-owned Credentials rows; matching Zoom identities share one current token pair after committed changes. Backend operations use the internal `check_zoom_access`; there is no access-check, connection-status, disconnect, refresh-scheduler, or webhook endpoint.
 
 The current prototype setup reconstructs its database explicitly from core/db/create.sql through the existing delete/create SQL workflow. That file already declares Credentials and the Zoom meeting columns and pending-number index. Historical conversion/addition scripts are not required for this current setup. Reconstruction removes saved data and Zoom credentials; authorize again afterward. Startup never performs schema changes.
-
-## Code-only Marketplace testing (user-approved extension)
-
-GET /oauth/zoom/callback with a nonblank code and **no state parameter** now calls the same connect_zoom helper as POST /zoom/connect. It verifies the Zoom identity, commits the actor association and shared token update, and returns empty 204 without an iOS redirect. No frontend is required for this test path. A 204 is the success response; no HTML success page, tokens, or profile is returned.
-
-Set server-only ZOOM_TEST_USER_ID to an existing Ingenious integer user ID. There is no default. This server explicitly uses **1**, configured by /etc/systemd/system/ingenious.service.d/zoom-marketplace-test.conf. This setting is independent of Zoom credentials and does not modify the credential file. Each successful Marketplace authorization replaces that Ingenious test user's Zoom connection; separate testers do not get separate Ingenious ownership through this branch. Missing/malformed/out-of-range configuration returns generic 500; an unknown configured user returns 422 before any Zoom exchange. Remove the setting to disable successful code-only testing.
-
-Callbacks **containing state** keep the original iOS redirect flow. Empty state, repeated protocol fields, code/error mixtures, and denial without state remain 422. Do not add a fabricated state to a Marketplace callback. Start a fresh Marketplace authorization attempt; the new branch exchanges its newly issued code directly. Existing code/refresh OAuth error classification and metadata-only logging remain unchanged.
-
 
 ## Manual Zoom workflow
 

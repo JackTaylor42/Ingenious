@@ -5,3 +5,6 @@ __pycache__/
 .env.*
 .backend.pid
 data/
+config.local.toml
+.secret.toml
+tls/

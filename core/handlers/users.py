@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 from starlette.responses import Response
 from psycopg.errors import ForeignKeyViolation
 from utils.common.credential import validate_api_request, hash_password, verify_password
+from utils.common.settings import integer_setting
 from utils.common.verify import parse_request_envelope, parse_account_args, validate_login_fields
 from utils.information.members import remove_membership, validate_president_departure
 from utils.db.sessions import load_session, upsert_session, delete_session
@@ -66,7 +67,7 @@ async def handle_login_user(request: Request):
     ticket = secrets.token_urlsafe(32)
     ticket_hash = hashlib.sha256(ticket.encode('utf-8')).hexdigest()
     start_time = datetime.now(UTC)
-    end_time = start_time + timedelta(hours=1)
+    end_time = start_time + timedelta(seconds=integer_setting('SESSION_TTL_SECONDS'))
     try:
         async with request.app.state.pool.connection() as connection:
             await upsert_session(connection, user['user_id'], ticket_hash, start_time, end_time)

@@ -30,7 +30,6 @@
 - Store the result as `scrypt$131072$8$1$<salt_hex>$<hash_hex>`. The dollar signs separate six fields, explained below.
 - Login checks the submitted password against the stored hash.
 - Special handling for malformed stored hashes is outside this design.
-- The seeded admin account uses the password already approved in this conversation. Store only its salted hash in database setup, not the plaintext password.
 
 ### Stored password fields
 
@@ -125,8 +124,7 @@
 ## Database setup and delivery
 
 - core/db/create.sql creates the complete schema, including password_hash and sessions. Deploying the runtime alone does not update an existing database; the approved setup requires an explicit stop/delete/create/start when rebuilding is authorized.
-- Preserve the seeded admin account and use a salted hash of its approved password.
-- The admin hash was generated once with the same scrypt settings as hash_password and is stored in encoded form in create.sql. Rebuilds reuse that stored hash. No separate provisioning script, environment setting, or recurring hash-generation step is needed.
+- Fresh databases start without user accounts. Register the first account through POST /users/create.
 - Existing databases are not changed automatically by editing create.sql.
 - Database reconstruction remains a separate, explicit maintenance action.
 - The agreed work concerns the backend and its API contract. Frontend implementation is separate.

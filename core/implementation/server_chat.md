@@ -49,7 +49,7 @@ core/
 | core/utils/harness/runners.py | Startup TOML validation and key resolution for one model |
 | core/runner.toml | One backend-owned runner table with a key-variable name, without a secret value |
 | core/utils/harness/agent.py | Fixed system prompt, native agent/tool assembly, history restoration, terminal invalid-call repair, current-message selection, and native message/error conversion |
-| core/utils/harness/toolbox.py | Top-level async get_weather definition, exposed to models as getWeather |
+| core/utils/harness/toolbox.py | Cached loader for public native chat tools defined in core/toolbox/ |
 | core/utils/db/users.py | User existence reads and account SQL |
 | core/utils/db/harness_db.py | Conversation reads and ordered prepared-row writes on caller-owned connections |
 | core/db/create.sql, core/db/delete.sql | Complete explicit schema/dev seed creation and whole-database deletion |
@@ -69,17 +69,17 @@ handlers, utils, utils.db, utils.harness, and utils.common use Python namespace 
 | utils/common/guards.py | None | Await blocking filesystem mutations through cancellation before releasing ownership |
 | handlers/chat.py | utils.harness.runners, utils.harness.agent, utils.common.credential, utils.db.harness_db | Request orchestration, streaming, final saving, cleanup |
 | utils/harness/agent.py | utils.harness.toolbox | Native assembly and pure message helpers |
-| utils/harness/toolbox.py | None | Tool execution and tool-local HTTP resources |
+| utils/harness/toolbox.py | core/toolbox/ | Discover locally defined native chat tools at startup |
 | utils/harness/runners.py | None | TOML/environment loading |
 | utils/db/users.py, utils/db/sessions.py, utils/db/harness_db.py | None | Plain SQL on caller-owned connections; no pure conversion helpers |
 
-The application owns one chat runner, native async database pool with dict rows, a lifespan-scoped Zoom httpx client, chat_guards keyed by user_id, and meeting_guards keyed by meeting_id. Guard values are owning request IDs. Source retrieval and summary generation share meeting_guards; account deletion uses neither guard. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. There are no startup provider calls, shared model agents, migrations, or configuration hot reload. The Zoom HTTP client is shared; chat tool/provider clients keep their own documented lifetime. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
+The application owns one model per runner profile, native async database pool with dict rows, a lifespan-scoped Zoom httpx client, chat_guards keyed by user_id, and meeting_guards keyed by meeting_id. Guard values are owning request IDs. Source retrieval and summary generation share meeting_guards; account deletion uses neither guard. Lifespan loads configuration once, requires nonblank DATABASE_DSN, opens the pool through its native context, and closes it on shutdown. There are no startup provider calls, shared model agents, migrations, or configuration hot reload. The Zoom HTTP client is shared. LangChain adapters own their model transport. Resources pass as ordinary arguments; there are no DTO, ORM, dependency-injection, repository, or service layers.
 
 ## Environment and process design
 
 source.sh is sourced from Bash on the Linux server. It resolves core/ independently of the working directory, activates core/.venv/bin/activate, exports settings, and preserves the caller's directory and allexport setting. Its optional environment-file argument is relative to the caller's directory unless absolute. Backend Python reads exported variables and does not open .env.
 
-On Ubuntu, start and stop the backend with sudo systemctl start ingenious.service and sudo systemctl stop ingenious.service. Systemd sets the working directory to core/ and runs start.sh, which sources bin/source.sh without arguments and execs python -m granian main:app with the ASGI interface, host 0.0.0.0, port 443, one worker, and HTTP auto negotiation. HTTPS uses core.crt and core.key from the repository root. The launcher does not call systemctl, and there is no stop.sh wrapper. The core/ingenious.service unit runs as ubuntu with CAP_NET_BIND_SERVICE, starts after network/PostgreSQL startup when enabled, and uses Restart=on-success with a three-second delay. Clean, unrequested exits restart; crashes and startup failures do not. systemctl stop waits for service termination and suppresses automatic restart. One worker is required by the process-local chat and meeting guards.
+On Ubuntu, start and stop the backend with sudo systemctl start ingenious.service and sudo systemctl stop ingenious.service. The installed systemd unit sets the checkout directory and runs bin/start.sh. The launcher activates the backend environment and starts Granian with the configured HTTPS port and TLS files, one worker, and HTTP auto negotiation. The checked-in core/ingenious.service.example template supplies CAP_NET_BIND_SERVICE and starts after network/PostgreSQL startup when enabled. Clean, unrequested exits restart; crashes and startup failures do not. systemctl stop waits for service termination and suppresses automatic restart. One worker is required by the process-local chat and meeting guards.
 
 Systemd owns process tracking; the launcher no longer creates core/.backend.pid. A manual stop lasts until a manual start or the next VM reboot; disabling the service also prevents boot startup. The managed environment is core/.env. PostgreSQL remains user-managed and running across backend resets. The database scripts perform explicit setup/deletion; server startup does neither. The user workflow is in [README.md](../README.md).
 
@@ -87,9 +87,9 @@ The user supplies DATABASE_DSN, provider key variables, and a separate TEST_DATA
 
 ## Runner configuration
 
-`core/runner.toml` contains one `[runner]` table. It supplies the model name, provider, endpoint, token and retry settings, and the environment-variable name for its API key. `load_runner` validates the table, resolves that key, and adds the selected `low` or `high` reasoning effort. Chat loads low effort; meeting extraction loads high effort. The model name comes from TOML, not from the loader.
+`core/runner.toml` defines the model and provider. `[runner.options]` holds common constructor options, `[runner.env]` maps constructor parameters to environment-variable names, and `[runner.chat]` and `[runner.summary]` override the common options. At startup, `load_runner` builds one LangChain model per profile. Requests reuse those models and construct their own agent graphs.
 
-`build_agent` passes the configured options to `init_chat_model` with a request-owned asynchronous HTTP client. LangChain supplies its default synchronous client, which this async-only runner does not invoke. It closes partial resources if construction fails. Chat makes one model attempt within a 120-second invocation budget, closes the returned client, then saves the final messages. A provider failure yields one controlled SSE error. Meeting extraction uses the same configured model and its separate high-effort runner.
+`build_agent` supplies the profile model and the request-specific prompt and tools to LangChain. Chat makes one model attempt within a 120-second invocation budget, then saves the final messages. A provider failure yields one controlled SSE error. Meeting extraction uses the separately configured summary profile.
 
 ## Production function catalog
 
@@ -100,7 +100,7 @@ Functions are ordinary module-level functions; network/database operations and l
 | lifespan | main.py | FastAPI application | Load the configured chat and summary runners, own pool lifetime, initialize guards | Async lifespan context; missing config/DSN or key fails startup |
 | handle_unexpected_error | main.py | Request and call_next | Catch pre-response unexpected failures and reuse the formatter without rethrowing | Downstream response or generic 500; cancellation and existing SSE ownership remain unchanged |
 | process_api_http_error | main.py | Request and HTTP/backend exception | Fixed text for HTTPException; original message/traceback for unexpected HTTP errors | Preserve HTTPException status/detail/headers; recognized pool/connection unavailability returns 503; other exceptions return generic 500 JSON |
-| load_runner | utils/harness/runners.py | TOML path, defaulting to core/runner.toml; low or high reasoning effort | Read one model definition and its named key variable | One validated runner dictionary; no provider construction |
+| load_runner | utils/harness/runners.py | TOML path, defaulting to core/runner.toml; chat or summary profile | Merge constructor options, resolve environment values, and initialize the adapter | Model reused by requests in that profile |
 | handle_chat | handlers/chat.py | FastAPI request and app resources | Parse/log metadata, claim guard, save HumanMessage, load history, configure response | HTTP preparation error or EventSourceResponse; no manual task creation |
 | validate_api_request | utils/common/credential.py | Request only; operation comes from matched route | Generate UUID/time, call parse_request_envelope, validate/refresh session, log safe metadata | Protected user_id/args; creation/login/logout use separate parsing; 400 malformed body, 422 invalid fields, 401 rejected session |
 | parse_chat_input | handlers/chat.py | FastAPI request | Await validate_api_request(request), then validate prompt | Async return of user_id/args.prompt dictionary; original nonblank prompt preserved; invalid prompts save no messages |
@@ -110,8 +110,8 @@ Functions are ordinary module-level functions; network/database operations and l
 | sse_frontend | handlers/chat.py | Queue, request state, guards | Drain queue, yield SSE, request cleanup | Async iterator of data/error/done events; no model call or database work |
 | save_model_response | handlers/chat.py | Canonical final messages, request state, pool | Repair/select messages, prepare rows before borrowing a connection, save one atomic batch | Completion after connection exit; outside agent timeout |
 | cleanup_request | handlers/chat.py | Request state, guards | Cancel/await unfinished producer, then release matching guard | Cleanup completion or original/cleanup failure; no second agent close |
-| build_agent | utils/harness/agent.py | Runner dictionary, caller-supplied prompt and tools | Construct native model/agent with one async client | Completed agent and owned client; original failure after client cleanup |
-| build_tools | utils/harness/agent.py | None | Assemble runtime tool registry | List containing get_weather; no client creation or execution |
+| build_agent | utils/harness/agent.py | Initialized profile model, caller-supplied prompt and tools | Construct a native agent graph | Agent and an empty request-owned client slot |
+| build_tools | utils/harness/toolbox.py | None | Discover and cache chat tools from core/toolbox/ | Native tools without request context |
 | restore_history | utils/harness/agent.py | Ordered database rows | None | Native messages_from_dict results; no sorting, trimming, or execution |
 | repair_terminal_invalid_calls | utils/harness/agent.py | Completed canonical message list | New list with factual missing terminal error results | Preserve originals; repair last AIMessage invalid-call IDs only; skip ID-less/already-answered/duplicate IDs |
 | select_current_messages | utils/harness/agent.py | Repaired messages, current HumanMessage ID | None | Ordered AI/ToolMessage suffix after the unique matching HumanMessage; missing/ambiguous boundary fails |
@@ -154,7 +154,7 @@ POST /chat accepts {"user_id": integer, "args": {"prompt": string}}. user_id mus
 3. Load that user's messages directly by message_id alone and restore native history, including the saved prompt once. Release the read connection, take the configured chat runner, and create the request-local queue.
 4. Return EventSourceResponse with sse_frontend and the response-owned run_agent sender. SSE begins before provider execution. Final messages use user_id ownership under the same guard; native message IDs select the suffix but never order history.
 
-Invalid JSON/envelopes, unknown users, invalid prompts, and busy calls create no Messages. Later failures preserve previously committed input. No generic request table or permanent API-argument store remains. See [Zoom](zoom.md) for the separate callback and lifespan-owned HTTP client; chat provider construction and cleanup remain unchanged.
+Invalid JSON/envelopes, unknown users, invalid prompts, and busy calls create no Messages. Later failures preserve previously committed input. No generic request table or permanent API-argument store remains. See [Zoom](zoom.md) for the separate callback and lifespan-owned HTTP client; chat reuses the profile model constructed at startup.
 
 ### Agent invocation and final saving
 
@@ -193,7 +193,7 @@ data: {"error": true}
 
 ```
 
-sse_frontend dispatches queue items inline and performs no database/model work. Its finally invokes cleanup_request. Cleanup cancels/awaits an unfinished producer before matching guard release in an outer finally. Failed construction belongs to build_agent; returned-resource cleanup belongs to run_agent. Preparation failures use the same request cleanup.
+sse_frontend dispatches queue items inline and performs no database/model work. Its finally invokes cleanup_request. Cleanup cancels/awaits an unfinished producer before matching guard release in an outer finally. Graph construction failures flow through run_agent. Preparation failures use the same request cleanup.
 
 EventSourceResponse owns scheduling, framing, heartbeats, disconnect cancellation, and actual network sending after yield. Each function catches errors arising within its own work; handle_chat cannot catch post-return producer/sender failures. Transport failure is not treated as a generator-local exception. Cancellation does not attempt error/done delivery. There is no custom response subclass, detached task, extra coordinator, or TaskGroup around the library lifetime.
 

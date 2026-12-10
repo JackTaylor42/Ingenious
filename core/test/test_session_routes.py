@@ -64,4 +64,5 @@ def test_fresh_schema_declares_password_and_session_contract():
     table = source.split('create table sessions', 1)[1].split(');', 1)[0]
     assert all(field in table for field in ('session_id', 'user_id', 'ticket', 'start_time', 'end_time'))
     assert 'unique' in table and 'on delete cascade' in table
-    assert 'scrypt$131072$8$1$' in source
+    for table_name in ('users', 'organizations', 'roles', 'belongs'):
+        assert f'insert into {table_name}' not in source

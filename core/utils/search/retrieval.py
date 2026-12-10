@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date
 from math import hypot, sumprod
 
+from utils.common.settings import integer_setting, setting
 from utils.common.verify import validate_id
 from utils.db.chunks import _ELIGIBLE_CHUNKS, _eligibility_parameters, load_chunk_passages, load_chunks, load_visible_chunk_keys
 from utils.search.embedding import embed_texts
@@ -16,7 +17,8 @@ from utils.search.keyword import search_keyword_chunks
 logger = logging.getLogger(__name__)
 
 
-async def keyword_search_chunks(pool, index, user_id, query, *, initial_limit=100, candidate_limit=30, **filters):
+async def keyword_search_chunks(pool, index, user_id, query, *, initial_limit=integer_setting('SEARCH_INITIAL_LIMIT'),
+                                candidate_limit=integer_setting('SEARCH_CANDIDATE_LIMIT'), **filters):
     """Collect filtered keyword candidates without loading their source content."""
     if index is None:
         return []
@@ -40,7 +42,7 @@ async def keyword_search_chunks(pool, index, user_id, query, *, initial_limit=10
             if key in rows:
                 candidate = rows[key] | {'score': hit['score']}
                 candidates.append(candidate)
-        # Only return the top 30 after limiting task histories.
+        # Cap candidates after limiting task histories.
         return [row | dict(rank=rank) for rank, row in enumerate(
             limit_task_histories(candidates, candidate_limit=candidate_limit), 1)]
     except Exception as error:
@@ -48,7 +50,8 @@ async def keyword_search_chunks(pool, index, user_id, query, *, initial_limit=10
         return []
 
 
-async def semantic_search_chunks(pool, user_id, query_vector, *, initial_limit=100, candidate_limit=30, **filters):
+async def semantic_search_chunks(pool, user_id, query_vector, *, initial_limit=integer_setting('SEARCH_INITIAL_LIMIT'),
+                                candidate_limit=integer_setting('SEARCH_CANDIDATE_LIMIT'), **filters):
     """Collect filtered semantic candidates without loading their source content."""
     try:
         # cos sim is 1 - cos dist. <=> calculates cos dist.
@@ -71,7 +74,7 @@ async def semantic_search_chunks(pool, user_id, query_vector, *, initial_limit=1
         return []
 
 
-def reciprocal_rank_fusion(keyword, semantic, rank_constant=60):
+def reciprocal_rank_fusion(keyword, semantic, rank_constant=integer_setting('SEARCH_FUSION_RANK_CONSTANT')):
     """Combine keyword and semantic rankings while deduplicating identical chunk hits."""
     candidates = {}
     for rows in (keyword, semantic):
@@ -84,7 +87,8 @@ def reciprocal_rank_fusion(keyword, semantic, rank_constant=60):
                   key=lambda row: (-row['rrf_score'], row['source_type'] != 'meeting', row['chunk_id']))
 
 
-def limit_task_histories(rows, history_limit=3, candidate_limit=30):
+def limit_task_histories(rows, history_limit=integer_setting('SEARCH_TASK_HISTORY_LIMIT'),
+                         candidate_limit=integer_setting('SEARCH_CANDIDATE_LIMIT')):
     """Apply the history cap while collecting count-limited candidates."""
     if candidate_limit == 0:
         return []
@@ -105,8 +109,12 @@ def limit_task_histories(rows, history_limit=3, candidate_limit=30):
     return candidates
 
 
-def select_mmr_chunks(candidates, query_vector, limit=10, relevance_weight=0.5):
+def select_mmr_chunks(candidates, query_vector, limit=integer_setting('SEARCH_RESULT_LIMIT'), relevance_weight=None):
     """Select relevant chunks while reducing repeated information among results."""
+    if relevance_weight is None:
+        relevance_weight = float(setting('SEARCH_MMR_RELEVANCE'))
+        if not 0 <= relevance_weight <= 1:
+            raise ValueError('SEARCH_MMR_RELEVANCE must be between 0 and 1.')
     if not candidates or limit <= 0:
         return []
 
@@ -236,9 +244,9 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
         # Empty result if both searches are unavailable.
         if not keyword_rows and not semantic_rows:
             return []
-        # Directly return top-10 keyword search results if semantic is unavailable.
+        # Fall back to the same result limit for keyword-only search.
         if query_vector is None:
-            selected = keyword_rows[:10]
+            selected = keyword_rows[:integer_setting('SEARCH_RESULT_LIMIT')]
         else:
             # Limit task history again after fusion and perform MMR.
             fused = limit_task_histories(reciprocal_rank_fusion(keyword_rows, semantic_rows), candidate_limit=None)

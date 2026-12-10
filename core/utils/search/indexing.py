@@ -5,6 +5,7 @@ import logging
 from functools import partial
 
 from utils.common.guards import shield_operation
+from utils.common.settings import integer_setting
 from utils.db.chunks import save_meeting_chunks, save_task_chunks
 from utils.db.tasks import load_task_histories
 from utils.search.chunking import chunk_meeting_summary, chunk_task_snapshot, count_tokens
@@ -21,17 +22,19 @@ async def prepare_meeting_chunks(markdown, meeting_title, resources):
 
     tokenizer = resources['tokenizer']
     prefix = f'Meeting title: {meeting_title}\n\n'
-    limit = 500 - count_tokens(tokenizer, prefix)
+    budget = integer_setting('CHUNK_MAX_TOKENS', maximum=512)
+    overlap = integer_setting('CHUNK_OVERLAP_TOKENS', minimum=0)
+    limit = budget - count_tokens(tokenizer, prefix)
     if limit < 1:
         raise ValueError('Meeting title exceeds embedding input limit')
-    # Chunk the meeting into 500 tokens max and 64 overlap.
+    # Reserve token space for the title before splitting the body.
     splitter = MarkdownSplitter.from_callback(partial(count_tokens, tokenizer), limit,
-                                              overlap=min(64, limit - 1), trim=False)
+                                              overlap=min(overlap, limit - 1), trim=False)
     chunks = await asyncio.to_thread(chunk_meeting_summary, markdown, tokenizer, splitter, limit)
     texts = [prefix + chunk['text'] for chunk in chunks]
     # Double check length.
-    if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > 500:
-        raise ValueError('Prepared meeting chunk exceeds 500 tokens')
+    if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > budget:
+        raise ValueError('Prepared meeting chunk exceeds its token budget')
     embeddings = await embed_texts(resources, texts)
     return [chunk | dict(search_text=text, embedding=embedding)
             for chunk, text, embedding in zip(chunks, texts, embeddings, strict=True)]
@@ -43,15 +46,17 @@ async def prepare_task_chunks(history, resources):
 
     tokenizer = resources['tokenizer']
     prefix = f"Task name: {history['task_name']}\n\n"
-    limit = 500 - count_tokens(tokenizer, prefix)
+    budget = integer_setting('CHUNK_MAX_TOKENS', maximum=512)
+    overlap = integer_setting('CHUNK_OVERLAP_TOKENS', minimum=0)
+    limit = budget - count_tokens(tokenizer, prefix)
     if limit < 1:
         raise ValueError('Task name exceeds embedding input limit')
     splitter = TextSplitter.from_callback(partial(count_tokens, tokenizer), limit,
-                                          overlap=min(64, limit - 1), trim=False)
+                                          overlap=min(overlap, limit - 1), trim=False)
     chunks = await asyncio.to_thread(chunk_task_snapshot, history, tokenizer, splitter, limit)
     texts = [prefix + chunk['text'] for chunk in chunks]
-    if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > 500:
-        raise ValueError('Prepared task chunk exceeds 500 tokens')
+    if await asyncio.to_thread(max, map(partial(count_tokens, tokenizer), texts), default=0) > budget:
+        raise ValueError('Prepared task chunk exceeds its token budget')
     embeddings = await embed_texts(resources, texts)
     return [chunk | dict(search_text=text, embedding=embedding)
             for chunk, text, embedding in zip(chunks, texts, embeddings, strict=True)]

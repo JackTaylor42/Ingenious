@@ -30,7 +30,7 @@ Separate Tantivy deletion and insertion into delete_keyword_chunks and upsert_ke
 
 Do not pass request IDs through embedding/indexing or keyword-publication functions solely for logging. Handlers retain request IDs for their existing request diagnostics. Keep a brief purpose docstring for every new or changed function; omit unchanged functions from the implementation catalogs.
 
-Select tools before constructing an agent. Chat calls build_tools(state) to bind its authenticated user and search resources, then passes the resulting native tool list to build_agent. Meeting extraction passes its existing submission-tool list directly. build_agent receives only candidate, system_prompt, and tools; all three are required and may be supplied positionally or by name. It does not receive request state, call a tool builder, or choose default tools.
+Select tools before constructing an agent. Chat gets the startup-loaded native tools from build_tools() and passes them to build_agent. It passes authenticated context when invoking the graph. Meeting extraction passes its existing submission-tool list directly. build_agent receives only candidate, system_prompt, and tools; all three are required and may be supplied positionally or by name. It does not receive request state, call a tool builder, or choose default tools.
 
 ## Confirmed feedback decisions
 
@@ -60,7 +60,7 @@ Creation filtering uses task_history_ts for snapshots and meeting_registered_tim
 
 The frontend supplies required args.timezone as an IANA timezone name on POST /chat. parse_chat_input validates it with ZoneInfo. Bind that timezone to the tools in backend-owned state, not as another model-selectable tool argument. Convert any returned timestamp metadata to that timezone and serialize its local UTC offset; due dates remain plain dates. The full-meeting tool still returns only identifiers and Markdown, with no added timestamp fields.
 
-After authentication, load the caller's user ID and display name from PostgreSQL, reusing load_users. Use the profile lookup as the existing user-existence check when saving the new HumanMessage. Append JSON-serialized profile data, timezone, and current local date to the fixed chat instructions for this request. The model can use that visible user ID for an assignee filter. Authorization always uses the authenticated user ID captured by build_tools; a model-supplied filter never changes the caller.
+After authentication, load the caller's user ID and display name from PostgreSQL, reusing load_users. Use the profile lookup as the existing user-existence check when saving the new HumanMessage. Append JSON-serialized profile data, timezone, and current local date to the fixed chat instructions for this request. The model can use that visible user ID for an assignee filter. Authorization always uses the authenticated user ID in the graph invocation context; a model-supplied filter never changes the caller.
 
 Add get_my_organizations with no model-visible arguments and get_organization_roster with org_id only. Reuse list_user_organizations for IDs/names and validate_member followed by list_organization_members for the roster. No additional database query helper, HTTP endpoint, tool factory, or identity tool is needed.
 
@@ -89,7 +89,8 @@ Paths in this document are relative to the repository root, matching the chat pl
 | core/utils/information/meetings.py | Change | Complete Markdown and byte-range loading |
 | core/utils/db/tasks.py | Change | Return first history identity from task creation and load selected snapshots |
 | core/utils/harness/agent.py | Change | Simplify build_agent inputs, retain message helpers, and extend the fixed chat prompt; move build_tools out |
-| core/utils/harness/toolbox.py | Change | Own the existing build_tools assembly function and its bound native tool definitions alongside the weather tool |
+| core/utils/harness/toolbox.py | Change | Discover and cache chat tools from core/toolbox/ |
+| core/toolbox/ | Add | Define top-level native chat tools in public modules |
 | core/utils/harness/summary.py | Change | Update the existing build_agent call to pass the extraction prompt and submission-tool list without unused state |
 | core/handlers/chat.py | Change | Validate caller timezone, load caller profile, supply tool context, and pass explicit prompt/tool lists to agent construction |
 | frontend/Ingenious/Ask/AskActions.swift | Change | Send the local IANA timezone in the existing chat request; no screen or stream-display changes |
@@ -358,7 +359,7 @@ The full-meeting tool directly validates current meeting access and transcript r
 
 ## Function catalog: native tools and chat integration
 
-### Retrieval tool definitions inside core/utils/harness/toolbox.py
+### Retrieval tool definitions inside core/toolbox/
 
 | Function | Inputs | Output | Effects and contract | Docstring (purpose) |
 | --- | --- | --- | --- | --- |
@@ -372,7 +373,7 @@ All model-facing information tools use readable labels; their input schemas and 
 
 get_meeting_summary keeps its three-field response: Meeting ID, Organization ID, and Zoom summary Markdown. get_my_organizations returns Organization ID/Organization name pairs. No new meeting metadata, authorization query, tool argument, or database field is added to these full-source/discovery tools.
 
-These five functions are request-bound native tool definitions assembled inside the existing build_tools(state), moved from agent.py to toolbox.py. Chat imports the builder directly from toolbox.py; agent.py no longer imports tool definitions or chooses tools. It binds the authenticated user ID, pool, search resources, and validated caller timezone without exposing them as model-visible arguments. The caller passes the resulting tool list to build_agent; build_agent does not assemble tools itself. LangChain supplies schema generation, argument validation, dispatch, and tool responses; no separate factory or custom tool framework is added. Expected ID/access/source exceptions are translated at the tool boundary into native failed tool responses, preserving the invocation ID and fixed safe explanation. Use LangChain’s injected invocation runtime to identify the tool call without adding a model-visible argument; do not add a custom success/error envelope or new middleware layer. Search failures use their separately agreed empty-list convention. Unexpected execution failures retain the existing controlled chat path.
+The native chat tools are top-level definitions discovered by build_tools() from core/toolbox/. Chat passes the authenticated user ID, pool, search resources, and validated timezone as invocation context. Tools read these through ToolRuntime without exposing them as model-visible arguments. The caller passes the resulting tool list to build_agent; build_agent does not assemble tools itself. LangChain supplies schema generation, argument validation, dispatch, and tool responses; no separate factory or custom tool framework is added. Expected ID/access/source exceptions are translated at the tool boundary into native failed tool responses, preserving the invocation ID and fixed safe explanation. Use LangChain’s injected invocation runtime to identify the tool call without adding a model-visible argument; do not add a custom success/error envelope or new middleware layer. Search failures use their separately agreed empty-list convention. Unexpected execution failures retain the existing controlled chat path.
 
 ### Existing chat functions
 
@@ -382,7 +383,7 @@ These five functions are request-bound native tool definitions assembled inside 
 | parse_chat_input, core/handlers/chat.py | Existing FastAPI request with required args.prompt and args.timezone | Authenticated input including original prompt and validated timezone | Reuse session admission, preserve prompt validation, validate the IANA timezone with ZoneInfo, and reject malformed request fields through existing HTTP handling | Validate the caller’s chat prompt and timezone before building tools. |
 | handle_chat, core/handlers/chat.py | Existing FastAPI request | Existing EventSourceResponse | Authenticate, load caller ID/display name with load_users as the existing user check, save input, and include profile/timezone/pool/search handles in backend-only state; retain guard and history ordering | Prepare authenticated user context and search resources for a chat request. |
 | run_agent, core/handlers/chat.py | One runner, messages, queue, request state, pool | Existing text/completion/error queue items | Import build_tools from toolbox.py and call it once; append JSON profile data, timezone and current local date to SYSTEM_PROMPT per request; pass that prompt and completed tool list to build_agent once; preserve execution and saving | Run chat with visible caller profile data and backend-bound authorization context. |
-| build_tools, core/utils/harness/toolbox.py | Request state with authenticated user_id, pool, search resources, timezone | Existing weather tool plus five search/source/organization tools | Move the existing builder here from agent.py and define/bind the five tools directly; identity and timezone remain backend-owned; no extra factory, model client, or query during assembly | Assemble request-bound tools using the authenticated caller’s context. |
+| build_tools, core/utils/harness/toolbox.py | None | Cached native chat tools | Discover tools defined in public modules of core/toolbox/ and reject duplicate names | Keep chat tool discovery independent of request identity. |
 | build_agent, core/utils/harness/agent.py | Required runner, system_prompt, tools | Agent and one owned async client | Construct the configured model and native agent using exactly the supplied prompt and tool list; no request state, tool builder, default prompt, or implicit default tools; retain construction cleanup | Construct a native agent from an explicit provider configuration, prompt, and tool list. |
 | run_summary_agent, core/utils/harness/summary.py | One runner, transcript, meeting_id, meeting_date, members | Existing extraction completion or failure | Pass the runner, SUMMARY_PROMPT, and summary_submission to build_agent once; preserve extraction execution, budget, and cleanup | Run meeting extraction with its explicit prompt and submission tool. |
 
@@ -466,7 +467,7 @@ Decided NOT to pass request IDs to embed_index_task_history, embed_index_meeting
 
 Decided NOT to implement rebuild_keyword_index, backfill_chunks, load_unindexed_sources, load_keyword_sources, a maintenance module, or automatic retry/repair of failed indexing. Existing unindexed data and failed writes have no new maintenance repair path in this phase.
 
-Decided NOT to add build_retrieval_tools or another tool factory. Use the existing build_tools for request context binding and native LangChain tools for schemas and execution.
+Decided NOT to add build_retrieval_tools or another tool factory. Use build_tools for discovery and native LangChain runtime context, schemas, and execution.
 
 Decided NOT to pass a tool-builder callback or candidate_state into build_agent, assemble tools inside that constructor, or select implicit prompt/tool defaults there. Pass the completed tool list and prompt explicitly. Decided NOT to keep the keyword-only separator in its signature; positional and named arguments are both allowed.
 
@@ -483,7 +484,7 @@ Decided NOT to add citations, frontend source lists, new SSE events, compact too
 3. Add SQL persistence and candidate reads, then the native Tantivy schema, allowed-key search filter, serialized writes, commit/reload, and explicit deletion. Keep parent access decisions in PostgreSQL.
 4. Add indexing orchestration and wire every snapshot-producing/deleting path listed above. Verify statically that every existing insert_task/insert_manual_snapshot caller captures the history identity and that organization deletion reaches both keyword source types.
 5. Add candidate fusion, cosine MMR, source reconstruction, overlap removal, current/historical labels, and agreed degraded-search handling.
-6. Extract shared complete-task-history assembly, add full Markdown loading, and assemble the five request-bound chat tools in build_tools(state). Update chat and extraction callers to use build_agent(candidate, system_prompt, tools) with no state argument or keyword-only separator. Preserve the standalone summary runner's tool selection and chat's existing persistence/SSE boundaries.
+6. Extract shared complete-task-history assembly, add full Markdown loading, and load the native chat tools from core/toolbox/ using build_tools(). Update chat and extraction callers to use build_agent(candidate, system_prompt, tools) with no state argument or keyword-only separator. Preserve the standalone summary runner's tool selection and chat's existing persistence/SSE boundaries.
 7. Document setup and the absence of maintenance repair, and reconcile dependency declarations with the user-provisioned environment. Review the final diff for unrelated changes, logs containing source text, hidden retries, or frontend changes beyond sending timezone. Existing tests that call changed signatures or assume old return shapes must be adapted during implementation; new test scope remains deferred.
 
 Testing scope and test cases will be agreed later. These checkpoints are implementation and static-review boundaries, not claims that runtime behavior has already been validated.

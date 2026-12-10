@@ -1,0 +1,5 @@
+# Maximum calls per agent run for each listed tool.
+[call_limits]
+search_information = 10
+get_task_history = 10
+get_meeting_summary = 10

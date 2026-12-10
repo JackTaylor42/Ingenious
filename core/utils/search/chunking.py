@@ -2,6 +2,8 @@
 
 import re
 
+from utils.common.settings import integer_setting
+
 
 def count_tokens(tokenizer, text):
     """Measure chunk size using the embedding model tokenizer without special tokens."""
@@ -47,7 +49,7 @@ def meeting_bodies(markdown):
     return bodies
 
 
-def chunk_meeting_summary(markdown, tokenizer, splitter, max_tokens=500):
+def chunk_meeting_summary(markdown, tokenizer, splitter, max_tokens=integer_setting('CHUNK_MAX_TOKENS', maximum=512)):
     """Split meeting bodies into token-bounded chunks with original-file byte ranges."""
     chunks = []
     for body in meeting_bodies(markdown):
@@ -82,7 +84,7 @@ def render_task_snapshot(history):
     ])
 
 
-def chunk_task_snapshot(history, tokenizer, splitter, max_tokens=500):
+def chunk_task_snapshot(history, tokenizer, splitter, max_tokens=integer_setting('CHUNK_MAX_TOKENS', maximum=512)):
     """Split one rendered task snapshot into token-bounded chunks with character ranges."""
     text = render_task_snapshot(history)
     fragments = [(0, text)] if count_tokens(tokenizer, text) <= max_tokens else splitter.chunk_indices(text)

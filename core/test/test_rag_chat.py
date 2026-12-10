@@ -50,7 +50,7 @@ async def test_chat_binds_tools_once_and_passes_visible_profile_only_in_prompt(c
     patch_dependency(monkeypatch,chat,'save_model_response',AsyncMock())
     queue=asyncio.Queue()
     await chat.run_agent(candidate,[messages.HumanMessage(content='My tasks',id='request')],queue,state,state['pool'])
-    builder.assert_called_once_with(state)
+    builder.assert_called_once_with()
     assert len(seen)==1 and list(queue._queue)[-1]==('completed',None)
 
 
@@ -85,7 +85,7 @@ async def test_retrieval_tool_calls_and_results_persist_without_new_sse_events(c
     graph,_=native_graph([[call],[messages.AIMessageChunk(content='Final answer')]], [passage])
     async def build(*args):return built(graph)
     patch_dependency(monkeypatch,chat,'build_agent',build)
-    monkeypatch.setattr(chat,'build_tools',lambda state:[passage],raising=False)
+    monkeypatch.setattr(chat,'build_tools',lambda:[passage],raising=False)
     db=Database();state=context(pool=db);queue=asyncio.Queue();saved=[]
     async def save(connection,user_id,rows):saved.extend(rows);return list(range(len(rows)))
     patch_dependency(monkeypatch,chat,'save_messages',save)

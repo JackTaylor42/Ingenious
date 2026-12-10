@@ -127,6 +127,8 @@ def test_tool_schema_exposes_only_extracted_fields():
 async def test_submission_uses_configured_temporary_directory(tmp_path, monkeypatch):
     module = load('utils.harness.summary')
     paths = isolate(monkeypatch, tmp_path, module)
+    from utils.common import settings
+    monkeypatch.setattr(settings, 'CORE_DIRECTORY', paths.core)
     monkeypatch.setenv('TMP_DATA_DIRECTORY', 'custom/tmp')
     await function(module, 'summary_submission').ainvoke(submission())
     target = paths.core / 'custom/tmp/summary/31.json'

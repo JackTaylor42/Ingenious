@@ -3,9 +3,7 @@
 import asyncio
 import json
 import logging
-import os
 from asyncio import timeout
-from pathlib import Path
 from typing import Annotated, TypedDict
 from pydantic import Strict
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -13,6 +11,7 @@ from langchain_core.tools import tool
 from fastapi import HTTPException
 from utils.harness.agent import build_agent
 from utils.common.guards import shield_operation
+from utils.common.settings import integer_setting, path_setting
 
 
 logger = logging.getLogger(__name__)
@@ -32,10 +31,10 @@ class SummaryTask(TypedDict):
 async def summary_submission(meeting_id: Annotated[int, Strict()], topics: list[str], decisions: list[str],
                              people_mentioned: list[Annotated[int, Strict()]], tasks: list[SummaryTask]):
     """Submit extracted meeting topics, decisions, mentioned member IDs, and explicit task commitments."""
-    directory = os.environ.get('TMP_DATA_DIRECTORY')
-    if not directory or not directory.strip():
+    directory = path_setting('TMP_DATA_DIRECTORY')
+    if directory is None:
         raise HTTPException(500, detail='Internal server error.')
-    directory = Path(__file__).resolve().parents[2] / directory / 'summary'
+    directory = directory / 'summary'
     content = json.dumps(dict(meeting_id=meeting_id, topics=topics, decisions=decisions,
                               people_mentioned=people_mentioned, tasks=tasks), ensure_ascii=False)
     await shield_operation(directory.mkdir, parents=True, exist_ok=True)
@@ -60,7 +59,7 @@ async def run_summary_agent(candidate, transcript, meeting_id, meeting_date, mem
     client, failure, progress = None, None, False
     try:
         agent, client = await build_agent(candidate, SUMMARY_PROMPT, [summary_submission])
-        async with timeout(120):
+        async with timeout(integer_setting('SUMMARY_TIMEOUT_SECONDS')):
             async with await agent.astream_events({'messages': messages}, version='v3') as stream:
                 async for message in stream.messages:
                     async for event in message:

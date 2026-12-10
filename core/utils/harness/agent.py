@@ -2,10 +2,9 @@
 
 import json
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_to_dict, messages_from_dict
-import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware
-from langchain.chat_models import init_chat_model
+from utils.harness.toolbox import load_tool_call_limits
 
 
 SYSTEM_PROMPT = (
@@ -114,24 +113,10 @@ def select_current_messages(messages, human_message_id):
 
 
 async def build_agent(runner, system_prompt, tools):
-    """Build the native agent from an explicit provider configuration, prompt, and tool list."""
-    async_client = None
-    try:
-        options = {name: value for name, value in runner.items()
-                   if name not in ('weight', 'api_key_env')}
-        async_client = httpx.AsyncClient()
-        model = init_chat_model(**options, http_async_client=async_client)
-
-        # Limit max of 10 runs for each retrieval tool to prevent excessive tries.
-        limited_tools = {'search_information', 'get_task_history', 'get_meeting_summary'}
-        middleware = [ToolCallLimitMiddleware(tool_name=tool.name, run_limit=10, exit_behavior='continue')
-                      for tool in tools if tool.name in limited_tools]
-        graph = create_agent(model=model, tools=tools, system_prompt=system_prompt, middleware=middleware)
-        return graph, async_client
-    except BaseException:
-        if async_client is not None:
-            try:
-                await async_client.aclose()
-            except Exception:
-                pass  # A teardown error must not replace the initiating failure.
-        raise
+    """Build an agent around the model initialized at startup."""
+    # Cap repeated calls independently for each configured tool in this agent.
+    limits = load_tool_call_limits()
+    middleware = [ToolCallLimitMiddleware(tool_name=tool.name, run_limit=limits[tool.name], exit_behavior='continue')
+                  for tool in tools if tool.name in limits]
+    graph = create_agent(model=runner, tools=tools, system_prompt=system_prompt, middleware=middleware)
+    return graph, None
