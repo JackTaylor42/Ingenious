@@ -1,5 +1,7 @@
 # Database implementation
 
+> Use the [custom-role change plan](custom_roles.md#data-and-authorization) for the planned roles table, visibility arrays, organization rebuild, and task-source behavior.
+
 
 ## Scope and authority
 

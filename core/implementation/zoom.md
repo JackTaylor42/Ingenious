@@ -1,5 +1,7 @@
 # Zoom and manual summary implementation
 
+> Use the [custom-role change plan](custom_roles.md#write-sequences-and-meeting-guard) for the planned meeting guards and separate proposal extraction and application steps.
+
 ## Scope and structure
 
 This document records the implemented OAuth connection, meeting registration, actual-session selection, Zoom summary download, and manual Ingenious summary/task extraction. [zoom_description.md](zoom_description.md) records decisions and limitations in plain language. There are six Zoom routes plus the separate POST /meetings/summary. No webhook routes, jobs, polling, or workers are active.

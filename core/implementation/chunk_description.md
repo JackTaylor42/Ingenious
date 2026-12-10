@@ -1,5 +1,7 @@
 # Chunking, storage, and retrieval design decisions
 
+> The [custom-role change plan](custom_roles.md#function-changes) defines the planned role-based eligibility predicates and final source access check.
+
 ## Shared rules
 
 Decided to use BAAI/bge-small-en-v1.5 for embeddings and run it locally on the backend. Store its 384-number vectors in PostgreSQL using pgvector.

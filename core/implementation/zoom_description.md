@@ -1,5 +1,7 @@
 # Zoom feature design decisions
 
+> The [custom-role change plan](custom_roles.md#summary-publication-and-application) replaces the extraction-and-create flow for the planned release. The existing Zoom OAuth and manual source retrieval protocol is retained.
+
 
 ## Purpose and status
 

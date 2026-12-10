@@ -1,5 +1,7 @@
 # Information API implementation
 
+> Use the [custom-role change plan](custom_roles.md) for the planned route and helper catalogs. This document records the fixed-role implementation until the cutover.
+
 ## Scope and module ownership
 
 The 29 Information POST routes implement organization membership, meetings, tasks, histories, account deletion, and manual summary generation. [information_description.md](information_description.md) defines response fields, ordering, and endpoint decisions. [session.md](session.md) covers account creation/login/logout; [zoom.md](zoom.md) covers Zoom registration, source retrieval, and summary extraction.

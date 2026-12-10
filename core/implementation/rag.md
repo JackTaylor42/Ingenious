@@ -1,5 +1,7 @@
 # Chunking and RAG implementation plan
 
+> Use the [custom-role helper changes](custom_roles.md#function-changes) for planned search authorization, roster output, and post-commit indexing. The ranking design below is retained.
+
 ## Scope and authority
 
 This is an implementation plan, not a record of completed runtime changes. Follow the file boundaries and function-catalog format in [server_chat.md](server_chat.md). The agreed behavior is recorded in [chunk_description.md](chunk_description.md); existing database, information, and Zoom contracts remain applicable outside this extension.

@@ -1,5 +1,7 @@
 # Information API design decisions
 
+> Use the [custom-role API contracts](custom_roles.md#route-audit-and-target-contracts) for the planned organization roles, visibility, and two-step task application changes. This document records the existing API behavior.
+
 
 ## API overview
 
