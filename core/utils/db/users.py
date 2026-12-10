@@ -74,3 +74,12 @@ async def delete_user(connection, user_id):
         (user_id,),
     )
     return cursor.rowcount
+
+
+async def lock_user_account(connection, user_id):
+    """Serialize membership creation with account deletion."""
+    cursor = await connection.execute(
+        'SELECT user_id FROM users WHERE user_id = %s FOR NO KEY UPDATE',
+        (user_id,),
+    )
+    return await cursor.fetchone() is not None

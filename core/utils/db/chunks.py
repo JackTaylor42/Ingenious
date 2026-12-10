@@ -10,8 +10,7 @@ from utils.search.chunking import render_task_snapshot
 # Reuse eligibility for both rankings and keyword-hit revalidation.
 _ELIGIBLE_CHUNKS = """
 WITH scope AS (
-    SELECT org_id, visibility
-    FROM unnest(%s::integer[], %s::enum_visibility[]) AS permitted(org_id, visibility)
+    SELECT org_id, role_id FROM belongs WHERE user_id = %s
 ), filters AS (
     SELECT %s::integer AS org_id, %s::text AS zone,
            %s::date AS creation_start, %s::date AS creation_end,
@@ -22,7 +21,9 @@ WITH scope AS (
            chunk.embedding, NULL::integer AS task_id, NULL::integer AS task_history_id
     FROM meeting_chunks AS chunk
     JOIN meetings AS source USING (meeting_id)
-    JOIN scope ON scope.org_id = source.org_id AND scope.visibility = source.meeting_visibility
+    JOIN scope ON scope.org_id = source.org_id
+        AND (scope.role_id = 1 OR source.meeting_visibility IS NULL
+             OR scope.role_id = ANY(source.meeting_visibility))
     CROSS JOIN filters AS filter
     WHERE source.transcript_status = 'ready'
       AND (filter.org_id IS NULL OR source.org_id = filter.org_id)
@@ -42,7 +43,9 @@ WITH scope AS (
         ORDER BY task_history_id DESC
         LIMIT 1
     ) AS current ON true
-    JOIN scope ON scope.org_id = tasks.org_id AND scope.visibility = current.task_visibility
+    JOIN scope ON scope.org_id = tasks.org_id
+        AND (scope.role_id = 1 OR current.task_visibility IS NULL
+             OR scope.role_id = ANY(current.task_visibility))
     CROSS JOIN filters AS filter
     WHERE (filter.org_id IS NULL OR tasks.org_id = filter.org_id)
       AND (filter.creation_start IS NULL OR (history.task_history_ts AT TIME ZONE filter.zone)::date >= filter.creation_start)
@@ -54,14 +57,9 @@ WITH scope AS (
 """
 
 
-def _eligibility_parameters(scope, *, org_id=None, creation_start_date=None, creation_end_date=None,
+def _eligibility_parameters(user_id, *, org_id=None, creation_start_date=None, creation_end_date=None,
                             due_start_date=None, due_end_date=None, assignee_ids=None, caller_timezone='UTC'):
-    """Unpack scopes in search filter."""
-    # First, each org matches a list of visibility levels;
-    # Then, the list is broken into org, visibility pairs.
-    pairs = [(org, visibility) for org, visibilities in scope.items() for visibility in visibilities]
-    return ([org for org, _ in pairs], [visibility for _, visibility in pairs],
-            org_id, str(caller_timezone), creation_start_date, creation_end_date,
+    return (user_id, org_id, str(caller_timezone), creation_start_date, creation_end_date,
             due_start_date, due_end_date, assignee_ids or [])
 
 
@@ -104,20 +102,18 @@ async def delete_meeting_chunks(connection, meeting_id):
     return cursor.rowcount
 
 
-async def load_visible_chunk_keys(connection, scope, **filters):
+async def load_visible_chunk_keys(connection, user_id, **filters):
     """Identify permitted and filter-matching chunks for keyword search."""
-    if not scope:
-        return []
     cursor = await connection.execute(
         _ELIGIBLE_CHUNKS + 'SELECT source_type, parent_id, chunk_id FROM eligible',
-        _eligibility_parameters(scope, **filters),
+        _eligibility_parameters(user_id, **filters),
     )
     return [(row['source_type'], row['parent_id'], row['chunk_id']) for row in await cursor.fetchall()]
 
 
-async def load_chunks(connection, scope, keys):
+async def load_chunks(connection, user_id, keys):
     """Resolve keyword-search identities to PostgreSQL candidate rows."""
-    if not scope or not keys:
+    if not keys:
         return []
     # Unpack keys.
     source_types, parents, chunks = (list(column) for column in zip(*keys, strict=True))
@@ -129,12 +125,12 @@ async def load_chunks(connection, scope, keys):
         JOIN unnest(%s::text[], %s::integer[], %s::integer[]) AS keys(source_type, parent_id, chunk_id)
             USING (source_type, parent_id, chunk_id)
         """,
-        (*_eligibility_parameters(scope), source_types, parents, chunks),
+        (*_eligibility_parameters(user_id), source_types, parents, chunks),
     )
     return await cursor.fetchall()
 
 
-async def load_chunk_passages(pool, selected, transcript_directory, caller_timezone):
+async def load_chunk_passages(pool, selected, transcript_directory, caller_timezone, *, user_id):
     """Recover selected passages and locally dated metadata after ranking."""
     if not selected:
         return []
@@ -146,23 +142,36 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
         histories = {row['task_history_id']: row for row in await load_task_histories(connection, history_ids)}
         org_ids = list({row['org_id'] for row in histories.values()})
         task_ids = list({row['task_id'] for row in histories.values()})
+        meeting_ids.extend({row['meeting_id'] for row in histories.values() if row['meeting_id'] is not None})
         organizations = current = meetings = {}
 
         if histories:
             # Get the names of orgs mentioned in histories.
             cursor = await connection.execute(
-                'SELECT org_id, org_name FROM organizations WHERE org_id = ANY(%s::integer[])', (org_ids,),
+                """
+                SELECT org_id, org_name,
+                       ARRAY(SELECT role_id FROM roles WHERE roles.org_id = organizations.org_id) AS roles
+                FROM organizations WHERE org_id = ANY(%s::integer[])
+                """,
+                (org_ids,),
             )
-            organizations = {row['org_id']: row['org_name'] for row in await cursor.fetchall()}
+            organizations = {row['org_id']: row for row in await cursor.fetchall()}
             # Get the most recent snapshot of each selected history to know if the selected chunk is old or current.
             cursor = await connection.execute(
                 """
-                SELECT task_id, max(task_history_id) AS task_history_id
-                FROM tasks_history
-                WHERE task_id = ANY(%s::integer[])
-                GROUP BY task_id
+                SELECT tasks.task_id, current.task_history_id
+                FROM tasks
+                JOIN belongs ON belongs.org_id = tasks.org_id AND belongs.user_id = %s
+                JOIN LATERAL (
+                    SELECT task_history_id, task_visibility
+                    FROM tasks_history WHERE tasks_history.task_id = tasks.task_id
+                    ORDER BY task_history_id DESC LIMIT 1
+                ) AS current ON true
+                WHERE tasks.task_id = ANY(%s::integer[])
+                  AND (belongs.role_id = 1 OR current.task_visibility IS NULL
+                       OR belongs.role_id = ANY(current.task_visibility))
                 """,
-                (task_ids,),
+                (user_id, task_ids),
             )
             current = {row['task_id']: row['task_history_id'] for row in await cursor.fetchall()}
 
@@ -175,9 +184,12 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
                        zoom_occurrence_id, meeting_zoom_link, transcript_status, summary_status,
                        org_id, org_name
                 FROM meetings JOIN organizations USING (org_id)
-                WHERE meeting_id = ANY(%s::integer[])
+                JOIN belongs USING (org_id)
+                WHERE meeting_id = ANY(%s::integer[]) AND belongs.user_id = %s
+                  AND (belongs.role_id = 1 OR meeting_visibility IS NULL
+                       OR belongs.role_id = ANY(meeting_visibility))
                 """,
-                (meeting_ids,),
+                (meeting_ids, user_id),
             )
             meetings = {row['meeting_id']: row for row in await cursor.fetchall()}
 
@@ -189,14 +201,14 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
         if not 0 <= start < end:
             continue
         if source_type == 'meeting':
-            if parent_id not in meetings:
+            meeting = meetings.get(parent_id)
+            if meeting is None or meeting['transcript_status'] != 'ready':
                 continue
             try:
                 # Get the text of the chunk with start and end indices.
                 text = await load_meeting_markdown(parent_id, transcript_directory, start, end)
             except (OSError, ValueError):
                 continue
-            meeting = meetings[parent_id]
             metadata = {
                 'Meeting ID': parent_id,
                 'Meeting title': meeting['meeting_title'],
@@ -232,6 +244,12 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
             # See if the history is old or current for the task.
             status = 'current' if current[task_id] == parent_id else 'historical'
             text = f'Snapshot status: {status}\n{rendered[parent_id][start:end]}'
+            organization = organizations[org_id]
+            visibility = history['task_visibility']
+            if visibility is not None:
+                active_roles = set(organization['roles'])
+                visibility = [role_id for role_id in visibility if role_id in active_roles]
+            source = meetings.get(history['meeting_id'])
             metadata = {
                 'Task ID': task_id,
                 'Task history/snapshot ID': parent_id,
@@ -241,13 +259,13 @@ async def load_chunk_passages(pool, selected, transcript_directory, caller_timez
                 'Snapshot status': status,
                 'Snapshot recorded at': history['task_history_ts'].astimezone(caller_timezone).isoformat(),
                 'Assignee user IDs': history['assignees'],
-                'Task visibility': history['task_visibility'],
+                'Task visibility': visibility,
                 # Indetify the source of that history to be meeting-generated or manual.
                 'Produced by': 'meeting' if history['meeting_id'] is not None else 'manual edition',
-                'Source meeting ID': history['meeting_id'],
+                'Source meeting ID': source['meeting_id'] if source is not None and source['org_id'] == org_id else None,
                 'Editor user ID': history['editor'],
                 'Organization ID': org_id,
-                'Organization name': organizations[org_id],
+                'Organization name': organization['org_name'],
                 'Source start index': start,
                 'Source end index': end,
             }

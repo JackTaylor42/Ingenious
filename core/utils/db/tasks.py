@@ -1,7 +1,8 @@
 """Query current task snapshots and persist history on caller-owned connections."""
 
 
-async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_id=None, task_visibility=None):
+async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_id=None, visible_role_id=None,
+                                  replaced_role_id=None, moved_assignee_ids=None):
     """Return task summaries with filters applied."""
     # Current state must be selected before testing visibility or assignments.
     cursor = await connection.execute(
@@ -22,7 +23,10 @@ async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_
               WHERE source.task_id = tasks.task_id AND source.meeting_id = %s
           ))
           AND (%s::integer IS NULL OR %s = ANY(current.assignees))
-          AND (%s::enum_visibility IS NULL OR current.task_visibility = %s::enum_visibility)
+          AND (%s::integer IS NULL OR %s = 1 OR current.task_visibility IS NULL
+               OR %s = ANY(current.task_visibility))
+          AND (%s::integer IS NULL OR %s = ANY(current.task_visibility)
+               OR current.assignees && %s::integer[])
         ORDER BY tasks.task_id
         """,
         (
@@ -31,8 +35,12 @@ async def load_organization_tasks(connection, org_id, meeting_id=None, assignee_
             meeting_id,
             assignee_id,
             assignee_id,
-            task_visibility,
-            task_visibility,
+            visible_role_id,
+            visible_role_id,
+            visible_role_id,
+            replaced_role_id,
+            replaced_role_id,
+            moved_assignee_ids,
         ),
     )
     return await cursor.fetchall()
@@ -75,11 +83,11 @@ async def load_one_task_full_history(connection, task_id):
         SELECT tasks.task_id, tasks.org_id, history.task_history_id, history.task_name, history.status,
             history.task_visibility, history.overview, history.due_date, history.to_dos,
             history.assignees, history.meeting_id, history.editor, history.task_history_ts,
-            meetings.meeting_visibility,
+            meetings.meeting_visibility, meetings.meeting_id AS source_meeting_id,
             meetings.meeting_title
         FROM tasks_history AS history
         JOIN tasks ON tasks.task_id = history.task_id
-        LEFT JOIN meetings ON meetings.meeting_id = history.meeting_id
+        LEFT JOIN meetings ON meetings.meeting_id = history.meeting_id AND meetings.org_id = tasks.org_id
         WHERE history.task_id = %s
         ORDER BY history.task_history_id DESC
         """,

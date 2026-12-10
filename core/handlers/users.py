@@ -11,11 +11,11 @@ from starlette.responses import Response
 from psycopg.errors import ForeignKeyViolation
 from utils.common.credential import validate_api_request, hash_password, verify_password
 from utils.common.verify import parse_request_envelope, parse_account_args, validate_login_fields
-from utils.information.members import Role, remove_membership, require_member_roles
+from utils.information.members import remove_membership, validate_president_departure
 from utils.db.sessions import load_session, upsert_session, delete_session
-from utils.db.organizations import list_user_led_organizations, list_user_organizations, lock_organization
+from utils.db.organizations import list_user_organizations, lock_organization
 from utils.db.tasks import insert_manual_snapshot
-from utils.db.users import insert_user, load_user_password, delete_user
+from utils.db.users import insert_user, load_user_password, delete_user, lock_user_account
 from utils.search.indexing import embed_index_task_history
 
 
@@ -125,21 +125,16 @@ async def handle_delete_user(request: Request):
 
     history_ids = []
     async with request.app.state.pool.connection() as connection:
-        # Reject if there are organizations led by the user.
-        if await list_user_led_organizations(connection, user_id):
-            raise HTTPException(409, detail='Transfer leadership of every organization you lead before deleting your account.')
+        if not await lock_user_account(connection, user_id):
+            raise HTTPException(422, detail='Requested item is unavailable.')
         memberships = await list_user_organizations(connection, user_id)
         # Every request takes org locks in the same order to prevent two requests locking each other's next org.
-        memberships.sort(key=lambda row: row['org_id'])
+        for org_id in sorted(row['org_id'] for row in memberships):
+            await lock_organization(connection, org_id)
+        # Re-read memberships because their roles can change while acquiring organization locks.
+        memberships = await list_user_organizations(connection, user_id)
         for membership in memberships:
-            await lock_organization(connection, membership['org_id'])
-        # Leadership may have changed while waiting for the organization locks.
-        # Preserve the previous check to prevent locking all orgs too often.
-        for membership in memberships:
-            role, _ = (await require_member_roles(
-                connection, membership['org_id'], [user_id], [Role.Leader]))[user_id]
-            if role == Role.Leader:
-                raise HTTPException(409, detail='Transfer leadership of every organization you lead before deleting your account.')
+            await validate_president_departure(connection, membership['org_id'], membership | dict(user_id=user_id))
         # Remove each org's membership and assigned task.
         for membership in memberships:
             changes = await remove_membership(connection, membership['org_id'], user_id)

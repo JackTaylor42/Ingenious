@@ -3,35 +3,18 @@ import ast
 import re
 from pathlib import Path
 
-from information_support import APIS, SQL
-
 HERE=Path(__file__).resolve().parent
 
 
-def catalog(section):
-    return {name for name,suffix in re.findall(r'^#### (\w+)(.*)$',section,re.M) if 'retired' not in suffix}
-
-
 def test_information_function_map_matches_current_implementation_document():
-    source=(HERE.parent/'implementation/information.md').read_text()
-    sql=source.split('## SQL function catalog',1)[1].split('## Reusable information helper catalog',1)[0]
-    helpers=source.split('## Reusable information helper catalog',1)[1].split('## Inline handler rules',1)[0]
-    handlers=source.split('## Handler catalog and exact API contracts',1)[1].split('## Implementation order',1)[0]
-    # Keep checking plan coverage across the approved helper renames and row/detail split.
-    replacements={
-        'load_people':{'load_users'},
-        'insert_membership':{'insert_member'},
-        'delete_membership':{'delete_member'},
-        'load_task':{'load_task_row','load_task_detail'},
-        'load_meeting':{'load_meeting_row','load_meeting_detail'},
-    }
-    current_sql=set().union(*(replacements.get(name,{name}) for name in catalog(sql)))
-    assert current_sql=={name for _,functions in SQL.values() for name in functions}
-    assert catalog(handlers)=={item[2] for item in APIS}|{'handle_generate_meeting_summary'}
-    guide=(HERE/'information.md').read_text()
-    mapped=set(re.findall(r'^\| ([a-z_]\w*) \|',guide,re.M))
-    assert mapped==catalog(sql)|catalog(helpers)|catalog(handlers)
-    assert len(APIS)==28 and len({item[3] for item in APIS})==28
+    source = (HERE.parent / 'implementation/custom_roles.md').read_text()
+    audit = source.split('## Route audit and target contracts', 1)[1].split('## Write sequences', 1)[0]
+    registrations = ast.parse((HERE.parent / 'main.py').read_text())
+    registered = {node.args[0].value for node in ast.walk(registrations)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == 'add_api_route' and isinstance(node.args[0], ast.Constant)}
+    planned = set(re.findall(r'`(?:GET )?(/[a-z/-]+)`', audit))
+    assert registered == planned - {'/organizations/transfer-leadership'}
 
 
 def test_information_guide_references_real_test_functions():

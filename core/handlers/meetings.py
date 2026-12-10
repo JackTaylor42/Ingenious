@@ -5,24 +5,27 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import ExitStack
+from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
-from utils.information.members import Role, can_view, validate_member, validate_executive
+from utils.information.members import can_view, parse_visibility, require_edit, validate_member, validate_visibility
 from utils.db.organizations import lock_organization
 from utils.db.members import list_organization_members
 from utils.db.users import load_users
 from utils.db.tasks import (load_organization_tasks, load_meeting_related_tasks, insert_manual_snapshot,
                             insert_task, load_task_detail)
-from utils.db.meetings import (load_organization_meetings, set_meeting_visibility, delete_meeting,
+from utils.db.meetings import (load_organization_meetings, delete_meeting,
                                load_meeting_row, set_zoom_transcript_status, set_meeting_summary_status)
-from utils.information.tasks import visibility_effects
+from utils.information.tasks import eligible_assignees, load_assignee_roles, prepare_task_visibility
 from utils.information.meetings import (validate_read_meeting, validate_change_meeting, load_meeting_summary,
-                                        validate_summary_submission, prepare_summary_result)
+                                        validate_summary_submission, prepare_summary_result,
+                                        change_meeting_visibility, select_proposed_tasks, validate_meeting_access)
 from utils.harness.summary import run_summary_agent
-from utils.common.guards import shield_operation
+from utils.common.guards import claim_meeting_guard, shield_operation
 from utils.search.indexing import embed_index_task_history, publish_keyword_changes
 
 
@@ -46,7 +49,7 @@ async def handle_list_meetings(request: Request):
         meetings = await load_organization_meetings(connection, org_id)
         # List of dict, each dict represent a meeting that the user's role can view.
         meetings = [{key: meeting[key] for key in meeting_keys}
-                    for meeting in meetings if can_view(role, meeting['meeting_visibility'])]
+                    for meeting in meetings if can_view(role['role_id'], meeting['meeting_visibility'])]
     return dict(meetings=meetings)
 
 
@@ -79,124 +82,80 @@ async def handle_read_meeting(request: Request):
                      'status', 'due_date', 'assignees')
         # Check visibility for all tasks.
         for task in linked_tasks:
-            if not can_view(role, task['task_visibility']):
+            if not can_view(role['role_id'], task['task_visibility']):
                 continue
             item = {key: task[key] for key in task_keys}
             tasks.append(item)
             created_count += task['created_by_meeting']
-        detail['tasks'] = tasks
+        detail['applied_tasks'] = tasks
         detail['tasks_created_count'] = created_count
         detail['tasks_updated_count'] = len(tasks) - created_count
 
         # Get and append the meeting's summary to the return.
-        summary = await load_meeting_summary(meeting_id)
+        summary = (await load_meeting_summary(meeting_id) if meeting['summary_status'] == 'ready'
+                   else dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'proposed_tasks')))
+        proposal_keys = ('proposed_task_id', 'task_name', 'due_date', 'assignees')
+        summary['proposed_tasks'] = [{key: item[key] for key in proposal_keys}
+                                     for item in summary['proposed_tasks'] or []]
         detail = detail | summary
     return detail
 
 
 async def handle_preview_meeting_visibility(request: Request):
-    """Preview changed linked-task visibility and removed assignees without changing DB."""
+    """Preview only changes to linked tasks the caller can see."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
-    # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
-    meeting_visibility = args.get('meeting_visibility')
-    if meeting_visibility not in ('all', 'executives'):
-        raise HTTPException(422, detail='meeting_visibility must be all or executives.')
-
+    visibility = parse_visibility(args, 'meeting_visibility')
     async with request.app.state.pool.connection() as connection:
-        # Get the caller's position (role) and check if the caller is an executive/leader of this org.
-        # Return the meeting and check if the meeting belongs to the org.
-        # User belongs to the org && meeting belongs to the org => user can read the meeting.
-        meeting, role = await validate_read_meeting(connection, user_id, meeting_id)
-        if role < Role.Executive:
-            raise HTTPException(422, detail='Executive or Leader authority is required.')
+        meeting, member = await validate_read_meeting(connection, user_id, meeting_id)
+        require_edit(member, 'can_edit_meeting')
+        require_edit(member, 'can_edit_task')
         org_id = meeting['org_id']
-        # Get all meeting's related tasks.
-
-        tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id)
+        await validate_visibility(connection, org_id, member, visibility)
+        tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id,
+                                              visible_role_id=member['role_id'])
         modified_tasks = []
         for task in tasks:
-            # Skip when task visibility is already the target visibility.
-            task_visibility = task['task_visibility']
-            if task_visibility == meeting_visibility:
+            if task['task_visibility'] == visibility:
                 continue
-            # Get the list of removed user IDs.
-            removed = await visibility_effects(
-                connection, org_id, task['assignees'],
-                task_visibility, meeting_visibility
-            )
-            modified_tasks.append(dict(
-                task_id=task['task_id'],
-                task_name=task['task_name'],
-                task_status=task['status'],
-                task_visibility=meeting_visibility,
-                # Get removed users' information
-                removed_assignees=await load_users(connection, removed)
-            ))
+            _, removed = await prepare_task_visibility(connection, org_id, task, visibility)
+            modified_tasks.append(dict(task_id=task['task_id'], task_name=task['task_name'],
+                                       task_status=task['status'], task_visibility=visibility,
+                                       removed_assignees=await load_users(connection, removed)))
     return dict(modified_tasks=modified_tasks)
 
 
 async def handle_change_meeting_visibility(request: Request):
-    """Apply visibility changes and index any resulting task snapshots."""
+    """Change meeting and selected linked-task visibility atomically."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
-    # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
-    meeting_visibility = args.get('meeting_visibility')
-    if meeting_visibility not in ('all', 'executives'):
-        raise HTTPException(422, detail='meeting_visibility must be all or executives.')
-    apply_to_linked_tasks = args.get('apply_to_linked_tasks', False)
-    if type(apply_to_linked_tasks) is not bool:
+    visibility = parse_visibility(args, 'meeting_visibility')
+    apply = args.get('apply_to_linked_tasks', False)
+    if type(apply) is not bool:
         raise HTTPException(422, detail='apply_to_linked_tasks must be a boolean.')
-    
+
     history_ids = []
-    async with request.app.state.pool.connection() as connection:
-        # One change related to an org at a time.
-        # Check that caller is an executive/leader of this org.
-        # Return the meeting and check if the meeting belongs to the org.
-        # User belongs to the org && meeting belongs to the org => user can read the meeting.        
-        meeting = await validate_change_meeting(connection, user_id, org_id, meeting_id)
-
-        # Check if anything has changed from this request. Start with if the visibility has changed.
-        changed = meeting['meeting_visibility'] != meeting_visibility
-        # Keys for task full infos.
-        task_keys = (
-            'task_id', 'task_name', 'status', 'task_visibility',
-            'overview', 'due_date', 'to_dos', 'assignees',
-        )
-        if apply_to_linked_tasks:
-            # Load tasks related to this meeting.
-            tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id)
-            for task in tasks:
-                # Skip if the task visibility is already equal to the target visibility.
-                task_visibility = task['task_visibility']
-                if task_visibility == meeting_visibility:
-                    continue
-                # Get removed assignees' IDs.
-                removed = await visibility_effects(
-                    connection, org_id, task['assignees'],
-                    task_visibility, meeting_visibility,
-                )
-                # Get the full task info and change assignees to the modified version.
-                task = await load_task_detail(connection, task['task_id'])
-                if task is None or task['org_id'] != org_id:
-                    raise HTTPException(422, detail='Requested item is unavailable.')
-                snapshot = {key: task[key] for key in task_keys}
-                snapshot['task_visibility'] = meeting_visibility
-                snapshot['assignees'] = [user_id for user_id in task['assignees'] if user_id not in removed]
-                # Insert the new task history with caller as the editor
-                history_ids.append(await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot))
-                # Any task reassignment is marked as a change
-                changed = True
-
-        # Finally, set the visibility of the meeting.
-        if meeting['meeting_visibility'] != meeting_visibility:
-            await set_meeting_visibility(connection, meeting_id, meeting_visibility)
-        # Error if nothing this function changes no meeting/task status.
-        if not changed:
-            raise HTTPException(409, detail='Meeting and linked task visibility are unchanged.')
+    with ExitStack() as claims:
+        async with request.app.state.pool.connection() as connection:
+            meeting, member = await validate_change_meeting(connection, user_id, org_id, meeting_id)
+            if apply:
+                require_edit(member, 'can_edit_task')
+            await validate_visibility(connection, org_id, member, visibility)
+            changed = await change_meeting_visibility(connection, request, claims, meeting, visibility)
+            if apply:
+                tasks = await load_organization_tasks(connection, org_id, meeting_id=meeting_id,
+                                                      visible_role_id=member['role_id'])
+                for task in tasks:
+                    if task['task_visibility'] == visibility:
+                        continue
+                    current = await load_task_detail(connection, task['task_id'])
+                    snapshot, _ = await prepare_task_visibility(connection, org_id, current, visibility)
+                    history_ids.append(await insert_manual_snapshot(connection, task['task_id'], user_id, snapshot))
+            if not changed and not history_ids:
+                raise HTTPException(409, detail='Meeting and linked task visibility are unchanged.')
     if history_ids:
         await embed_index_task_history(request.app.state.pool, request.app.state.search, history_ids)
     return Response(status_code=204)
@@ -209,28 +168,29 @@ async def handle_delete_meeting(request: Request):
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
     meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
-    async with request.app.state.pool.connection() as connection:
-        # One change related to an org at a time.
-        # Check that caller is an executive/leader of this org.
-        # Return the meeting and check if the meeting belongs to the org.
-        # User belongs to the org && meeting belongs to the org => user can read the meeting.
-        await validate_change_meeting(connection, user_id, org_id, meeting_id)
-        transcript_directory = os.environ.get('TRANSCRIPT_DIRECTORY')
-        summary_directory = os.environ.get('SUMMARY_DIRECTORY')
-        if not transcript_directory or not transcript_directory.strip() or not summary_directory or not summary_directory.strip():
-            raise HTTPException(500, detail='Internal server error.')
-        await delete_meeting(connection, meeting_id)
-    # Clear Tantivy indexing.
-    await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
-    core = Path(__file__).resolve().parents[1]
-    # Remove summary files.
-    await shield_operation((core / transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
-    await shield_operation((core / summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
+    with claim_meeting_guard(request, meeting_id):
+        async with request.app.state.pool.connection() as connection:
+            # One change related to an org at a time.
+            # Check that caller is an executive/leader of this org.
+            # Return the meeting and check if the meeting belongs to the org.
+            # User belongs to the org && meeting belongs to the org => user can read the meeting.
+            await validate_change_meeting(connection, user_id, org_id, meeting_id)
+            transcript_directory = os.environ.get('TRANSCRIPT_DIRECTORY')
+            summary_directory = os.environ.get('SUMMARY_DIRECTORY')
+            if not transcript_directory or not transcript_directory.strip() or not summary_directory or not summary_directory.strip():
+                raise HTTPException(500, detail='Internal server error.')
+            await delete_meeting(connection, meeting_id)
+        # Clear Tantivy indexing.
+        await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
+        core = Path(__file__).resolve().parents[1]
+        # Remove summary files.
+        await shield_operation((core / transcript_directory / f'{meeting_id}.md').unlink, missing_ok=True)
+        await shield_operation((core / summary_directory / f'{meeting_id}.json').unlink, missing_ok=True)
     return Response(status_code=204)
 
 
 async def handle_generate_meeting_summary(request: Request):
-    """Extract meeting tasks and index their committed first snapshots."""
+    """Publish the validated summary and proposals without creating tasks."""
     parsed = await validate_api_request(request)
     user_id, meeting_id = parsed['user_id'], parsed['args'].get('meeting_id')
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
@@ -244,14 +204,7 @@ async def handle_generate_meeting_summary(request: Request):
     except (ZoneInfoNotFoundError, ValueError):
         raise HTTPException(422, detail='timezone must be a valid IANA timezone name.') from None
 
-    # Make sure no other request is also processing the same meeting.
-    guards = request.app.state.meeting_guards
-    if meeting_id in guards:
-        raise HTTPException(409, detail='Meeting processing is already in progress.')
-    owner = request.state.request_id
-    guards[meeting_id] = owner
-
-    try:
+    with claim_meeting_guard(request, meeting_id):
         pool = request.app.state.pool
         # Path to the backend root dir.
         core = Path(__file__).resolve().parents[1]
@@ -279,8 +232,7 @@ async def handle_generate_meeting_summary(request: Request):
             meeting = await load_meeting_row(connection, meeting_id)
             if meeting is None:
                 raise HTTPException(422, detail='Requested item is unavailable.')
-            # Check that caller is an executive/leader of the org the meeting belongs to.
-            await validate_executive(connection, meeting['org_id'], user_id)
+            await validate_meeting_access(connection, user_id, meeting, edit=True)
             # Make sure the summary has not been processed and transcript is ready.
             # Processing a transcript with existing summary can cause duplicated tasks.
             if meeting['summary_status'] == 'ready':
@@ -316,23 +268,20 @@ async def handle_generate_meeting_summary(request: Request):
             # Load the agent-generated temporary json summary and check structure.
             result = json.loads(await asyncio.to_thread(tmp_path.read_text, encoding='utf-8'))
             result = validate_summary_submission(result)
+            if result['meeting_id'] != meeting_id:
+                raise ValueError('Summary references another meeting.')
 
             async with pool.connection() as connection:
                 # Acquire lock when updating tasks and meeting rows.
                 await lock_organization(connection, meeting['org_id'])
                 # Get the final summary.
                 members = await list_organization_members(connection, meeting['org_id'])
-                applicable, summary = prepare_summary_result(result, members, meeting['meeting_visibility'])
+                summary = prepare_summary_result(result, members)
                 # Save the summary.
                 await shield_operation(summary_folder_path.mkdir, parents=True, exist_ok=True)
                 await shield_operation(summary_path.write_text,
                                                     json.dumps(summary, ensure_ascii=False), encoding='utf-8')
                 
-                # Update applicable tasks by adding the task row and the first task history row.
-                history_ids = []
-                for task in applicable:
-                    stored = await insert_task(connection, meeting['org_id'], True, meeting_id, task)
-                    history_ids.append(stored['task_history_id'])
                 # Update meeting summary status at last.
                 if await set_meeting_summary_status(connection, meeting_id, 'ready') != 1:
                     raise HTTPException(500, detail='Internal server error.')
@@ -354,10 +303,50 @@ async def handle_generate_meeting_summary(request: Request):
             except Exception as error:
                 logger.error('Meeting submission cleanup failed.', extra=dict(operation='meetings/summary',
                              request_id=request.state.request_id, error_type=type(error).__name__))
-        if history_ids:
-            await embed_index_task_history(pool, request.app.state.search, history_ids)
-        return Response(status_code=204)
-    finally:
-        # Release the guard.
-        if guards.get(meeting_id) == owner:
-            del guards[meeting_id]
+    return Response(status_code=204)
+
+
+async def handle_read_proposed_task(request: Request):
+    parsed = await validate_api_request(request)
+    args = parsed['args']
+    meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
+    proposal_id = validate_id(args.get('proposed_task_id'), 'proposed_task_id')
+    async with request.app.state.pool.connection() as connection:
+        meeting, _ = await validate_read_meeting(connection, parsed['user_id'], meeting_id)
+        proposal, = await select_proposed_tasks(meeting, [proposal_id])
+    return dict(overview=proposal['overview'], to_dos=proposal['to_dos'])
+
+
+async def handle_apply_proposed_tasks(request: Request):
+    parsed = await validate_api_request(request)
+    user_id, args = parsed['user_id'], parsed['args']
+    meeting_id = validate_id(args.get('meeting_id'), 'meeting_id')
+    visibility = parse_visibility(args, 'task_visibility')
+    supplied_ids = args.get('proposed_task_ids')
+    if not isinstance(supplied_ids, list) or not supplied_ids:
+        raise HTTPException(422, detail='proposed_task_ids must be a nonempty ID list.')
+    proposal_ids = list(dict.fromkeys(validate_id(value, 'proposed_task_id') for value in supplied_ids))
+
+    pool = request.app.state.pool
+    async with pool.connection() as connection:
+        meeting = await load_meeting_row(connection, meeting_id)
+        if meeting is None:
+            raise HTTPException(422, detail='Requested item is unavailable.')
+        org_id = meeting['org_id']
+        await lock_organization(connection, org_id)
+        meeting, member = await validate_read_meeting(connection, user_id, meeting_id)
+        require_edit(member, 'can_edit_task')
+        await validate_visibility(connection, org_id, member, visibility)
+        proposals = await select_proposed_tasks(meeting, proposal_ids)
+        roles = await load_assignee_roles(connection, org_id, {
+            person['user_id'] for proposal in proposals for person in proposal['assignees']
+        })
+        created = []
+        for proposal in proposals:
+            assignees = eligible_assignees([person['user_id'] for person in proposal['assignees']], roles, visibility)
+            due_date = date.fromisoformat(proposal['due_date']) if proposal['due_date'] is not None else None
+            snapshot = dict(task_name=proposal['task_name'], overview=proposal['overview'], to_dos=proposal['to_dos'],
+                            status='incomplete', task_visibility=visibility, due_date=due_date, assignees=assignees)
+            created.append(await insert_task(connection, org_id, True, meeting_id, snapshot))
+    await embed_index_task_history(pool, request.app.state.search, [row['task_history_id'] for row in created])
+    return JSONResponse(dict(task_ids=[row['task_id'] for row in created]), status_code=201)

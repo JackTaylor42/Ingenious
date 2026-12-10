@@ -11,7 +11,7 @@ NUMBER=98765432101
 CONFLICT='Zoom session is already assigned to another meeting in this organization.'
 APIS={
     'check':('handle_check_zoom_meeting',{'zoom_number':NUMBER}),
-    'add':('handle_add_zoom_meeting',{'org_id':11,'meeting_visibility':'all','title':' User Defined Title ',
+    'add':('handle_add_zoom_meeting',{'org_id':11,'meeting_visibility':None,'title':' User Defined Title ',
                                    'zoom_number':NUMBER}),
     'sessions':('handle_zoom_meeting_sessions',{'meeting_id':31}),
     'transcript':('handle_zoom_meeting_transcript',{'meeting_id':31,'uuid':'actual'}),
@@ -26,7 +26,7 @@ class Endpoint:
         self.args=deepcopy(APIS[operation][1]);self.db=database();self.events=self.db.events
         self.row=dict(meeting_id=31,org_id=11,user_id=99,meeting_zoom_number=NUMBER,meeting_zoom_uuid=None,
                       actual_time=None,scheduled_time=NOW,meeting_title='User Defined Title',
-                      transcript_status='pending',summary_status='pending',meeting_visibility='all')
+                      transcript_status='pending',summary_status='pending',meeting_visibility=None)
         self.verified=dict(uuid='actual',id=NUMBER,host_id='connected-host',start_time=NOW,end_time=NOW)
         self.access=secrets.token_urlsafe(24)
         self.client=object();self.path=tmp_path/'transcripts';self.path.mkdir()
@@ -52,7 +52,8 @@ class Endpoint:
             'publish_keyword_changes':AsyncMock(return_value=None),
             'embed_index_meeting_summary':AsyncMock(return_value=None),
             'check_zoom_access':AsyncMock(return_value={'access_token':self.access,'issuer_user_id':'connected-host'}),
-            'list_organization_members':AsyncMock(return_value=[{'user_id':7,'position':'Leader'}]),
+            'list_organization_members':AsyncMock(return_value=[{'user_id':7,'role_id':1,'can_edit_meeting':True}]),
+            'list_organization_roles':AsyncMock(return_value=[{'role_id':1},{'role_id':2},{'role_id':4}]),
             'lock_organization':AsyncMock(return_value=None),
             'load_meeting_row':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),
             'load_meeting_detail':AsyncMock(side_effect=lambda *args:deepcopy(self.row)),

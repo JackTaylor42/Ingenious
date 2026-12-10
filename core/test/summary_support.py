@@ -82,10 +82,11 @@ class Endpoint:
         self.errors = {}
         self.roster = deepcopy(ROSTER)
         self.current_roster = None
-        self.role = 'Leader'
+        self.role = 1
+        self.can_edit_meeting = True
         self.meeting = dict(meeting_id=31, org_id=11, user_id=7, meeting_title='Frontend title',
                             meeting_zoom_uuid='actual', actual_time=START, scheduled_time=START,
-                            meeting_visibility='all', transcript_status='ready', summary_status='pending')
+                            meeting_visibility=None, transcript_status='ready', summary_status='pending')
         self.payload = submission()
         self.model_error = None
         self.model_hook = None
@@ -122,7 +123,8 @@ class Endpoint:
                 return deepcopy(self.meeting)
             if name == 'list_organization_members':
                 if len(args) > 2:
-                    return [] if self.role is None else [dict(user_id=7, position=self.role)]
+                    return [] if self.role is None else [dict(user_id=7, role_id=self.role,
+                                                             can_edit_meeting=self.can_edit_meeting, can_edit_task=False)]
                 return deepcopy(self.current_roster if self.current_roster is not None
                                 and len(self.named(name)) > 1 else self.roster)
             if name == 'insert_task':

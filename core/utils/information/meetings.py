@@ -6,31 +6,47 @@ from asyncio import to_thread
 from pathlib import Path
 from datetime import date
 from fastapi import HTTPException
-from utils.db.meetings import load_meeting_detail, load_meeting_row
+from utils.common.guards import claim_meeting_guard
+from utils.db.meetings import load_meeting_detail, load_meeting_row, set_meeting_visibility
 from utils.db.organizations import lock_organization
-from utils.information.members import validate_member, validate_executive, can_view
+from utils.information.members import validate_member, require_edit, can_view
 
 
 async def validate_read_meeting(connection, user_id, meeting_id):
     """Return meeting details and the caller's role."""
     meeting = await load_meeting_detail(connection, meeting_id)
+    return meeting, await validate_meeting_access(connection, user_id, meeting)
+
+
+async def validate_meeting_access(connection, user_id, meeting, *, edit=False):
     if meeting is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
-    role = await validate_member(connection, meeting['org_id'], user_id)
-    if not can_view(role, meeting['meeting_visibility']):
+    member = await validate_member(connection, meeting['org_id'], user_id)
+    if not can_view(member['role_id'], meeting['meeting_visibility']):
         raise HTTPException(422, detail='Requested item is unavailable.')
-    return meeting, role
+    if edit:
+        require_edit(member, 'can_edit_meeting')
+    return member
 
 
 async def validate_change_meeting(connection, user_id, org_id, meeting_id):
-    """Lock the supplied organization and return its meeting after checking Executive authority."""
+    """Lock and authorize a change to a meeting in the supplied organization."""
     # Match the item to the locked organization before authorizing any change.
     await lock_organization(connection, org_id)
     meeting = await load_meeting_row(connection, meeting_id)
     if meeting is None or meeting['org_id'] != org_id:
         raise HTTPException(422, detail='Requested item is unavailable.')
-    await validate_executive(connection, org_id, user_id)
-    return meeting
+    member = await validate_meeting_access(connection, user_id, meeting, edit=True)
+    return meeting, member
+
+
+async def change_meeting_visibility(connection, request, claims, meeting, visibility):
+    """Keep the meeting claim until the caller's transaction finishes."""
+    claims.enter_context(claim_meeting_guard(request, meeting['meeting_id']))
+    if meeting['meeting_visibility'] == visibility:
+        return False
+    await set_meeting_visibility(connection, meeting['meeting_id'], visibility)
+    return True
 
 
 async def load_meeting_markdown(meeting_id, transcript_directory, start_index=None, end_index=None):
@@ -74,8 +90,8 @@ def check_summary_people_format(people):
 
 
 async def load_meeting_summary(meeting_id):
-    """Read optional summary fields. Accept and return malformed summary."""
-    summary = dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'not_applied'))
+    """Read independently validated fields from a saved summary artifact."""
+    summary = dict.fromkeys(('topics', 'decisions', 'people_mentioned', 'proposed_tasks'))
     directory = os.environ.get('SUMMARY_DIRECTORY')
     if not directory or not directory.strip():
         return summary
@@ -94,19 +110,22 @@ async def load_meeting_summary(meeting_id):
         # topic and decisions are list of strings
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
             summary[field] = value
-    task_keys = ('task_name', 'overview', 'to_dos', 'due_date', 'assignees')
+    task_keys = ('proposed_task_id', 'task_name', 'overview', 'to_dos', 'due_date', 'assignees')
     people = content.get('people_mentioned')
 
     # people is a list of {'user_id': int, 'user_name': str | None, 'first_name: str | None', 'last_name: str| None'}.
     if check_summary_people_format(people):
         summary['people_mentioned'] = people
 
-    # Check not applied tasks.
-    entries = content.get('not_applied')
+    # Validate stored proposals before exposing them to reads or application.
+    entries = content.get('proposed_tasks')
     if isinstance(entries, list):
         valid = True
+        proposal_ids = set()
         for entry in entries:
             if (not isinstance(entry, dict) or set(task_keys) != entry.keys()
+                    or type(entry['proposed_task_id']) is not int or entry['proposed_task_id'] <= 0
+                    or entry['proposed_task_id'] in proposal_ids
                     or not isinstance(entry['task_name'], str) or not entry['task_name'].strip()
                     or not isinstance(entry['overview'], str)
                     or not isinstance(entry['to_dos'], list)
@@ -114,6 +133,7 @@ async def load_meeting_summary(meeting_id):
                     or not isinstance(entry['assignees'], list)):
                 valid = False
                 break
+            proposal_ids.add(entry['proposed_task_id'])
             # Check due date in valid date YYYY-MM-DD format.
             due_date = entry['due_date']
             if due_date is not None:
@@ -132,7 +152,7 @@ async def load_meeting_summary(meeting_id):
                 valid = False
                 break
         if valid:
-            summary['not_applied'] = entries
+            summary['proposed_tasks'] = entries
     return summary
 
 
@@ -173,36 +193,34 @@ def validate_summary_submission(result):
     return result | dict(tasks=proposals)
 
 
-def prepare_summary_result(submission, members, visibility):
-    """Prepare a summary file by naming users and checking assignee positions against task visibility."""
-    # Add visibility to each task.
-    proposals = [task | dict(task_visibility=visibility) for task in submission['tasks']]
+def prepare_summary_result(submission, members):
+    """Publish every validated proposal with its meeting-local ID and original assignees."""
     # Full roster keyed by user_id.
     people = {member['user_id']: {key: member[key] for key in ('user_id', 'user_name', 'first_name', 'last_name')}
               for member in members}
-    
     mentioned = submission['people_mentioned']
-    # Check for people_mentioned users who are not in the organization roster.
-    if any(member not in people for member in mentioned) or any(
-            assignee not in people for task in proposals for assignee in task['assignees']):
+    tasks = submission['tasks']
+    if any(user_id not in people for user_id in mentioned) or any(
+            assignee not in people for task in tasks for assignee in task['assignees']):
         raise ValueError('Summary references an unavailable organization member.')
-    
-    # Non-executive member ids.
-    ordinary = {member['user_id'] for member in members if member['position'] == 'Member'}
-    applicable, skipped = [], []
-    for task in proposals:
-        # Put to skipped if the meeting is executives-only and task contains non-executives.
-        if visibility == 'executives' and ordinary.intersection(task['assignees']):
-            assignees = sorted((people[assignee] for assignee in task['assignees']),
-                               key=lambda person: (person['first_name'], person['last_name'], person['user_name'], person['user_id']))
-            skipped.append(dict(task_name=task['task_name'],
-                                overview=task['overview'], to_dos=task['to_dos'],
-                                due_date=task['due_date'].isoformat() if task['due_date'] is not None else None,
-                                assignees=assignees))
-        else:
-            applicable.append(task)
-    # Only include unapplied tasks to the summary. Applied ones are recorded in task_history.
-    summary = dict(topics=submission['topics'], decisions=submission['decisions'],
-                   people_mentioned=[people[member] for member in mentioned],
-                   not_applied=sorted(skipped, key=lambda task: task['task_name']))
-    return applicable, summary
+
+    proposals = [
+        dict(proposed_task_id=proposal_id, task_name=task['task_name'], overview=task['overview'],
+             to_dos=task['to_dos'], due_date=task['due_date'].isoformat() if task['due_date'] is not None else None,
+             assignees=sorted((people[user_id] for user_id in task['assignees']),
+                              key=lambda person: (person['first_name'], person['last_name'],
+                                                  person['user_name'], person['user_id'])))
+        for proposal_id, task in enumerate(tasks, 1)
+    ]
+    return dict(topics=submission['topics'], decisions=submission['decisions'],
+                people_mentioned=[people[user_id] for user_id in mentioned], proposed_tasks=proposals)
+
+
+async def select_proposed_tasks(meeting, proposal_ids):
+    if meeting['summary_status'] != 'ready':
+        raise HTTPException(422, detail='Meeting summary is unavailable.')
+    summary = await load_meeting_summary(meeting['meeting_id'])
+    proposals = {item['proposed_task_id']: item for item in summary['proposed_tasks'] or []}
+    if not proposals.keys() >= set(proposal_ids):
+        raise HTTPException(422, detail='Proposed task is unavailable.')
+    return [proposals[proposal_id] for proposal_id in proposal_ids]

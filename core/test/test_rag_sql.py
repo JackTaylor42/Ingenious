@@ -13,8 +13,8 @@ pytestmark=pytest.mark.rag
 
 CASES=[
     ('save_meeting_chunks',(31,[prepared()])),('save_task_chunks',(101,[prepared()])),
-    ('delete_meeting_chunks',(31,)),('load_visible_chunk_keys',({11:('all',)},)),
-    ('load_chunks',({11:('all',)},[('task',101,1)])),
+    ('delete_meeting_chunks',(31,)),('load_visible_chunk_keys',(7,)),
+    ('load_chunks',(7,[('task',101,1)])),
 ]
 
 
@@ -56,7 +56,7 @@ async def test_selected_history_loader_binds_ids_and_omits_missing_rows():
 
 
 @pytest.mark.parametrize('name,args',[
-    ('load_task_histories',([] ,)),('load_chunks',({11:('all',)},[])),('load_visible_chunk_keys',({},)),
+    ('load_task_histories',([] ,)),('load_chunks',(7,[])),
 ])
 async def test_empty_lookup_inputs_do_not_scan_unrelated_sources(name,args):
     db=Database();db.rows=[]
@@ -70,8 +70,9 @@ async def test_visible_keys_pass_organization_dates_and_indexed_assignment_param
     options=dict(org_id=11,creation_start_date=date(2026,3,8),creation_end_date=date(2026,3,8),
                  due_start_date=date(2026,4,1),due_end_date=date(2026,4,30),assignee_ids=[8],
                  caller_timezone=ZoneInfo('America/Detroit'))
-    await function(load('chunks'),'load_visible_chunk_keys')(db,{11:('all','executives')},**options)
+    await function(load('chunks'),'load_visible_chunk_keys')(db,7,**options)
     assert db.calls and not db.committed
     query=' '.join(str(sql).lower() for sql,_ in db.calls)
     assert 'task_history_ts' in query and 'due_date' in query and 'assignees' in query
     assert 'America/Detroit' not in query and '2026-03-08' not in query
+    assert db.calls[0][1][:3]==(7,11,'America/Detroit')

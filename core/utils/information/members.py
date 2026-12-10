@@ -1,72 +1,80 @@
-"""Coordinate membership deletion and return assignment changes for caller persistence."""
+"""Apply organization role, membership, and visibility rules."""
 
-from enum import IntEnum
 from fastapi import HTTPException
-from utils.db.members import delete_member, list_organization_members
+from utils.common.verify import validate_id
+from utils.db.members import delete_member, has_other_president, list_organization_members, list_organization_roles
 
 
-class Role(IntEnum):
-    Member = 1
-    Executive = 2
-    Leader = 3
-
-
-async def load_organization_member_roles(connection, org_id, user_ids):
-    """Load all members' ID and their roles in a given organization in {ID: position} format."""
-    return {row['user_id']: row['position'] for row in
-            await list_organization_members(connection, org_id, user_ids)}
-
-
-async def require_member_roles(connection, org_id, user_ids, required_roles) -> dict[int, tuple[Role | None, bool]]:
-    """Return actual roles and whether each user meets requested role."""
-    thresholds = {}
-    # Keep the strictest access if the same user appears multiple times.
-    for user_id, role in zip(user_ids, required_roles, strict=True):
-        thresholds[user_id] = max(thresholds.get(user_id, Role.Member), Role(role))
-    roles = await load_organization_member_roles(connection, org_id, list(thresholds))
-    result = {}
-    # return a dict of {user_id: (role, is_valid)}
-    for user_id, threshold in thresholds.items():
-        role = Role[roles[user_id]] if user_id in roles else None
-        result[user_id] = (role, role is not None and role >= threshold)
-    return result
+PRESIDENT = 1
+GUEST = 2
 
 
 async def validate_member(connection, org_id, user_id, detail='Requested item is unavailable.'):
-    """Require current organization membership and return the user's role."""
-    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Member]))[user_id]
-    if not valid:
+    """Require current membership and return the member's role data."""
+    members = await list_organization_members(connection, org_id, [user_id])
+    if not members:
         raise HTTPException(422, detail=detail)
-    return role
+    return members[0]
 
 
-async def validate_executive(connection, org_id, user_id):
-    """Require Executive or Leader authority and return the user's role."""
-    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Executive]))[user_id]
-    if not valid:
-        raise HTTPException(422, detail='Requested item is unavailable.' if role is None
-                            else 'Executive or Leader authority is required.')
-    return role
+async def validate_president(connection, org_id, user_id):
+    member = await validate_member(connection, org_id, user_id)
+    if member['role_id'] != PRESIDENT:
+        raise HTTPException(422, detail='President authority is required.')
+    return member
 
 
-async def validate_leader(connection, org_id, user_id):
-    """Require organization leadership and return the user's role."""
-    role, valid = (await require_member_roles(connection, org_id, [user_id], [Role.Leader]))[user_id]
-    if not valid:
-        raise HTTPException(422, detail='Leader authority is required.')
-    return role
+def require_edit(member, field):
+    if not member[field]:
+        raise HTTPException(422, detail='Edit permission is required.')
 
 
-def can_view(position, visibility):
-    """Returns is a position can have a certain level of visibility."""
-    return position is not None and (visibility == 'all' or position >= Role.Executive)
+def can_view(role_id, visibility):
+    """Visibility always requires membership, including when it is unrestricted."""
+    return role_id is not None and (role_id == PRESIDENT or visibility is None or role_id in visibility)
+
+
+def parse_visibility(args, field):
+    if field not in args:
+        raise HTTPException(422, detail=f'{field} is required.')
+    visibility = args[field]
+    if visibility is None:
+        return None
+    if not isinstance(visibility, list) or not visibility:
+        raise HTTPException(422, detail=f'{field} must be null or a nonempty role ID list.')
+    return sorted({validate_id(role_id, 'role_id') for role_id in visibility})
+
+
+async def validate_visibility(connection, org_id, member, visibility):
+    if visibility is None:
+        return
+    available = {role['role_id'] for role in await list_organization_roles(connection, org_id)}
+    if member['role_id'] not in visibility or not available.issuperset(visibility):
+        raise HTTPException(422, detail='Visibility must contain your role and only roles in this organization.')
+
+
+async def validate_president_departure(connection, org_id, member):
+    if member['role_id'] == PRESIDENT and not await has_other_president(connection, org_id, member['user_id']):
+        raise HTTPException(409, detail='Appoint another President before leaving this role or organization.')
+
+
+async def validate_role_change(connection, org_id, actor_id, member_id, role_id):
+    await validate_president(connection, org_id, actor_id)
+    target = await validate_member(connection, org_id, member_id)
+    if role_id not in {row['role_id'] for row in await list_organization_roles(connection, org_id)}:
+        raise HTTPException(422, detail='Role is unavailable in this organization.')
+    if target['role_id'] == role_id:
+        raise HTTPException(409, detail='Member already has the submitted role.')
+    if target['role_id'] == PRESIDENT:
+        if actor_id != member_id:
+            raise HTTPException(422, detail='Only a President can change their own President role.')
+        await validate_president_departure(connection, org_id, target)
 
 
 async def remove_membership(connection, org_id, member_user_id):
-    """Return all related snapshots after assignment removals and delete membership."""
-    # Prevent circular importation.
+    """Return current assignment changes and remove membership."""
     from utils.information.tasks import remove_user_assignments
 
-    changes = await remove_user_assignments(connection, org_id, member_user_id, 'all')
+    changes = await remove_user_assignments(connection, org_id, member_user_id)
     await delete_member(connection, org_id, member_user_id)
     return changes

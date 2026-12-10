@@ -1,7 +1,7 @@
 """Query meeting metadata and mutate meeting records on caller-owned connections."""
 
 
-async def load_organization_meetings(connection, org_id):
+async def load_organization_meetings(connection, org_id, role_id=None):
     """Return ordered meeting metadata with effective time and nested registrant identity."""
     cursor = await connection.execute(
         """
@@ -18,10 +18,10 @@ async def load_organization_meetings(connection, org_id):
         FROM meetings
         LEFT JOIN users
             ON users.user_id = meetings.user_id
-        WHERE org_id = %s
+        WHERE org_id = %s AND (%s::integer IS NULL OR %s = ANY(meeting_visibility))
         ORDER BY meeting_time DESC, meeting_id DESC
         """,
-        (org_id,),
+        (org_id, role_id, role_id),
     )
     return await cursor.fetchall()
 

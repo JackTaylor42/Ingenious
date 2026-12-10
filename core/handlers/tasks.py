@@ -5,14 +5,14 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
-from utils.information.members import Role, validate_member, validate_executive
+from utils.information.members import parse_visibility, require_edit, validate_member, validate_visibility
 from utils.information.tasks import validate_task_fields
 from utils.db.organizations import lock_organization
 from utils.db.users import load_users
 from utils.db.tasks import (load_organization_tasks, load_one_task_full_history, count_task_history,
                             insert_task, insert_manual_snapshot, delete_task)
 from utils.information.tasks import (validate_read_task, validate_change_task, validate_assignees,
-                                      visibility_effects, change_task_field, read_task_history)
+                                      prepare_task_visibility, change_task_field, read_task_history)
 from utils.search.indexing import embed_index_task_history, publish_keyword_changes
 
 
@@ -34,7 +34,7 @@ async def handle_list_tasks(request: Request):
         tasks = await load_organization_tasks(
             connection, org_id,
             assignee_id=user_id if scope == 'mine' else None,
-            task_visibility='all' if role == Role.Member else None,
+            visible_role_id=role['role_id'],
         )
         # Keys for tasks' brief info.
         task_keys = ('task_id', 'task_name', 'task_visibility', 'status', 'due_date')
@@ -68,8 +68,10 @@ async def handle_create_task(request: Request):
     async with request.app.state.pool.connection() as connection:
         # Only one change related to each org at a time.
         await lock_organization(connection, org_id)
-        # Check if the user is an executive.
-        await validate_executive(connection, org_id, user_id)
+        # DEPRECATED: Creation formerly required Executive authority.
+        member = await validate_member(connection, org_id, user_id)
+        require_edit(member, 'can_edit_task')
+        await validate_visibility(connection, org_id, member, task_visibility)
         # Check assginees to see if all matches the task's visibility and insert task with first task history.
         assignees = await validate_assignees(connection, org_id, assignee_ids, task_visibility)
         snapshot = dict(task_name=task_name, status='incomplete', task_visibility=task_visibility,
@@ -217,26 +219,16 @@ async def handle_change_task_visibility(request: Request):
     # Python int has larger range than postgres. Validate the id is not out of the postgres int's bound.
     org_id = validate_id(args.get('org_id'), 'org_id')
     task_id = validate_id(args.get('task_id'), 'task_id')
-    task_visibility = args.get('task_visibility')
-    if task_visibility not in ('all', 'executives'):
-        raise HTTPException(422, detail='task_visibility must be all or executives.')
+    task_visibility = parse_visibility(args, 'task_visibility')
 
     async with request.app.state.pool.connection() as connection:
-        # Only one change related to each org at a time.
-        # The caller must be an exec.
-        snapshot = await validate_change_task(connection, user_id, org_id, task_id)
-        # Check that the task belongs to the org and get its current snapshot.
-        current = snapshot
-        # Get members removed from changing visibility.
-        removed = await visibility_effects(connection, org_id, current['assignees'], current['task_visibility'], task_visibility)
-        # Preserve the other task fields in the new history row.
-        task_keys = ('task_id', 'task_name', 'status', 'task_visibility',
-                     'overview', 'due_date', 'to_dos', 'assignees')
-        snapshot = {key: current[key] for key in task_keys}
-        # Save visibility and assignment changes.
-        snapshot['task_visibility'] = task_visibility
-        snapshot['assignees'] = [user_id for user_id in current['assignees'] if user_id not in removed]
-        history_id = await insert_manual_snapshot(connection, snapshot['task_id'], user_id, snapshot)
+        current = await validate_change_task(connection, user_id, org_id, task_id)
+        member = await validate_member(connection, org_id, user_id)
+        await validate_visibility(connection, org_id, member, task_visibility)
+        if current['task_visibility'] == task_visibility:
+            raise HTTPException(409, detail='Task visibility is unchanged.')
+        snapshot, _ = await prepare_task_visibility(connection, org_id, current, task_visibility)
+        history_id = await insert_manual_snapshot(connection, task_id, user_id, snapshot)
     await embed_index_task_history(request.app.state.pool, request.app.state.search, [history_id])
     return Response(status_code=204)
 

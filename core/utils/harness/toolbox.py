@@ -121,7 +121,7 @@ def build_tools(state):
         return {'Organization ID': org_id, 'Members': [
             {'User ID': member['user_id'], 'Username': member['user_name'],
              'First name': member['first_name'], 'Last name': member['last_name'],
-             'Position': 'Leader/Executive' if member['position'] == 'Leader' else member['position']}
+             'Role ID': member['role_id'], 'Role name': member['role_name']}
             for member in members
         ]}
 

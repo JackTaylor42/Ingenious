@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rag_support import function, hit, identity, load, prepared, tokenizer, vector
+from test_custom_roles import app, org_api
 from test_postgres import postgres, create_organization, second_user
 from test_information_postgres import add_meeting, add_task
 
@@ -81,22 +82,37 @@ async def test_native_second_bad_chunk_rolls_back_entire_source_batch(postgres,s
     assert count['count']==0
 
 
-async def test_native_latest_task_visibility_controls_all_old_history_chunks(postgres):
-    p=postgres;org=await create_organization(p);member=await second_user(p)
+async def test_native_latest_task_visibility_controls_all_old_history_chunks(postgres, org_api):
+    p = postgres
+    org = await org_api.register()
+    member = await org_api.join(org)
+    role = await org_api.role(org, 'reviewer')
+    task, ids, _ = await chunked_task(p, org, [
+        dict(task_visibility=None), dict(task_visibility=[role])])
+    private = await add_meeting(p, org, transcript_status='ready', meeting_visibility=[role])
+    public = await add_meeting(p, org, transcript_status='ready', meeting_visibility=None)
     async with p.pool.connection() as connection:
-        await connection.execute("INSERT INTO belongs (user_id,org_id,position) VALUES (%s,%s,'Member')",(member,org))
-    task,ids,chunks=await chunked_task(p,org,[dict(task_visibility='all'),dict(task_visibility='executives')])
-    hidden_meeting=await add_meeting(p,org,transcript_status='ready',meeting_visibility='executives')
-    public=await add_meeting(p,org,transcript_status='ready',meeting_visibility='all')
-    async with p.pool.connection() as connection:
-        await function(load('chunks'),'save_meeting_chunks')(connection,hidden_meeting,[prepared()])
-        await load('chunks').save_meeting_chunks(connection,public,[prepared()])
-        scope=await function(load('retrieval'),'load_search_scope')(connection,member)
-    rows=await function(load('retrieval'),'semantic_search_chunks')(p.pool,scope,vector(),caller_timezone=ZoneInfo('UTC'))
-    assert all(row['source_type']!='task' or row['task_id']!=task for row in rows)
-    assert {row['parent_id'] for row in rows if row['source_type']=='meeting'}=={public}
-    async with p.pool.connection() as connection:
-        assert len(await function(load('tasks'),'load_task_histories')(connection,ids))==2
+        for meeting in (private, public):
+            await load('chunks').save_meeting_chunks(connection, meeting, [prepared()])
+
+    async def visible_rows(user):
+        async with p.pool.connection() as connection:
+            keys = await load('chunks').load_visible_chunk_keys(connection, user, org_id=org)
+        rows = await load('retrieval').semantic_search_chunks(
+            p.pool, user, vector(), org_id=org, caller_timezone=ZoneInfo('UTC'))
+        assert {(row['source_type'], row['parent_id'], row['chunk_id']) for row in rows} == set(keys)
+        return rows
+
+    before = await visible_rows(member)
+    assert [(row['source_type'], row['parent_id']) for row in before] == [('meeting', public)]
+    assert await org_api.assign(org, member, role) == (204, None)
+    for user in (member, p.user):
+        after = await visible_rows(user)
+        assert {row['parent_id'] for row in after if row['source_type'] == 'meeting'} == {private, public}
+        assert {row['task_history_id'] for row in after if row['task_id'] == task} == set(ids)
+    assert await org_api.assign(org, member, 2) == (204, None)
+    after_revoke = await visible_rows(member)
+    assert [(row['source_type'], row['parent_id']) for row in after_revoke] == [('meeting', public)]
 
 
 async def test_native_task_visibility_is_independent_of_source_meeting_and_foreign_org(postgres):
@@ -394,3 +410,35 @@ async def test_native_source_api_stays_successful_after_embedding_failure(postgr
         count=await (await connection.execute('SELECT count(*) AS count FROM task_chunks WHERE task_history_id=%s',(history[0]['task_history_id'],))).fetchone()
     assert history and count['count']==0 and failure.await_count==1
 
+
+
+async def test_native_role_change_rechecks_passages_and_hides_private_source_meeting(postgres, org_api):
+    from utils.search.retrieval import merge_passage_ranges
+
+    org = await org_api.register()
+    guest = await org_api.join(org)
+    role = await org_api.role(org, 'private')
+    meeting = await add_meeting(postgres, org, transcript_status='ready', meeting_visibility=[role])
+    _, _, chunks = await chunked_task(postgres, org, [
+        dict(meeting_id=meeting, task_visibility=[role]),
+        dict(task_visibility=None),
+    ])
+    selected = merge_passage_ranges(chunks[:1])
+    load_passages = load('chunks').load_chunk_passages
+
+    async def passages(user_id):
+        return await load_passages(postgres.pool, selected, None, ZoneInfo('UTC'), user_id=user_id)
+
+    result, = await passages(guest)
+    assert result['Source meeting ID'] is None
+    result, = await passages(postgres.user)
+    assert result['Source meeting ID'] == meeting
+    assert await org_api.call('organizations/roles/delete',
+                              dict(org_id=org, role_id=role, replacement_role_id=1)) == (204, None)
+    result, = await passages(guest)
+    assert result['Task visibility'] == []
+    assert result['Source meeting ID'] is None
+    task_id = chunks[0]['task_id']
+    assert await org_api.call('tasks/visibility',
+                              dict(org_id=org, task_id=task_id, task_visibility=[1])) == (204, None)
+    assert await passages(guest) == []

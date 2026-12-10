@@ -36,7 +36,7 @@ async def test_membership_and_account_cleanup_snapshots_are_indexed(route,monkey
         endpoint.overrides['remove_membership']=changes
         if route=='organizations/remove-member':endpoint.positions[8]='Member'
         else:endpoint.positions[7]='Member'
-    if route=='users/delete':endpoint.overrides['list_user_organizations']=[dict(org_id=11,org_name='club',position='Member')]
+    if route=='users/delete':endpoint.overrides['list_user_organizations']=[dict(org_id=11,org_name='club',role_id=2)]
     async def index(pool,search,ids):
         assert endpoint.db.committed and endpoint.db.released
         seen.extend(ids)
@@ -49,7 +49,7 @@ async def test_membership_and_account_cleanup_snapshots_are_indexed(route,monkey
 @pytest.mark.parametrize('apply',[False,True])
 async def test_meeting_visibility_indexes_only_new_linked_task_histories(monkeypatch,apply):
     endpoint=Endpoint(monkeypatch,api('meetings/visibility'));endpoint.app.state.search=resources()
-    endpoint.overrides['load_organization_tasks']=[snapshot(task_visibility='all')]
+    endpoint.overrides['load_organization_tasks']=[snapshot(task_visibility=None)]
     index=AsyncMock();patch_dependency(monkeypatch,endpoint.module,'embed_index_task_history',index,required=False)
     args=dict(endpoint.api[5],apply_to_linked_tasks=apply)
     assert (await endpoint.invoke(args))[0]==204
@@ -84,7 +84,7 @@ async def test_deletions_publish_source_ids_only_after_database_commit(monkeypat
     if route=='meetings/delete':assert not transcript.exists() and not summary.exists()
 
 
-async def test_manual_extraction_indexes_committed_tasks_without_changing_ready_status(tmp_path,monkeypatch):
+async def test_summary_publication_does_not_index_proposals(tmp_path,monkeypatch):
     from summary_support import Endpoint as Summary
     endpoint=Summary(monkeypatch,tmp_path);seen=[]
     async def index(pool,search,ids):
@@ -92,7 +92,7 @@ async def test_manual_extraction_indexes_committed_tasks_without_changing_ready_
         assert endpoint.statuses()[-1]=='ready'
         seen.extend(ids)
     patch_dependency(monkeypatch,endpoint.module,'embed_index_task_history',index,required=False)
-    assert (await endpoint.invoke())[0]==204 and seen==[201]
+    assert (await endpoint.invoke())[0]==204 and seen==[]
     assert endpoint.statuses()==['ready']
 
 

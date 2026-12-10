@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from summary_support import Endpoint, MEETING_DATE, ROSTER, SOURCE, START, SUMMARY_KEYS, TASK_KEYS, TIMEZONE, proposed, submission
+from summary_support import Endpoint, MEETING_DATE, ROSTER, SOURCE, START, TASK_KEYS, TIMEZONE, proposed, submission
 
 pytestmark = pytest.mark.zoom(16)
 
@@ -25,10 +25,11 @@ async def test_summary_missing_internal_id_is_rejected(tmp_path, monkeypatch):
     assert not endpoint.named('run_summary_agent')
 
 
-@pytest.mark.parametrize('role', [None, 'Member'])
-async def test_summary_requires_current_executive_authority(role, tmp_path, monkeypatch):
+@pytest.mark.parametrize('role', [None, 2])
+async def test_summary_requires_current_meeting_edit_authority(role, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
     endpoint.role = role
+    endpoint.can_edit_meeting = False
     assert (await endpoint.invoke())[0] == 422
     assert not endpoint.named('run_summary_agent')
     assert not endpoint.named('set_meeting_summary_status') and not endpoint.named('set_zoom_transcript_status')
@@ -80,7 +81,7 @@ async def test_unavailable_ready_transcript_marks_only_transcript_error(mode, tm
     assert 'commit' in endpoint.db.events and not endpoint.named('insert_task')
 
 
-@pytest.mark.parametrize('role', ['Executive', 'Leader'])
+@pytest.mark.parametrize('role', [1, 4])
 @pytest.mark.parametrize('summary_status', ['pending', 'error'])
 async def test_generation_inherits_backend_metadata_and_commits_after_final_file(role, summary_status, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
@@ -102,54 +103,47 @@ async def test_generation_inherits_backend_metadata_and_commits_after_final_file
     async def status(*args, **kwargs):
         if args[-1] == 'ready':
             assert (endpoint.paths.summary / '31.json').exists()
-            assert len(endpoint.named('insert_task')) == 2
+            assert not endpoint.named('insert_task')
         return await original(*args, **kwargs)
     from information_support import patch_dependency
     patch_dependency(monkeypatch, endpoint.module, 'set_meeting_summary_status', status)
     result = await endpoint.invoke({'meeting_id': 31, 'org_id': 999, 'timezone': TIMEZONE, 'meeting_date': '1900-01-01',
                                     'prompt': 'ignored', 'transcript': 'ignored', 'members': []})
     assert result == (204, None) and endpoint.payload == before
-    assert len(endpoint.named('insert_task')) == 2
+    assert not endpoint.named('insert_task')
     assert all(args[1] == 11 for name in ('list_organization_members',)
                for args, _ in endpoint.named(name))
-    for args, _ in endpoint.named('insert_task'):
-        assert args[:4] == (endpoint.db, 11, True, 31)
-    histories = [args[-1] for args, _ in endpoint.named('insert_task')]
-    assert histories[0] == dict(task_name=before['tasks'][0]['task_name'], overview=before['tasks'][0]['overview'],
-                               to_dos=before['tasks'][0]['to_dos'], assignees=[8],
-                               due_date=date(2026, 11, 9), status='incomplete', task_visibility='all')
-    assert histories[1]['due_date'] is None
-    assert all(args[3] == 31 for args, _ in endpoint.named('insert_task'))
     assert endpoint.statuses() == ['ready'] and endpoint.db.events[-2:] == ['commit', 'lease_exit']
     assert not (endpoint.paths.temporary / '31.json').exists()
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
-    assert set(final) == set(SUMMARY_KEYS)
+    assert set(final) == {'topics', 'decisions', 'people_mentioned', 'proposed_tasks'}
     assert final['people_mentioned'] == [{key: ROSTER[1][key] for key in ('user_id', 'user_name', 'first_name', 'last_name')}]
-    assert final['not_applied'] == []
-    assert not {'tasks', 'error_reason', 'meeting_id'} & final.keys()
+    assert [task['task_name'] for task in final['proposed_tasks']] == [task['task_name'] for task in before['tasks']]
+    assert [task['due_date'] for task in final['proposed_tasks']] == ['2026-11-09', None]
 
 
-@pytest.mark.parametrize('visibility', ['all', 'executives'])
+@pytest.mark.parametrize('visibility', [None, [1]])
 @pytest.mark.parametrize('tasks', [[], [proposed(assignees=[9])],
                                   [proposed(assignees=[8, 9]), proposed(task_name='Eligible', assignees=[7])],
                                   [proposed(assignees=[])]])
-async def test_visibility_skips_whole_individual_task_without_failing_meeting(visibility, tasks, tmp_path, monkeypatch):
+async def test_summary_preserves_proposals_without_assignment_filtering(visibility, tasks, tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
     endpoint.meeting['meeting_visibility'] = visibility
     endpoint.payload['tasks'] = deepcopy(tasks)
     assert await endpoint.invoke() == (204, None)
-    skipped = [task for task in tasks if visibility == 'executives' and 9 in task['assignees']]
-    assert len(endpoint.named('insert_task')) == len(tasks) - len(skipped)
+    assert not endpoint.named('insert_task')
     assert endpoint.statuses() == ['ready']
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
-    assert [task['task_name'] for task in final['not_applied']] == sorted(task['task_name'] for task in skipped)
-    for task in final['not_applied']:
-        assert set(task) == TASK_KEYS
-        source = next(value for value in skipped if value['task_name'] == task['task_name'])
-        assert task['overview'] == source['overview'] and task['to_dos'] == source['to_dos']
-        assert {person['user_id'] for person in task['assignees']} == set(source['assignees'])
-        assert all(set(person) == {'user_id', 'user_name', 'first_name', 'last_name'} for person in task['assignees'])
-    assert all(args[-1]['task_visibility'] == visibility for args, _ in endpoint.named('insert_task'))
+    proposals = final['proposed_tasks']
+    assert len(proposals) == len(tasks)
+    ids = [task['proposed_task_id'] for task in proposals]
+    assert len(set(ids)) == len(ids)
+    assert all(type(value) is int and value > 0 for value in ids)
+    for stored, original in zip(proposals, tasks, strict=True):
+        assert set(stored) == TASK_KEYS | {'proposed_task_id'}
+        assert stored['task_name'] == original['task_name']
+        assert stored['overview'] == original['overview'] and stored['to_dos'] == original['to_dos']
+        assert {person['user_id'] for person in stored['assignees']} == set(original['assignees'])
 
 
 BAD_RESULTS = [
@@ -226,10 +220,9 @@ async def test_model_or_tool_failure_cannot_be_recovered_by_a_file(file_written,
     assert not (endpoint.paths.temporary / '31.json').exists()
 
 
-@pytest.mark.parametrize('failure', ['insert_task'])
-async def test_task_database_failure_rolls_back_then_records_summary_error(failure, tmp_path, monkeypatch):
+async def test_publication_database_failure_rolls_back_then_records_summary_error(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    endpoint.errors[failure] = RuntimeError('synthetic database boundary')
+    endpoint.errors['lock_organization'] = RuntimeError('synthetic database boundary')
     await endpoint.failure()
     assert endpoint.statuses() == ['error'] and 'rollback' in endpoint.db.events
     assert endpoint.db.events.index('rollback') < endpoint.db.events.index('set_meeting_summary_status')
@@ -282,7 +275,7 @@ async def test_error_recording_failure_preserves_original_model_failure(tmp_path
 
 async def test_cancellation_does_not_publish_ready_or_leave_partial_transaction(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
-    endpoint.errors['insert_task'] = asyncio.CancelledError()
+    endpoint.errors['lock_organization'] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await endpoint.invoke()
     assert 'rollback' in endpoint.db.events and 'ready' not in endpoint.statuses()
@@ -440,11 +433,12 @@ async def test_grouped_outcomes_keep_actions_and_combined_assignees_without_spli
         proposed(task_name='Code review', to_dos=['Review backend code', 'Review frontend code'],
                  assignees=[8, 7], due_date=None)])
     assert await endpoint.invoke() == (204, None)
-    histories = [args[-1] for args, _ in endpoint.named('insert_task')]
-    assert len(endpoint.named('insert_task')) == len(histories) == 2
-    assert histories[0]['task_name'] == 'Develop Zoom features' and histories[0]['to_dos'] == actions
-    assert set(histories[0]['assignees']) == {7, 8} and histories[0]['due_date'] is None
+    assert not endpoint.named('insert_task')
     final = json.loads((endpoint.paths.summary / '31.json').read_text())
+    first, second = final['proposed_tasks']
+    assert first['task_name'] == 'Develop Zoom features' and first['to_dos'] == actions
+    assert {person['user_id'] for person in first['assignees']} == {7, 8} and first['due_date'] is None
+    assert second['task_name'] == 'Code review'
     assert final['topics'] == ['Skeletal product']
 
 
@@ -552,11 +546,12 @@ async def test_summary_cleanup_preserves_replaced_guard_owner(tmp_path, monkeypa
     assert endpoint.app.state.meeting_guards == {31: 'replacement-request'}
 
 
-async def test_summary_locks_organization_only_for_final_application(tmp_path, monkeypatch):
+async def test_summary_locks_organization_only_for_final_publication(tmp_path, monkeypatch):
     endpoint = Endpoint(monkeypatch, tmp_path)
     assert await endpoint.invoke() == (204, None)
     names = [name for name, _, _ in endpoint.calls]
-    assert names.index('run_summary_agent') < names.index('lock_organization') < names.index('insert_task')
+    assert names.index('run_summary_agent') < names.index('lock_organization') < names.index('set_meeting_summary_status')
+    assert 'insert_task' not in names
     assert endpoint.named('lock_organization') == [((endpoint.db, 11), {})]
     assert len([args for args, _ in endpoint.named('list_organization_members') if len(args) > 2]) == 1
 

@@ -108,11 +108,11 @@ def test_select_requires_unique_boundary(modules,messages,count):
     with pytest.raises(Exception):modules('agent').select_current_messages(values,'41')
 
 
-def test_build_tools_schema_has_no_resources(modules,monkeypatch):
+def test_build_tools_schema_has_no_resources(monkeypatch):
     import httpx
-    monkeypatch.setattr(httpx,'AsyncClient',Mock(side_effect=AssertionError('No HTTP during tool assembly')))
-    tools=modules('agent').build_tools()
-    tools=list(tools.values()) if isinstance(tools,dict) else tools
-    weather=next(t for t in tools if t.name=='getWeather')
-    assert weather.description
-    assert set(weather.args_schema.model_json_schema()['properties'])=={'lat','lon'}
+    from rag_support import context, tools
+
+    monkeypatch.setattr(httpx, 'AsyncClient', Mock(side_effect=AssertionError('No HTTP during tool assembly')))
+    for tool in tools(context()).values():
+        properties = tool.tool_call_schema.model_json_schema().get('properties', {})
+        assert not {'user_id', 'pool', 'search', 'runtime', 'timezone'} & properties.keys()

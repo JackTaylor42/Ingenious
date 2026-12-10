@@ -47,11 +47,11 @@ async def test_add_rejects_invalid_input_before_provider_or_insert(monkeypatch,t
 
 
 @pytest.mark.zoom(9)
-@pytest.mark.parametrize('position',['Leader','Executive','Member',None])
-async def test_add_authority_and_user_title_with_fresh_zoom_values(monkeypatch,tmp_path,position):
+@pytest.mark.parametrize(('role_id','can_edit'),[(1,True),(4,True),(2,False),(None,False)])
+async def test_add_authority_and_user_title_with_fresh_zoom_values(monkeypatch,tmp_path,role_id,can_edit):
     e=Endpoint(monkeypatch,'add',tmp_path)
-    e.dependencies['list_organization_members'].return_value=[] if position is None else [{'user_id':7,'position':position}]
-    if position not in ('Leader','Executive'):
+    e.dependencies['list_organization_members'].return_value=[] if role_id is None else [dict(user_id=7,role_id=role_id,can_edit_meeting=can_edit)]
+    if not can_edit:
         with pytest.raises(HTTPException) as error:await e.invoke()
         assert error.value.status_code==422 and not e.called('insert_zoom_meeting')
         return
@@ -67,7 +67,7 @@ async def test_add_authority_and_user_title_with_fresh_zoom_values(monkeypatch,t
 @pytest.mark.zoom(9)
 async def test_add_rechecks_demoted_member_before_insertion(monkeypatch,tmp_path):
     e=Endpoint(monkeypatch,'add',tmp_path)
-    e.dependencies['list_organization_members'].side_effect=[[{'user_id':7,'position':'Leader'}],[]]
+    e.dependencies['list_organization_members'].side_effect=[[dict(user_id=7,role_id=1,can_edit_meeting=True)],[]]
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert error.value.status_code==422 and not e.called('insert_zoom_meeting')
 
@@ -88,13 +88,13 @@ async def test_add_only_translates_named_pending_duplicate(monkeypatch,tmp_path,
 
 
 @pytest.mark.zoom(10)
-@pytest.mark.parametrize('position',['Leader','Executive','Member',None])
+@pytest.mark.parametrize(('role_id','can_edit'),[(1,True),(4,True),(2,False),(None,False)])
 @pytest.mark.parametrize('empty',[False,True])
-async def test_sessions_derive_org_from_meeting_and_never_mutate(monkeypatch,tmp_path,position,empty):
+async def test_sessions_derive_org_from_meeting_and_never_mutate(monkeypatch,tmp_path,role_id,can_edit,empty):
     e=Endpoint(monkeypatch,'sessions',tmp_path)
-    e.dependencies['list_organization_members'].return_value=[] if position is None else [{'user_id':7,'position':position}]
+    e.dependencies['list_organization_members'].return_value=[] if role_id is None else [dict(user_id=7,role_id=role_id,can_edit_meeting=can_edit)]
     if empty:e.dependencies['load_zoom_past_sessions'].return_value=[]
-    if position not in ('Leader','Executive'):
+    if not can_edit:
         with pytest.raises(HTTPException) as error:await e.invoke()
         assert error.value.status_code==422 and not e.called('load_zoom_past_sessions')
     else:
@@ -141,19 +141,22 @@ async def test_transcript_rejects_invalid_uuid_before_zoom(monkeypatch,tmp_path,
 
 
 @pytest.mark.zoom(11)
-@pytest.mark.parametrize('state',['processed','ordinary','nonmember','busy'])
+@pytest.mark.parametrize('state',['processed','ordinary','hidden','nonmember','busy'])
 async def test_transcript_admission_rejects_before_association(monkeypatch,tmp_path,state):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
     if state=='processed':e.row['summary_status']='ready'
-    if state=='ordinary':e.dependencies['list_organization_members'].return_value=[{'user_id':7,'position':'Member'}]
+    if state=='ordinary':e.dependencies['list_organization_members'].return_value=[dict(user_id=7,role_id=2,can_edit_meeting=False)]
+    if state=='hidden':
+        e.row['meeting_visibility']=[1]
+        e.dependencies['list_organization_members'].return_value=[dict(user_id=7,role_id=4,can_edit_meeting=True)]
     if state=='nonmember':e.dependencies['list_organization_members'].return_value=[]
     if state=='busy':e.app.state.meeting_guards[31]='other-owner'
     with pytest.raises(HTTPException) as error:await e.invoke()
     expected=409 if state in ('processed','busy') else 422
     assert error.value.status_code==expected
     if state=='processed':assert error.value.detail=='Meeting has already been processed.'
-    if state=='busy':assert error.value.detail=='Transcript retrieval is already in progress.'
-    assert len(e.called('load_zoom_past_session'))==(0 if state=='busy' else 1)
+    if state=='busy':assert error.value.detail=='Meeting processing is already in progress.'
+    assert not e.called('check_zoom_access') and not e.called('load_zoom_past_session')
     assert len(e.called('list_organization_members'))==(0 if state=='busy' else 1)
     assert not e.called('associate_zoom_meeting_session') and not list(e.path.iterdir())
     assert e.app.state.meeting_guards==({31:'other-owner'} if state=='busy' else {})
@@ -166,7 +169,8 @@ async def test_transcript_rechecks_session_identity_before_association(monkeypat
     e=Endpoint(monkeypatch,'transcript',tmp_path);e.verified[field]=value
     with pytest.raises(HTTPException) as error:await e.invoke()
     assert (error.value.status_code,error.value.detail)==(422,'Zoom meeting is unavailable.')
-    assert not e.called('list_organization_members') and not e.called('lock_organization')
+    e.dependencies['list_organization_members'].assert_awaited_once_with(e.db,11,[7])
+    assert not e.called('lock_organization')
     assert not e.called('associate_zoom_meeting_session') and not e.called('load_zoom_meeting_summary')
     assert e.app.state.meeting_guards=={}
 
@@ -394,28 +398,21 @@ async def test_changed_connection_host_before_summary_fetch_is_rejected(monkeypa
 
 
 @pytest.mark.zoom(11)
-@pytest.mark.parametrize('change',['deleted','processed','demoted'])
-async def test_association_rechecks_local_state_after_provider_verification(monkeypatch,tmp_path,change):
+async def test_admitted_transcript_continues_after_role_loss_during_provider_verification(monkeypatch,tmp_path):
     e=Endpoint(monkeypatch,'transcript',tmp_path)
-    if change=='demoted':
-        original=e.dependencies['load_zoom_past_session'].side_effect
-        async def demote(*args):
-            e.dependencies['list_organization_members'].return_value=[]
-            return original(*args)
-        e.dependencies['load_zoom_past_session'].side_effect=demote
-    else:
-        e.dependencies['load_meeting_row'].side_effect=[e.row,None if change=='deleted' else e.row|{'summary_status':'ready'}]
-    with pytest.raises(HTTPException) as error:await e.invoke()
-    assert error.value.status_code==(409 if change=='processed' else 422)
-    if change=='deleted':
-        e.dependencies['list_organization_members'].assert_not_awaited()
-    else:
-        e.dependencies['list_organization_members'].assert_awaited_once_with(e.db,11,[7])
+    original=e.dependencies['load_zoom_past_session'].side_effect
+
+    async def demote(*args):
+        assert e.app.state.meeting_guards[31]=='meeting-request'
+        e.dependencies['list_organization_members'].return_value=[]
+        return original(*args)
+
+    e.dependencies['load_zoom_past_session'].side_effect=demote
+    assert (await e.invoke()).status_code==204
+    e.dependencies['list_organization_members'].assert_awaited_once_with(e.db,11,[7])
     e.dependencies['lock_organization'].assert_awaited_once_with(e.db,11)
-    if change!='demoted':
-        assert [call.args for call in e.called('load_meeting_row')]==[(e.db,31),(e.db,31)]
-    assert not e.called('associate_zoom_meeting_session') and not e.called('load_zoom_meeting_summary')
-    assert not list(e.path.iterdir()) and e.app.state.meeting_guards=={}
+    assert e.called('associate_zoom_meeting_session') and e.called('load_zoom_meeting_summary')
+    assert e.app.state.meeting_guards=={}
 
 
 @pytest.mark.zoom(12)

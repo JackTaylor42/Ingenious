@@ -5,7 +5,7 @@ async def get_organization(connection, org_id):
     """Return organization metadata or None."""
     cursor = await connection.execute(
         """
-        SELECT org_id, org_name, leader_id, register_ts
+        SELECT org_id, org_name, register_ts
         FROM organizations
         WHERE org_id = %s
         """,
@@ -28,24 +28,15 @@ async def lock_organization(connection, org_id):
 
 
 async def list_user_organizations(connection, user_id):
-    """Return the user's organizations ordered by effective role, then organization name."""
+    """Return current memberships, with President organizations first."""
     cursor = await connection.execute(
         """
-        SELECT organizations.org_id, organizations.org_name,
-            CASE
-                WHEN belongs.user_id = organizations.leader_id THEN 'Leader'
-                ELSE belongs.position::text
-            END AS position
+        SELECT organizations.org_id, organizations.org_name, belongs.role_id, roles.role_name
         FROM organizations
-        JOIN belongs
-            ON belongs.org_id = organizations.org_id
+        JOIN belongs USING (org_id)
+        JOIN roles USING (org_id, role_id)
         WHERE belongs.user_id = %s
-        ORDER BY CASE
-                     WHEN belongs.user_id = organizations.leader_id THEN 1
-                     WHEN belongs.position = 'Executive' THEN 2
-                     ELSE 3
-                 END,
-                 organizations.org_name, organizations.org_id
+        ORDER BY (belongs.role_id = 1) DESC, organizations.org_name, organizations.org_id
         """,
         (user_id,),
     )
@@ -77,58 +68,29 @@ async def list_all_organizations(connection):
     return await cursor.fetchall()
 
 
-async def list_user_led_organizations(connection, user_id):
-    """Return organization IDs that the user leads."""
+async def insert_organization(connection, org_name, user_id, register_ts):
+    """Create an organization, its built-in roles, and its first President."""
     cursor = await connection.execute(
         """
-        SELECT org_id
-        FROM organizations
-        WHERE leader_id = %s
-        ORDER BY org_id
-        """,
-        (user_id,),
-    )
-    return await cursor.fetchall()
-
-
-async def insert_organization(connection, org_name, leader_id, register_ts):
-    """Defer the leader-membership constraint, add an org, and return the new organization ID."""
-    await connection.execute(
-        """
-        SET CONSTRAINTS organizations_leader_membership DEFERRED
-        """,
-    )
-    cursor = await connection.execute(
-        """
-        INSERT INTO organizations (org_name, leader_id, register_ts)
-        VALUES (%s, %s, %s)
+        INSERT INTO organizations (org_name, register_ts)
+        VALUES (%s, %s)
         RETURNING org_id
         """,
-        (org_name, leader_id, register_ts),
+        (org_name, register_ts),
     )
-    # Insert the leader's belongs row.
     org_id = (await cursor.fetchone())['org_id']
     await connection.execute(
         """
-        INSERT INTO belongs (user_id, org_id, position)
-        VALUES (%s, %s, %s)
+        INSERT INTO roles (org_id, role_id, role_name, can_edit_meeting, can_edit_task)
+        VALUES (%s, 1, 'president', true, true), (%s, 2, 'guest', false, false)
         """,
-        (leader_id, org_id, 'Executive')
+        (org_id, org_id),
+    )
+    await connection.execute(
+        'INSERT INTO belongs (org_id, user_id, role_id) VALUES (%s, %s, 1)',
+        (org_id, user_id),
     )
     return org_id
-
-
-async def update_organization_leader(connection, org_id, leader_id):
-    """Update a leader ID and return the affected row count."""
-    cursor = await connection.execute(
-        """
-        UPDATE organizations
-        SET leader_id = %s
-        WHERE org_id = %s
-        """,
-        (leader_id, org_id),
-    )
-    return cursor.rowcount
 
 
 async def delete_organization(connection, org_id):

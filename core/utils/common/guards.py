@@ -1,6 +1,8 @@
 """Guard-related tools."""
 
 import asyncio
+from contextlib import contextmanager
+from fastapi import HTTPException
 
 
 async def shield_operation(operation, *args, **kwargs):
@@ -39,3 +41,18 @@ async def shield_operation(operation, *args, **kwargs):
     if succeeded:
         return result
     raise result
+
+
+@contextmanager
+def claim_meeting_guard(request, meeting_id):
+    """Hold a process-local claim through publication or transaction completion."""
+    guards = request.app.state.meeting_guards
+    if meeting_id in guards:
+        raise HTTPException(409, detail='Meeting processing is already in progress.')
+    owner = request.state.request_id
+    guards[meeting_id] = owner
+    try:
+        yield
+    finally:
+        if guards.get(meeting_id) == owner:
+            del guards[meeting_id]

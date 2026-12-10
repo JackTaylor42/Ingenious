@@ -42,17 +42,18 @@ async def test_membership_removal_composes_real_assignment_cleanup(monkeypatch):
 @pytest.mark.information(7)
 @pytest.mark.zoom(17)
 @pytest.mark.integration
-async def test_summary_reader_returns_stored_people_and_visibility_skips(tmp_path,monkeypatch):
+async def test_summary_reader_returns_stored_people_and_proposals(tmp_path,monkeypatch):
     import json
     from information_support import person
     from summary_support import skipped
     module=load('utils.information.meetings');monkeypatch.setenv('SUMMARY_DIRECTORY',str(tmp_path))
-    entries=[skipped(task_name='z'),skipped(task_name='a'),skipped(task_name='a')]
+    entries=[skipped(task_name=name,proposed_task_id=index)
+             for index,name in enumerate(('z','a','a'),1)]
     (tmp_path/'31.json').write_text(json.dumps(dict(topics=[],decisions=['Agreed'],
-      people_mentioned=[person(8)],not_applied=entries,error_reason='retired')))
+      people_mentioned=[person(8)],proposed_tasks=entries,error_reason='retired')))
     summary=await module.load_meeting_summary(31)
     assert summary==dict(topics=[],decisions=['Agreed'],people_mentioned=[person(8)],
-                         not_applied=entries)
+                         proposed_tasks=entries)
 
 
 @pytest.mark.information(12)

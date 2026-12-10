@@ -17,12 +17,16 @@ pytestmark=pytest.mark.rag
 def search(monkeypatch):
     module=load('retrieval');pool=Transactions();shared=resources(session=object(),tokenizer=tokenizer(),index=object())
     spies={
-        'load_search_scope':AsyncMock(return_value={11:('all',)}),
         'embed_texts':AsyncMock(return_value=[vector()]),
         'keyword_search_chunks':AsyncMock(return_value=[hit(1)]),
         'semantic_search_chunks':AsyncMock(return_value=[hit(2,source='meeting',parent=31)]),
         'load_chunk_passages':AsyncMock(return_value=[{'Source type':'task','Task ID':21,'Task history/snapshot ID':101,'Passage text':'passage'}]),
     }
+    async def current_chunks(connection, user_id, keys):
+        assert user_id==7
+        return [dict(hit(chunk_id,parent=parent_id),source_type=source_type)
+                for source_type,parent_id,chunk_id in keys]
+    spies['load_chunks']=AsyncMock(side_effect=current_chunks)
     for name,spy in spies.items():patch_dependency(monkeypatch,module,name,spy)
     return module,pool,shared,spies
 
@@ -113,6 +117,7 @@ async def test_only_mmr_selected_chunks_load_source_text(search,monkeypatch):
     descriptors=spies['load_chunk_passages'].await_args.args[1]
     assert {row['parent_id'] for row in descriptors}=={105,110}
     assert all('user_id' not in row for row in descriptors)
+    assert spies['load_chunk_passages'].await_args.kwargs['user_id']==7
 
 
 async def test_keyword_history_limit_keeps_later_task_within_initial_cap(monkeypatch):
@@ -122,7 +127,7 @@ async def test_keyword_history_limit_keeps_later_task_within_initial_cap(monkeyp
     patch_dependency(monkeypatch,module,'load_visible_chunk_keys',AsyncMock(return_value=[identity(row) for row in rows]))
     query=Mock(return_value=raw);patch_dependency(monkeypatch,module,'search_keyword_chunks',query)
     patch_dependency(monkeypatch,module,'load_chunks',AsyncMock(return_value=rows))
-    result=await function(module,'keyword_search_chunks')(pool,object(),{11:('all',)},'query',caller_timezone=ZoneInfo('UTC'))
+    result=await function(module,'keyword_search_chunks')(pool,object(),7,'query',caller_timezone=ZoneInfo('UTC'))
     assert [row['chunk_id'] for row in result]==[1,2,3,100]
     assert query.call_count==1
 
@@ -134,22 +139,21 @@ async def test_keyword_candidate_failures_become_empty(monkeypatch,failed):
         spy=Mock(return_value=value) if name=='search_keyword_chunks' else AsyncMock(return_value=value)
         if name==failed:spy.side_effect=RuntimeError('synthetic keyword dependency')
         patch_dependency(monkeypatch,module,name,spy)
-    assert await function(module,'keyword_search_chunks')(pool,object(),{11:('all',)},'query',caller_timezone=ZoneInfo('UTC'))==[]
+    assert await function(module,'keyword_search_chunks')(pool,object(),7,'query',caller_timezone=ZoneInfo('UTC'))==[]
 
 
-@pytest.mark.parametrize('org_id,expected',[(None,{11:('all',),12:('all','executives')}),(11,{11:('all',)}),(99,{})])
-async def test_scope_derives_current_roles_and_optional_org(monkeypatch,org_id,expected):
-    module=load('retrieval')
-    patch_dependency(monkeypatch,module,'list_user_organizations',AsyncMock(return_value=[
-        dict(org_id=11,org_name='one',position='Member'),dict(org_id=12,org_name='two',position='Executive')]))
-    assert await function(module,'load_search_scope')(object(),7,org_id)==expected
+async def test_final_recheck_drops_revoked_candidates(search):
+    module,pool,shared,spies=search
+    spies['load_chunks'].side_effect=None
+    spies['load_chunks'].return_value=[]
+    assert await function(module,'search_chunks')(pool,shared,7,'query',caller_timezone=ZoneInfo('UTC'))==[]
 
 
 async def test_semantic_query_failure_returns_empty():
     from support import Database
     db=Database(fail='execute',error=RuntimeError('synthetic vector SQL'))
     assert await function(load('retrieval'),'semantic_search_chunks')(
-        db,{11:('all',)},vector(),caller_timezone=ZoneInfo('UTC'))==[]
+        db,7,vector(),caller_timezone=ZoneInfo('UTC'))==[]
 
 
 async def test_combined_pool_reapplies_three_history_limit_after_fusion(search,monkeypatch):
@@ -179,9 +183,9 @@ async def test_510_content_token_query_is_accepted_without_prefix(search):
     assert spies['keyword_search_chunks'].await_count==1
 
 
-async def test_scope_failure_returns_empty_instead_of_terminating_tool(search):
+async def test_final_access_check_failure_returns_empty_instead_of_terminating_tool(search):
     module,pool,shared,spies=search
-    spies['load_search_scope'].side_effect=RuntimeError('synthetic membership query failure')
+    spies['load_chunks'].side_effect=RuntimeError('synthetic membership query failure')
     assert await function(module,'search_chunks')(pool,shared,7,'query',caller_timezone=ZoneInfo('UTC'))==[]
 
 

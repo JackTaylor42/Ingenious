@@ -9,8 +9,6 @@ from math import hypot, sumprod
 
 from utils.common.verify import validate_id
 from utils.db.chunks import _ELIGIBLE_CHUNKS, _eligibility_parameters, load_chunk_passages, load_chunks, load_visible_chunk_keys
-from utils.db.organizations import list_user_organizations
-from utils.information.members import Role, can_view
 from utils.search.embedding import embed_texts
 from utils.search.keyword import search_keyword_chunks
 
@@ -18,13 +16,13 @@ from utils.search.keyword import search_keyword_chunks
 logger = logging.getLogger(__name__)
 
 
-async def keyword_search_chunks(pool, index, scope, query, *, initial_limit=100, candidate_limit=30, **filters):
+async def keyword_search_chunks(pool, index, user_id, query, *, initial_limit=100, candidate_limit=30, **filters):
     """Collect filtered keyword candidates without loading their source content."""
-    if index is None or not scope:
+    if index is None:
         return []
     try:
         async with pool.connection() as connection:
-            keys = await load_visible_chunk_keys(connection, scope, **filters)
+            keys = await load_visible_chunk_keys(connection, user_id, **filters)
         if not keys:
             return []
         # Keyword search from Tantivy.
@@ -34,7 +32,7 @@ async def keyword_search_chunks(pool, index, scope, query, *, initial_limit=100,
         keys = [(row['source_type'], row['parent_id'], row['chunk_id']) for row in hits]
         # Get the actual data from PostgreSQL.
         async with pool.connection() as connection:
-            rows = await load_chunks(connection, scope, keys)
+            rows = await load_chunks(connection, user_id, keys)
         rows = {(row['source_type'], row['parent_id'], row['chunk_id']): row for row in rows}
         # Append score to the chunk rows.
         candidates = []
@@ -50,10 +48,8 @@ async def keyword_search_chunks(pool, index, scope, query, *, initial_limit=100,
         return []
 
 
-async def semantic_search_chunks(pool, scope, query_vector, *, initial_limit=100, candidate_limit=30, **filters):
+async def semantic_search_chunks(pool, user_id, query_vector, *, initial_limit=100, candidate_limit=30, **filters):
     """Collect filtered semantic candidates without loading their source content."""
-    if not scope:
-        return []
     try:
         # cos sim is 1 - cos dist. <=> calculates cos dist.
         async with pool.connection() as connection:
@@ -64,7 +60,7 @@ async def semantic_search_chunks(pool, scope, query_vector, *, initial_limit=100
                 ORDER BY score DESC, source_type, chunk_id
                 LIMIT %s
                 """,
-                (*_eligibility_parameters(scope, **filters), json.dumps(query_vector), initial_limit),
+                (*_eligibility_parameters(user_id, **filters), json.dumps(query_vector), initial_limit),
             )
             rows = await cursor.fetchall()
         # Apply task limit.
@@ -73,14 +69,6 @@ async def semantic_search_chunks(pool, scope, query_vector, *, initial_limit=100
     except Exception as error:
         logger.warning('Semantic search failed', extra=dict(error_type=type(error).__name__))
         return []
-
-
-async def load_search_scope(connection, user_id, org_id=None):
-    """Derive the existing membership-based search scope."""
-    return {row['org_id']: tuple(visibility for visibility in ('all', 'executives')
-                                 if can_view(Role[row['position']], visibility))
-            for row in await list_user_organizations(connection, user_id)
-            if org_id is None or row['org_id'] == org_id}
 
 
 def reciprocal_rank_fusion(keyword, semantic, rank_constant=60):
@@ -216,15 +204,10 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
                        due_start_date=due_start, due_end_date=due_end, assignee_ids=assignee_ids,
                        caller_timezone=caller_timezone)
 
-        async with pool.connection() as connection:
-            scope = await load_search_scope(connection, user_id, org_id)
-        if not scope:
-            return []
-
         async def keyword_candidates():
             """Keep an ordinary keyword failure from interrupting semantic search."""
             try:
-                return await keyword_search_chunks(pool, resources.get('index'), scope, query, **filters)
+                return await keyword_search_chunks(pool, resources.get('index'), user_id, query, **filters)
             except Exception as error:
                 logger.warning('Keyword candidate collection failed', extra=dict(error_type=type(error).__name__))
                 return []
@@ -239,7 +222,7 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
                 logger.warning('Query embedding failed', extra=dict(error_type=type(error).__name__))
                 return None, []
             try:
-                return query_vector, await semantic_search_chunks(pool, scope, query_vector, **filters)
+                return query_vector, await semantic_search_chunks(pool, user_id, query_vector, **filters)
             except Exception as error:
                 logger.warning('Semantic candidate collection failed', extra=dict(error_type=type(error).__name__))
                 return query_vector, []
@@ -260,9 +243,17 @@ async def search_chunks(pool, resources, user_id, query, *, caller_timezone, org
             # Limit task history again after fusion and perform MMR.
             fused = limit_task_histories(reciprocal_rank_fusion(keyword_rows, semantic_rows), candidate_limit=None)
             selected = select_mmr_chunks(fused, query_vector)
+        # Resolve authorized identities again after ranking, before opening source content.
+        keys = [(row['source_type'], row['parent_id'], row['chunk_id']) for row in selected]
+        async with pool.connection() as connection:
+            current = await load_chunks(connection, user_id, keys)
+        current = {(row['source_type'], row['parent_id'], row['chunk_id']): row for row in current}
+        selected = [current[key] for key in keys if key in current]
+        if not selected:
+            return []
         # Finally load the actual chunks.
         return await load_chunk_passages(pool, merge_passage_ranges(selected), resources.get('transcript_directory'),
-                                         caller_timezone)
+                                         caller_timezone, user_id=user_id)
     except Exception as error:
         logger.warning('Passage search failed', extra=dict(error_type=type(error).__name__))
         return []

@@ -9,11 +9,12 @@ from support import Database, asgi_call
 @pytest.mark.parametrize('path', [
     '/chat', '/users/delete', '/users/logout', '/organizations/read', '/organizations/list',
     '/organizations/search', '/organizations/register', '/organizations/delete', '/organizations/add-member',
-    '/organizations/member-role-preview', '/organizations/member-role', '/organizations/transfer-leadership',
-    '/organizations/remove-member', '/organizations/leave', '/tasks/list', '/tasks/create', '/tasks/read',
+    '/organizations/member-role-preview', '/organizations/member-role',
+    '/organizations/roles/list', '/organizations/roles/create', '/organizations/roles/update',
+    '/organizations/roles/delete', '/organizations/remove-member', '/organizations/leave', '/tasks/list', '/tasks/create', '/tasks/read',
     '/tasks/history', '/tasks/overview', '/tasks/to-dos', '/tasks/due-date', '/tasks/status', '/tasks/visibility',
     '/tasks/assignees', '/tasks/delete', '/meetings/list', '/meetings/read', '/meetings/summary',
-    '/meetings/visibility-preview', '/meetings/visibility', '/meetings/delete', '/zoom/connect',
+    '/meetings/proposed-task', '/meetings/apply-tasks', '/meetings/visibility-preview', '/meetings/visibility', '/meetings/delete', '/zoom/connect',
     '/zoom/meeting/check', '/zoom/meeting/add', '/zoom/meeting/sessions', '/zoom/meeting/transcript',
 ])
 async def test_every_protected_frontend_route_rejects_missing_bearer_before_action(path, monkeypatch):

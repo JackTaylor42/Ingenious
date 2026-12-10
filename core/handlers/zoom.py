@@ -10,9 +10,9 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
-from utils.information.members import validate_executive
-from utils.information.meetings import validate_change_meeting
-from utils.common.guards import shield_operation
+from utils.information.members import parse_visibility, require_edit, validate_member, validate_visibility
+from utils.information.meetings import validate_meeting_access
+from utils.common.guards import claim_meeting_guard, shield_operation
 from utils.zoom.credential import connect_zoom, check_zoom_access
 from utils.zoom.zoom import (validate_zoom_number, load_zoom_meeting_candidates,
                              load_zoom_registration, load_zoom_past_session,
@@ -92,9 +92,7 @@ async def handle_add_zoom_meeting(request: Request):
     org_id = validate_id(args.get('org_id'), 'org_id')
 
     # Check meeting params.
-    meeting_visibility, title = args.get('meeting_visibility'), args.get('title')
-    if meeting_visibility not in ('all', 'executives'):
-        raise HTTPException(422, detail='meeting_visibility must be all or executives.')
+    meeting_visibility, title = parse_visibility(args, 'meeting_visibility'), args.get('title')
     if not isinstance(title, str) or not title.strip():
         raise HTTPException(422, detail='title must be a nonempty string.')
     zoom_number = args.get('zoom_number')
@@ -106,8 +104,9 @@ async def handle_add_zoom_meeting(request: Request):
     # Get meeting information from Zoom.
     pool, client = request.app.state.pool, request.app.state.zoom_client
     async with pool.connection() as connection:
-        # Reject callers without Executive or Leader authority before contacting Zoom.
-        await validate_executive(connection, org_id, user_id)
+        member = await validate_member(connection, org_id, user_id)
+        require_edit(member, 'can_edit_meeting')
+        await validate_visibility(connection, org_id, member, meeting_visibility)
     # Check and refresh Zoom credentials.
     access = await check_zoom_access(pool, client, user_id)
     # Reload the selected occurrence from Zoom instead of trusting frontend meeting details.
@@ -119,7 +118,9 @@ async def handle_add_zoom_meeting(request: Request):
         async with pool.connection() as connection:
             # Serialize organization changes and recheck authority before storing.
             await lock_organization(connection, org_id)
-            await validate_executive(connection, org_id, user_id)
+            member = await validate_member(connection, org_id, user_id)
+            require_edit(member, 'can_edit_meeting')
+            await validate_visibility(connection, org_id, member, meeting_visibility)
             meeting_id = await insert_zoom_meeting(
                 connection, org_id, user_id, title.strip(), meeting_visibility,
                 zoom_number, occurrence_id,
@@ -147,7 +148,7 @@ async def handle_zoom_meeting_sessions(request: Request):
         meeting = await load_meeting_row(connection, meeting_id)
         if meeting is None:
             raise HTTPException(422, detail='Requested item is unavailable.')
-        await validate_executive(connection, meeting['org_id'], user_id)
+        await validate_meeting_access(connection, user_id, meeting, edit=True)
 
     # Release the database connection before refreshing credentials and requesting Zoom sessions.
     access = await check_zoom_access(pool, client, user_id)
@@ -162,97 +163,82 @@ async def handle_zoom_meeting_transcript(request: Request):
     meeting_id, selected_uuid = args.get('meeting_id'), args.get('uuid')
     # The local meeting ID must fit PostgreSQL's integer range.
     validate_id(meeting_id, 'meeting_id')
-    # Keep other transcript and summary operations from processing this meeting at the same time.
-    guards = request.app.state.meeting_guards
-    if meeting_id in guards:
-        raise HTTPException(409, detail='Transcript retrieval is already in progress.')
-    owner = request.state.request_id
-    guards[meeting_id] = owner
+    with claim_meeting_guard(request, meeting_id):
+        # Only mark retrieval errors after session association has committed (There is actaully a UUID assigned).
+        associated = False
+        pool, client = request.app.state.pool, request.app.state.zoom_client
 
-    # Only mark retrieval errors after session association has committed (There is actaully a UUID assigned).
-    associated = False
-    pool, client = request.app.state.pool, request.app.state.zoom_client
+        try:
+            # Validate the selected UUID before looking up its Zoom session.
+            if not isinstance(selected_uuid, str) or not selected_uuid.strip():
+                raise HTTPException(422, detail='uuid must be a nonempty string.')
+            async with pool.connection() as connection:
+                # Load the stored organization and Zoom number for session verification.
+                meeting = await load_meeting_row(connection, meeting_id)
+                await validate_meeting_access(connection, user_id, meeting, edit=True)
+                if meeting['summary_status'] == 'ready':
+                    raise HTTPException(409, detail='Meeting has already been processed.')
+            # Check and refresh tokens.
+            access = await check_zoom_access(pool, client, user_id)
+            # Get the information of the meeting from zoom by user provided UUID.
+            session = await load_zoom_past_session(client, access['access_token'], selected_uuid)
+            # The selected session must match both the registered meeting number and the connected Zoom host.
+            if (session['host_id'] != access['issuer_user_id'] or session['id'] != meeting['meeting_zoom_number']):
+                raise HTTPException(422, detail='Zoom meeting is unavailable.')
 
-    try:
-        # Validate the selected UUID before looking up its Zoom session.
-        if not isinstance(selected_uuid, str) or not selected_uuid.strip():
-            raise HTTPException(422, detail='uuid must be a nonempty string.')
-        async with pool.connection() as connection:
-            # Load the stored organization and Zoom number for session verification.
-            meeting = await load_meeting_row(connection, meeting_id)
-            if meeting is None:
-                raise HTTPException(422, detail='Requested item is unavailable.')
-        # Check and refresh tokens.
-        access = await check_zoom_access(pool, client, user_id)
-        # Get the information of the meeting from zoom by user provided UUID.
-        session = await load_zoom_past_session(client, access['access_token'], selected_uuid)
-        # The selected session must match both the registered meeting number and the connected Zoom host.
-        if (session['host_id'] != access['issuer_user_id'] or session['id'] != meeting['meeting_zoom_number']):
-            raise HTTPException(422, detail='Zoom meeting is unavailable.')
+            async with pool.connection() as connection:
+                # The meeting guard keeps the admitted state stable during the Zoom request.
+                await lock_organization(connection, meeting['org_id'])
+                # First update the uuid and actual start time to the submitted meeting ID.
+                count = await associate_zoom_meeting_session(
+                    connection, meeting['org_id'], meeting_id, selected_uuid, session['start_time']
+                )
+                # If the function returns nothing, this UUID is already associated to another meeting in that org.
+                if count is None:
+                    raise HTTPException(409, detail='Zoom session is already assigned to another meeting in this organization.')
+                if count != 1:
+                    raise HTTPException(422, detail='Requested item is unavailable.')
+                await delete_meeting_chunks(connection, meeting_id)
+            associated = True
+            await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
 
-        async with pool.connection() as connection:
-            # One change regarding one org at a time.
-            # Check that the submitted meeting ID is in the caller's org again
-            # to prevent changes between two connections.
-            # Check executive position of the caller in the meeting's org.
-            current = await validate_change_meeting(connection, user_id, meeting['org_id'], meeting_id)
-            # Prohibit extracting another source transcript after ingenious summary has already generated.
-            if current['summary_status'] == 'ready':
-                raise HTTPException(409, detail='Meeting has already been processed.')
-            # First update the uuid and actual start time to the submitted meeting ID.
-            count = await associate_zoom_meeting_session(
-                connection, meeting['org_id'], meeting_id, selected_uuid, session['start_time']
-            )
-            # If the function returns nothing, this UUID is already associated to another meeting in that org.
-            if count is None:
-                raise HTTPException(409, detail='Zoom session is already assigned to another meeting in this organization.')
-            if count != 1:
-                raise HTTPException(422, detail='Requested item is unavailable.')
-            await delete_meeting_chunks(connection, meeting_id)
-        associated = True
-        await publish_keyword_changes(request.app.state.search, [meeting_id], [], [])
+            # Double-check the credential before each Zoom API call.
+            access = await check_zoom_access(pool, client, user_id)
+            if access['issuer_user_id'] != session['host_id']:
+                raise HTTPException(422, detail='Zoom meeting is unavailable.')
 
-        # Double-check the credential before each Zoom API call.
-        access = await check_zoom_access(pool, client, user_id)
-        if access['issuer_user_id'] != session['host_id']:
-            raise HTTPException(422, detail='Zoom meeting is unavailable.')
-
-        # This prototype uses Zoom's meeting summary as the source for local task extraction (transcript in db and path name).
-        summary = await load_zoom_meeting_summary(client, access['access_token'], selected_uuid)
-        content = summary.get('summary_content')
-        if not isinstance(content, str) or not content.strip():
-            raise HTTPException(400, detail='Zoom summary content is unavailable.')
-        directory = os.environ.get('TRANSCRIPT_DIRECTORY')
-        if not directory or not directory.strip():
-            raise HTTPException(500, detail='Internal server error.')
-        # Resolve relative paths against core.
-        directory = Path(__file__).resolve().parents[1] / directory
-
-        # Cancellation cannot release guard before zoom summary is saved.
-        await shield_operation(save_zoom_transcript, directory, meeting_id, content)
-        # Claim readiness only after the complete source file is available.
-        async with pool.connection() as connection:
-            if await set_zoom_transcript_status(connection, meeting_id, 'ready') != 1:
+            # This prototype uses Zoom's meeting summary as the source for local task extraction (transcript in db and path name).
+            summary = await load_zoom_meeting_summary(client, access['access_token'], selected_uuid)
+            content = summary.get('summary_content')
+            if not isinstance(content, str) or not content.strip():
+                raise HTTPException(400, detail='Zoom summary content is unavailable.')
+            directory = os.environ.get('TRANSCRIPT_DIRECTORY')
+            if not directory or not directory.strip():
                 raise HTTPException(500, detail='Internal server error.')
-    except Exception:
-        if associated:
-            # If the actual time and UUID is saved to the meeting db row,
-            # mark the transcript status to error,
-            # else keep transcript status the way it is.
-            try:
-                async with pool.connection() as connection:
-                    if await set_zoom_transcript_status(connection, meeting_id, 'error') != 1:
-                        raise RuntimeError('Zoom summary status was not saved.')
-            except Exception as failure:
-                logger.error('Zoom summary error status could not be saved.', extra=dict(operation='meetings/transcript',
-                             request_id=request.state.request_id, error_type=type(failure).__name__))
+            # Resolve relative paths against core.
+            directory = Path(__file__).resolve().parents[1] / directory
+
+            # Cancellation cannot release guard before zoom summary is saved.
+            await shield_operation(save_zoom_transcript, directory, meeting_id, content)
+            # Claim readiness only after the complete source file is available.
+            async with pool.connection() as connection:
+                if await set_zoom_transcript_status(connection, meeting_id, 'ready') != 1:
+                    raise HTTPException(500, detail='Internal server error.')
+        except Exception:
+            if associated:
+                # If the actual time and UUID is saved to the meeting db row,
+                # mark the transcript status to error,
+                # else keep transcript status the way it is.
+                try:
+                    async with pool.connection() as connection:
+                        if await set_zoom_transcript_status(connection, meeting_id, 'error') != 1:
+                            raise RuntimeError('Zoom summary status was not saved.')
+                except Exception as failure:
+                    logger.error('Zoom summary error status could not be saved.', extra=dict(operation='meetings/transcript',
+                                 request_id=request.state.request_id, error_type=type(failure).__name__))
+                raise
+            # The shared HTTP handler formats and logs the original failure.
             raise
-        # The shared HTTP handler formats and logs the original failure.
-        raise
-    else:
-        await embed_index_meeting_summary(pool, request.app.state.search, meeting_id, content, meeting['meeting_title'])
-        return Response(status_code=204)
-    finally:
-        # Release the guard owned by this request, including on cancellation.
-        if guards.get(meeting_id) == owner:
-            del guards[meeting_id]
+        else:
+            await embed_index_meeting_summary(pool, request.app.state.search, meeting_id, content, meeting['meeting_title'])
+            return Response(status_code=204)

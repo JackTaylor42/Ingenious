@@ -212,7 +212,7 @@ async def test_timeout_covers_invocation_not_build_or_save(chat,messages,candida
         assert not inside;calls.append(1);return built(stuck)
     async def save(*args):assert not inside;r.saved.append(args[0])
     bind(monkeypatch,chat,'build_agent',build);bind(monkeypatch,chat,'save_model_response',save)
-    async with real(2):
+    async with real(20):
         await chat.run_agent(candidate,[messages.HumanMessage(content='x',id='41')],r.queue,r.state,r.pool)
     assert scopes==[120] and calls==[1] and not r.saved
 

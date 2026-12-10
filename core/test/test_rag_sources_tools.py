@@ -20,7 +20,7 @@ def content(message):
 def test_tool_schemas_expose_filters_but_never_actor_or_timezone():
     selected=tools(context())
     names={'search_information','get_task_history','get_meeting_summary','get_my_organizations','get_organization_roster'}
-    assert names<=set(selected) and len(selected)==6
+    assert names==set(selected)
     for name in names:
         properties=selected[name].tool_call_schema.model_json_schema().get('properties',{})
         assert not {'user_id','pool','search','caller_timezone','timezone','runtime'} & properties.keys()
@@ -44,7 +44,7 @@ async def test_roster_checks_membership_before_reading_and_returns_native_error(
         events.append(('access',org_id,user_id))
         if not allowed:raise HTTPException(422,'private diagnostic that must not reach model')
         return 1
-    async def roster(connection,org_id):events.append(('roster',org_id));return [person(8)|dict(position='Member')]
+    async def roster(connection,org_id):events.append(('roster',org_id));return [person(8)|dict(role_id=2,role_name='guest')]
     patch_dependency(monkeypatch,module,'validate_member',membership)
     patch_dependency(monkeypatch,module,'list_organization_members',roster)
     result=await invoke(tools(context())['get_organization_roster'],{'org_id':11})
@@ -57,15 +57,15 @@ async def test_roster_checks_membership_before_reading_and_returns_native_error(
         assert events==[('access',11,7)] and 'private diagnostic' not in result.content
 
 
-@pytest.mark.parametrize('position,expected',[('Leader','Leader/Executive'),('Executive','Executive'),('Member','Member')])
-async def test_roster_returns_member_identity_and_display_position_without_changing_query_rows(monkeypatch,position,expected):
+@pytest.mark.parametrize('role_id,role_name',[(1,'chair'),(7,'reviewer'),(2,'guest')])
+async def test_roster_returns_member_identity_and_role_without_changing_query_rows(monkeypatch,role_id,role_name):
     from copy import deepcopy
-    module=load('tools');rows=[person(8)|dict(position=position)];before=deepcopy(rows)
+    module=load('tools');rows=[person(8)|dict(role_id=role_id,role_name=role_name)];before=deepcopy(rows)
     patch_dependency(monkeypatch,module,'validate_member',AsyncMock(return_value=1))
     patch_dependency(monkeypatch,module,'list_organization_members',AsyncMock(return_value=rows))
     result=content(await invoke(tools(context())['get_organization_roster'],{'org_id':11}))
     assert result=={'Organization ID':11,'Members':[{'User ID':8,'Username':'user8',
-                   'First name':'first','Last name':'last8','Position':expected}]}
+                   'First name':'first','Last name':'last8','Role ID':role_id,'Role name':role_name}]}
     assert rows==before
 
 
@@ -191,21 +191,23 @@ async def test_markdown_loader_rejects_unrecoverable_ranges(tmp_path,case):
         await function(load('meeting_reads'),'load_meeting_markdown')(*args)
 
 
-@pytest.mark.parametrize('role,expected',[('Member',[31]),('Executive',[31,32]),('Leader',[31,32])])
+@pytest.mark.parametrize('role,expected',[(2,[31]),(7,[31,32]),(1,[31,32])])
 async def test_reusable_history_reader_reuses_query_and_filters_linked_meetings(monkeypatch,role,expected):
-    module=load('task_reads');Role=load('utils.information.members').Role
-    current=snapshot(task_history_id=103)
-    rows=[snapshot(task_history_id=103,meeting_id=31,editor=None,meeting_visibility='all',meeting_title='Public'),
-          snapshot(task_history_id=102,meeting_id=32,editor=None,meeting_visibility='executives',meeting_title='Private'),
-          snapshot(task_history_id=101,meeting_id=None,meeting_visibility=None,meeting_title=None)]
-    patch_dependency(monkeypatch,module,'validate_read_task',AsyncMock(return_value=(current,Role[role])))
+    module=load('task_reads')
+    current=snapshot(task_history_id=103,task_visibility=None)
+    rows=[current|dict(meeting_id=31,source_meeting_id=31,editor=None,meeting_visibility=None,meeting_title='Public'),
+          snapshot(task_history_id=102,meeting_id=32,source_meeting_id=32,editor=None,task_visibility=[7],meeting_visibility=[7],meeting_title='Private'),
+          snapshot(task_history_id=101,meeting_id=None,source_meeting_id=None,task_visibility=[7,8],meeting_visibility=None,meeting_title=None)]
+    patch_dependency(monkeypatch,module,'validate_read_task',AsyncMock(return_value=(current,dict(role_id=role))))
     query=AsyncMock(return_value=rows);patch_dependency(monkeypatch,module,'load_one_task_full_history',query)
     patch_dependency(monkeypatch,module,'load_users',AsyncMock(return_value=[person(7),person(8)]))
     patch_dependency(monkeypatch,module,'get_organization',AsyncMock(return_value=dict(org_id=11,org_name='One')))
+    patch_dependency(monkeypatch,module,'list_organization_roles',AsyncMock(return_value=[dict(role_id=7)]))
     result=await function(module,'read_task_history')(object(),7,21)
     assert result['org_id']==11 and result['org_name']=='One'
     assert [row['meeting_id'] for row in result['history'] if 'meeting_id' in row]==expected
     assert [row['snapshot_status'] for row in result['history']]==['current','historical','historical']
+    assert [row['task_visibility'] for row in result['history']]==[None,[7],[7]]
     assert query.await_count==1 and query.await_args.args[1]==21
 
 

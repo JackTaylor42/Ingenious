@@ -17,7 +17,7 @@ PERSON_KEYS={'user_id','user_name','first_name','last_name'}
 TASK_KEYS={'task_id','task_name','task_visibility','status','due_date','assignees'}
 MEETING_KEYS={'meeting_id','meeting_title','meeting_time','meeting_visibility','has_happened',
               'transcript_status','summary_status','registered_by'}
-SUMMARY_KEYS=('topics','decisions','people_mentioned','not_applied')
+SUMMARY_KEYS=('topics','decisions','people_mentioned','proposed_tasks')
 
 # Step, module, function, route, success status, smallest valid argument object.
 APIS=[
@@ -27,27 +27,27 @@ APIS=[
  (8,'organizations','handle_register_organization','organizations/register',201,{'org_name':'club'}),
  (8,'organizations','handle_delete_organization','organizations/delete',204,{'org_id':11}),
  (9,'members','handle_add_member','organizations/add-member',204,{'org_id':11}),
- (9,'members','handle_preview_member_role','organizations/member-role-preview',200,{'org_id':11,'member_user_id':8,'position':'Member'}),
- (9,'members','handle_change_member_role','organizations/member-role',204,{'org_id':11,'member_user_id':8,'position':'Member'}),
+ (9,'members','handle_preview_member_role','organizations/member-role-preview',200,{'org_id':11,'member_user_id':8,'role_id':2}),
+ (9,'members','handle_change_member_role','organizations/member-role',204,{'org_id':11,'member_user_id':8,'role_id':2}),
  (9,'members','handle_transfer_leadership','organizations/transfer-leadership',204,{'org_id':11,'new_leader_user_id':8}),
  (9,'members','handle_remove_member','organizations/remove-member',204,{'org_id':11,'member_user_id':8}),
  (9,'members','handle_leave_organization','organizations/leave',204,{'org_id':11}),
  (9,'users','handle_delete_user','users/delete',204,{}),
  (10,'tasks','handle_list_tasks','tasks/list',200,{'org_id':11,'scope':'all'}),
- (10,'tasks','handle_create_task','tasks/create',201,{'org_id':11,'task_name':'Task'}),
+ (10,'tasks','handle_create_task','tasks/create',201,{'org_id':11,'task_name':'Task','task_visibility':None}),
  (10,'tasks','handle_read_task','tasks/read',200,{'task_id':21}),
  (10,'tasks','handle_read_task_history','tasks/history',200,{'task_id':21}),
  (10,'tasks','handle_change_task_overview','tasks/overview',204,{'org_id':11,'task_id':21,'overview':'new'}),
  (10,'tasks','handle_change_task_to_dos','tasks/to-dos',204,{'org_id':11,'task_id':21,'to_dos':['new']}),
  (10,'tasks','handle_change_task_due_date','tasks/due-date',204,{'org_id':11,'task_id':21,'due_date':'2026-12-01'}),
  (10,'tasks','handle_change_task_status','tasks/status',204,{'org_id':11,'task_id':21,'status':'complete'}),
- (10,'tasks','handle_change_task_visibility','tasks/visibility',204,{'org_id':11,'task_id':21,'task_visibility':'executives'}),
+ (10,'tasks','handle_change_task_visibility','tasks/visibility',204,{'org_id':11,'task_id':21,'task_visibility':[1]}),
  (10,'tasks','handle_change_task_assignees','tasks/assignees',204,{'org_id':11,'task_id':21,'add':[9],'remove':[8]}),
  (10,'tasks','handle_delete_task','tasks/delete',204,{'org_id':11,'task_id':21}),
  (11,'meetings','handle_list_meetings','meetings/list',200,{'org_id':11}),
  (11,'meetings','handle_read_meeting','meetings/read',200,{'meeting_id':31}),
- (11,'meetings','handle_preview_meeting_visibility','meetings/visibility-preview',200,{'meeting_id':31,'meeting_visibility':'executives'}),
- (11,'meetings','handle_change_meeting_visibility','meetings/visibility',204,{'org_id':11,'meeting_id':31,'meeting_visibility':'executives'}),
+ (11,'meetings','handle_preview_meeting_visibility','meetings/visibility-preview',200,{'meeting_id':31,'meeting_visibility':[1]}),
+ (11,'meetings','handle_change_meeting_visibility','meetings/visibility',204,{'org_id':11,'meeting_id':31,'meeting_visibility':[1]}),
  (11,'meetings','handle_delete_meeting','meetings/delete',204,{'org_id':11,'meeting_id':31}),
 ]
 SQL={
@@ -74,7 +74,7 @@ def person(user_id):
 
 def snapshot(**changes):
     return dict(task_id=21,org_id=11,task_history_id=101,task_name='Task',status='incomplete',
-                task_visibility='all',overview='old',due_date=date(2026,11,20),to_dos=['one','two'],
+                task_visibility=None,source_meeting_id=None,meeting_visibility=None,overview='old',due_date=date(2026,11,20),to_dos=['one','two'],
                 assignees=[7,8],meeting_id=None,editor=7,task_history_ts=NOW) | changes
 
 
@@ -85,7 +85,7 @@ def meeting(**changes):
     return dict(meeting_id=31,org_id=11,meeting_title='Meeting',meeting_zoom_uuid='occurrence',
                 meeting_zoom_number=98765432101,meeting_zoom_link='https://example.invalid/meeting',
                 scheduled_time=NOW,actual_time=None,meeting_time=NOW,has_happened=False,
-                meeting_registered_time=NOW,meeting_visibility='all',transcript_status='pending',
+                meeting_registered_time=NOW,meeting_visibility=None,transcript_status='pending',
                 summary_status='pending',registered_by=person(7)) | changes
 
 
@@ -113,7 +113,7 @@ class Endpoint:
     def __init__(self,monkeypatch,api):
         self.api=api;self.module=load('handlers.'+api[1]);self.db=Database();self.calls=[]
         self.positions={7:'Leader',8:'Executive',9:'Member'};self.overrides={};self.errors={}
-        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.chat_guards={};self.app.state.search={}
+        self.app=FastAPI();self.app.state.pool=self.db;self.app.state.chat_guards={};self.app.state.search={};self.app.state.meeting_guards={}
         self.app.add_api_route('/'+api[3],getattr(self.module,api[2]),methods=['POST'],status_code=api[4])
         self.monkeypatch=monkeypatch
         for name in ('embed_index_task_history','publish_keyword_changes'):
@@ -127,7 +127,8 @@ class Endpoint:
             return {'user_id':body['user_id'],'args':body['args']}
         patch_dependency(monkeypatch,self.module,'validate_api_request',parse)
         names=set().union(*(set(functions) for _,functions in SQL.values())) | {
-          'validate_assignees','visibility_effects','change_task_field',
+          'validate_assignees','visibility_effects','change_task_field','lock_user_account','has_other_president',
+          'list_organization_roles',
           'remove_user_assignments','remove_membership','load_meeting_summary','filter_not_applied'}
         for name in names:
             patch_dependency(monkeypatch,self.module,name,AsyncMock(side_effect=self.operation(name)),required=False)
@@ -151,10 +152,14 @@ class Endpoint:
               'count_task_history':3,'insert_task':dict(task_id=21,task_history_id=101),'insert_manual_snapshot':102,'insert_organization':11,
               'insert_member':1,'update_member_role':1,'delete_user':1,'delete_task':1,'delete_meeting':1,
               'delete_organization':1,'delete_member':1,'update_organization_leader':1,'set_meeting_visibility':1,
-              'lock_organization':None,'check_user':True,'load_meeting_summary':dict.fromkeys(SUMMARY_KEYS)}
+              'lock_organization':None,'lock_user_account':True,'has_other_president':True,'check_user':True,'load_meeting_summary':dict.fromkeys(SUMMARY_KEYS)}
             if name=='list_organization_members':
                 ids=kwargs.get('user_ids',args[2] if len(args)>2 else None)
-                return [person(uid) | dict(position=role) for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
+                legacy_roles={'Leader':1,'Member':2,'Executive':4}
+                return [person(uid) | dict(role_id=legacy_roles.get(role, role), role_name=str(role),
+                        can_edit_meeting=role in ('Leader','Executive',1,4), can_edit_task=role in ('Leader','Executive',1,4))
+                        for uid,role in sorted(self.positions.items()) if ids is None or uid in ids]
+            if name=='list_organization_roles':return [dict(role_id=role_id) for role_id in (1,2,4)]
             if name=='load_users':return [person(uid) for uid in sorted(set(args[1]))]
             if name=='validate_assignees':return list(dict.fromkeys(args[2]))
             if name=='change_task_field':return args[0] | {args[1]:args[2]}

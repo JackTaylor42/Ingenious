@@ -85,41 +85,42 @@ async def test_real_batch_failure_keeps_committed_input(postgres,modules,message
     assert len(rows)==1 and rows[0]['message_type']=='human'
 
 
-async def create_organization(p,position='Executive'):
-    async with p.pool.connection() as c:
-        await c.execute('SET CONSTRAINTS organizations_leader_membership DEFERRED')
-        row=await (await c.execute('INSERT INTO organizations (org_name,leader_id,register_ts) VALUES (%s,%s,%s) RETURNING org_id',
-            # Unique names keep duplicate-name errors from masking leadership checks.
-            ('contract-test-'+uuid.uuid4().hex,p.user,datetime.now(UTC)))).fetchone()
-        org=row['org_id']
-        await c.execute('INSERT INTO belongs (user_id,org_id,position) VALUES (%s,%s,%s)',(p.user,org,position))
+async def create_organization(p):
+    from utils.db.organizations import insert_organization
+
+    async with p.pool.connection() as connection:
+        org = await insert_organization(connection, 'contract-test-' + uuid.uuid4().hex, p.user, datetime.now(UTC))
     p.orgs.append(org)
     return org
 
 
-@pytest.mark.parametrize('position',['Executive','Member'])
-async def test_creation_leaves_leader_position_to_api(postgres,position):
-    assert await create_organization(postgres,position)
+async def test_native_organization_has_president_and_guest(postgres):
+    p = postgres
+    org = await create_organization(p)
+    async with p.pool.connection() as connection:
+        roles = await (await connection.execute(
+            'SELECT role_id, can_edit_meeting, can_edit_task FROM roles WHERE org_id=%s ORDER BY role_id',
+            (org,))).fetchall()
+        membership = await (await connection.execute(
+            'SELECT role_id FROM belongs WHERE org_id=%s AND user_id=%s', (org, p.user))).fetchone()
+    assert roles == [dict(role_id=1, can_edit_meeting=True, can_edit_task=True),
+                     dict(role_id=2, can_edit_meeting=False, can_edit_task=False)]
+    assert membership == {'role_id': 1}
 
 
-@pytest.mark.parametrize('operation',['delete_member','delete_leader'])
-async def test_leader_foreign_keys_immediate(postgres,operation):
-    import psycopg
-    p=postgres;org=await create_organization(p)
-    sql,params={
-        'delete_member':('DELETE FROM belongs WHERE user_id=%s AND org_id=%s',(p.user,org)),
-        'delete_leader':('DELETE FROM users WHERE user_id=%s',(p.user,))}[operation]
-    with pytest.raises(psycopg.IntegrityError):
-        async with p.pool.connection() as c:await c.execute(sql,params)
+async def test_native_role_foreign_key_rejects_cross_organization_assignment(postgres):
+    from psycopg.errors import ForeignKeyViolation
+    from utils.db.members import insert_role, update_member_role
 
-
-async def test_leader_demotion_leaves_position_check_to_api(postgres):
-    p=postgres;org=await create_organization(p)
-    async with p.pool.connection() as c:
-        await c.execute('UPDATE belongs SET position=%s WHERE user_id=%s AND org_id=%s',('Member',p.user,org))
-    async with p.pool.connection() as c:
-        row=await (await c.execute('SELECT position FROM belongs WHERE user_id=%s AND org_id=%s',(p.user,org))).fetchone()
-    assert row['position']=='Member'
+    p = postgres
+    first, second = await create_organization(p), await create_organization(p)
+    async with p.pool.connection() as connection:
+        role_id = await insert_role(connection, first, 'reviewer', False, False)
+    with pytest.raises(ForeignKeyViolation):
+        async with p.pool.connection() as connection:
+            await update_member_role(connection, second, p.user, role_id)
+    async with p.pool.connection() as connection:
+        assert await update_member_role(connection, first, p.user, role_id) == 1
 
 
 async def test_user_cascade_removes_messages(postgres,modules,messages):
@@ -167,24 +168,6 @@ async def second_user(p):
     return row['user_id']
 
 
-# Membership remains a database constraint; position validation belongs to the API.
-@pytest.mark.parametrize('position',['Executive','Member',None])
-async def test_reassignment_checks_membership_without_position_trigger(postgres,position):
-    import psycopg
-    p=postgres;org=await create_organization(p);user=await second_user(p)
-    if position is not None:
-        async with p.pool.connection() as c:
-            await c.execute('INSERT INTO belongs (user_id,org_id,position) VALUES (%s,%s,%s)',(user,org,position))
-    # Either role is accepted by SQL; a user without membership still fails the FK.
-    with nullcontext() if position is not None else pytest.raises(psycopg.errors.ForeignKeyViolation):
-        async with p.pool.connection() as c:
-            await c.execute('UPDATE organizations SET leader_id=%s WHERE org_id=%s',(user,org))
-    async with p.pool.connection() as c:
-        row=await (await c.execute('SELECT leader_id FROM organizations WHERE org_id=%s',(org,))).fetchone()
-    # Rejected reassignment must leave the committed original leader unchanged.
-    assert row['leader_id']==(user if position is not None else p.user)
-
-
 async def test_user_filter_excludes_other_conversation(postgres,modules,messages):
     p=postgres;db=modules('db');other=await second_user(p)
     await save(db,p.pool,other,messages.HumanMessage(content='other user'))
@@ -208,7 +191,7 @@ async def test_meeting_title_accepts_long_text_but_requires_a_value(postgres,tit
                 # Explicit ownership and visibility retain the normal meeting contract.
                 'scheduled_time,meeting_visibility,org_id,user_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) '
                 'RETURNING meeting_title,transcript_status,summary_status',
-                (title,uuid.uuid4().hex,1,'https://example.invalid/meeting',datetime.now(UTC),'all',org,p.user))).fetchone()
+                (title,uuid.uuid4().hex,1,'https://example.invalid/meeting',datetime.now(UTC),None,org,p.user))).fetchone()
             assert row['meeting_title']==title
             # Omitting artifact statuses must still preserve the agreed pending defaults.
             assert row['transcript_status']==row['summary_status']=='pending'
@@ -233,7 +216,7 @@ async def test_task_history_requires_exactly_one_source(postgres,from_meeting,fr
                 'INSERT INTO tasks_history (task_id,meeting_id,editor,task_name,status,overview,task_visibility) '
                 # Complete snapshot fields accompany either provenance choice.
                 'VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING meeting_id,editor',
-                (row['task_id'],meeting,editor,'task','incomplete','','all'))).fetchone()
+                (row['task_id'],meeting,editor,'task','incomplete','',None))).fetchone()
             assert saved==dict(meeting_id=meeting,editor=editor)
 
 
@@ -247,7 +230,7 @@ async def test_manual_task_history_keeps_editor_after_account_deletion(postgres)
         # Multiple manual snapshots by the same editor must remain distinct history.
         for _ in range(2):
             await c.execute('INSERT INTO tasks_history (task_id,editor,task_name,status,overview,task_visibility) VALUES (%s,%s,%s,%s,%s,%s)',
-                (row['task_id'],editor,'task','incomplete','','all'))
+                (row['task_id'],editor,'task','incomplete','',None))
         await c.execute('DELETE FROM users WHERE user_id=%s',(editor,))
         # The historical editor value remains even after the referenced user is gone.
         snapshots=await (await c.execute('SELECT editor FROM tasks_history WHERE task_id=%s ORDER BY task_history_id',
@@ -255,18 +238,17 @@ async def test_manual_task_history_keeps_editor_after_account_deletion(postgres)
         assert snapshots==[dict(editor=editor),dict(editor=editor)]
 
 
-# Each complete snapshot must explicitly record one of the agreed visibility values.
-@pytest.mark.parametrize('visibility',['all','executives',None,'unknown'])
-async def test_task_history_visibility_is_required(postgres,visibility):
+# Null and a nonempty role list have distinct database representations.
+@pytest.mark.parametrize('visibility',[None,[1],[1,2],[]])
+async def test_task_history_supports_null_and_nonempty_role_lists(postgres,visibility):
     import psycopg
     p=postgres;org=await create_organization(p)
     # Stable task creation no longer supplies visibility.
     async with p.pool.connection() as c:
         row=await (await c.execute('INSERT INTO tasks (org_id) VALUES (%s) RETURNING task_id',
             (org,))).fetchone()
-    error=psycopg.errors.NotNullViolation if visibility is None else psycopg.errors.InvalidTextRepresentation
-    # Invalid snapshot visibility must fail rather than acquiring a permissive default.
-    with nullcontext() if visibility in ('all','executives') else pytest.raises(error):
+    # An empty list must not acquire a permissive default.
+    with pytest.raises(psycopg.errors.CheckViolation) if visibility == [] else nullcontext():
         async with p.pool.connection() as c:
             saved=await (await c.execute(
                 'INSERT INTO tasks_history (task_id,editor,task_name,status,overview,task_visibility) '
@@ -277,7 +259,7 @@ async def test_task_history_visibility_is_required(postgres,visibility):
 
 
 # Access uses the latest snapshot before filtering, never an older permissive version.
-@pytest.mark.parametrize('before,after',[('all','executives'),('executives','all')])
+@pytest.mark.parametrize('before,after',[(None,[1]),([1],None)])
 async def test_latest_visibility_governs_all_task_history(postgres,before,after):
     p=postgres;org=await create_organization(p)
     async with p.pool.connection() as c:
@@ -297,7 +279,7 @@ async def test_latest_visibility_governs_all_task_history(postgres,before,after)
             'JOIN LATERAL (SELECT task_visibility FROM tasks_history WHERE task_id=tasks.task_id '
             'ORDER BY task_history_id DESC LIMIT 1) latest ON true '
             'JOIN tasks_history history ON history.task_id=tasks.task_id '
-            "WHERE tasks.org_id=%s AND latest.task_visibility='all' "
+            "WHERE tasks.org_id=%s AND latest.task_visibility IS NULL "
             # All historical versions become visible together under the latest public rule.
             'ORDER BY history.task_history_id',(org,))).fetchall()
-        assert visible==([dict(task_visibility=before),dict(task_visibility=after)] if after=='all' else [])
+        assert visible==([dict(task_visibility=before),dict(task_visibility=after)] if after is None else [])

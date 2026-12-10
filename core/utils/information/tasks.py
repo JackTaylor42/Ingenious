@@ -2,12 +2,12 @@
 
 from datetime import date
 from fastapi import HTTPException
-from utils.db.members import list_organization_members
+from utils.db.members import list_organization_members, list_organization_roles
 from utils.db.tasks import load_organization_tasks, load_task_detail, load_task_row, load_one_task_full_history
 from utils.db.users import load_users
 from utils.db.organizations import get_organization, lock_organization
 from utils.common.verify import validate_id
-from utils.information.members import Role, require_member_roles, validate_member, validate_executive, can_view
+from utils.information.members import can_view, parse_visibility, require_edit, validate_member
 
 
 async def validate_read_task(connection, user_id, task_id):
@@ -16,7 +16,7 @@ async def validate_read_task(connection, user_id, task_id):
     if task is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
     role = await validate_member(connection, task['org_id'], user_id)
-    if not can_view(role, task['task_visibility']):
+    if not can_view(role['role_id'], task['task_visibility']):
         raise HTTPException(422, detail='Requested item is unavailable.')
     return task, role
 
@@ -34,17 +34,19 @@ async def read_task_history(connection, user_id, task_id):
     people = await load_users(connection, sorted(user_ids))
     people_by_id = {person['user_id']: person for person in people}
 
+    org_id = current['org_id']
+    active_roles = {row['role_id'] for row in await list_organization_roles(connection, org_id)}
     history = []
     task_keys = ('task_name', 'task_visibility', 'status', 'overview',
                  'due_date', 'to_dos', 'task_history_id', 'task_history_ts')
     for snapshot in snapshots:
         # Extract fields from history.
         entry = {key: snapshot[key] for key in task_keys}
+        if entry['task_visibility'] is not None:
+            entry['task_visibility'] = [role_id for role_id in entry['task_visibility'] if role_id in active_roles]
         entry['snapshot_status'] = 'current' if snapshot['task_history_id'] == snapshots[0]['task_history_id'] else 'historical'
         # Optional source meeting and editor.
-        if snapshot['meeting_visibility'] is not None and (
-            can_view(role, snapshot['meeting_visibility'])
-        ):
+        if snapshot['source_meeting_id'] is not None and can_view(role['role_id'], snapshot['meeting_visibility']):
             entry['meeting_id'] = snapshot['meeting_id']
             entry['meeting_title'] = snapshot['meeting_title']
         editor = snapshot['editor']
@@ -53,7 +55,6 @@ async def read_task_history(connection, user_id, task_id):
         assignee_ids = set(snapshot['assignees'])
         entry['assignees'] = [person for person in people if person['user_id'] in assignee_ids]
         history.append(entry)
-    org_id = current['org_id']
     organization = await get_organization(connection, org_id)
     if organization is None:
         raise HTTPException(422, detail='Requested item is unavailable.')
@@ -68,10 +69,8 @@ async def validate_change_task(connection, user_id, org_id, task_id):
     task = await load_task_row(connection, task_id)
     if task is None or task['org_id'] != org_id:
         raise HTTPException(422, detail='Requested item is unavailable.')
-    await validate_executive(connection, org_id, user_id)
-    task = await load_task_detail(connection, task_id)
-    if task is None:
-        raise HTTPException(422, detail='Requested item is unavailable.')
+    task, member = await validate_read_task(connection, user_id, task_id)
+    require_edit(member, 'can_edit_task')
     return task
 
 
@@ -87,9 +86,7 @@ async def validate_task_fields(args):
     task_name = task_name.strip()
 
     # Check task visibility
-    task_visibility = args.get('task_visibility', 'all')
-    if task_visibility not in ('all', 'executives'):
-        raise HTTPException(422, detail='task_visibility must be all or executives.')
+    task_visibility = parse_visibility(args, 'task_visibility')
 
     # Check task overview.
     overview = args.get('overview', '')
@@ -122,38 +119,32 @@ async def validate_task_fields(args):
     return org_id, task_name, task_visibility, overview, due_date, to_dos, assignee_ids
 
 
+async def load_assignee_roles(connection, org_id, assignee_ids):
+    if not assignee_ids:
+        return {}
+    members = await list_organization_members(connection, org_id, sorted(set(assignee_ids)))
+    return {member['user_id']: member['role_id'] for member in members}
+
+
+def eligible_assignees(assignee_ids, roles, visibility):
+    return [user_id for user_id in dict.fromkeys(assignee_ids) if can_view(roles.get(user_id), visibility)]
+
+
 async def validate_assignees(connection, org_id, assignee_ids, task_visibility):
-    """Return deduplicated eligible member IDs in submitted order or reject the first invalid ID."""
-    # Deduplication and preserves order by dict keys.
-    assignee_ids = list(dict.fromkeys(assignee_ids))
-    # Get all positions and validity in the organization.
-    required_role = Role.Executive if task_visibility == 'executives' else Role.Member
-    roles = await require_member_roles(connection, org_id, assignee_ids, [required_role] * len(assignee_ids))
-    for user_id in assignee_ids:
-        position, valid = roles[user_id]
-        # Check for assignees who doesn't exist in the return (not a member).
-        if position is None:
-            raise HTTPException(422, detail='Assignee is not a member of this organization.')
-        # Check for invalid access.
-        if not valid:
-            raise HTTPException(422, detail='Assignee must be an Executive or Leader for this task.')
-    return assignee_ids
+    """Reject a manual assignment if any requested member cannot view the task."""
+    roles = await load_assignee_roles(connection, org_id, assignee_ids)
+    assignees = eligible_assignees(assignee_ids, roles, task_visibility)
+    if len(assignees) != len(set(assignee_ids)):
+        raise HTTPException(422, detail='Assignees must be organization members who can view this task.')
+    return assignees
 
 
-async def visibility_effects(connection, org_id, current_assignee_ids, current_visibility, intended_visibility):
-    """Return sorted assignee IDs removed by restricting visibility; reject unchanged visibility."""
-    if current_visibility == intended_visibility:
-        raise HTTPException(409, detail='Task visibility is unchanged.')
-    # No assignee removed if changing from 'Executives' to 'All'.
-    if intended_visibility == 'all':
-        return []
-    # Deduplicate current_assignee_ids and preverses original order using dict key conversion.
-    assignee_ids = list(dict.fromkeys(current_assignee_ids))
-    positions_by_user_id = {row['user_id']: row['position'] for row in
-                            await list_organization_members(connection, org_id, assignee_ids)}
-    # 'All' to 'Executives' visibility change.
-    return sorted(user_id for user_id in assignee_ids
-                  if positions_by_user_id.get(user_id) == 'Member')
+async def prepare_task_visibility(connection, org_id, task, visibility):
+    """Compute the complete snapshot and the assignments removed by an access change."""
+    roles = await load_assignee_roles(connection, org_id, task['assignees'])
+    assignees = eligible_assignees(task['assignees'], roles, visibility)
+    removed = sorted(set(task['assignees']).difference(assignees))
+    return task | dict(task_visibility=visibility, assignees=assignees), removed
 
 
 async def change_task_field(snapshot, field, value):
@@ -165,23 +156,14 @@ async def change_task_field(snapshot, field, value):
     return snapshot
 
 
-async def remove_user_assignments(connection, org_id, member_user_id, visibility):
-    """
-    Return full snapshots removing a user from matching current task assignments.
-    visibility = "all" includes both visibility groups; "executives" only process executive tasks.
-    """
-    tasks = await load_organization_tasks(
-        connection, org_id, assignee_id=member_user_id,
-        task_visibility='executives' if visibility == 'executives' else None,
-    )
+async def remove_user_assignments(connection, org_id, member_user_id, next_role_id=None):
+    """Return snapshots removing assignments the member will no longer be able to read."""
+    tasks = await load_organization_tasks(connection, org_id, assignee_id=member_user_id)
     changes = []
     for task in tasks:
-        # Directly modify the snapshot assignees.
+        if can_view(next_role_id, task['task_visibility']):
+            continue
         snapshot = await load_task_detail(connection, task['task_id'])
-        if snapshot is None or snapshot['org_id'] != org_id:
-            raise HTTPException(422, detail='Requested item is unavailable.')
-        snapshot['assignees'] = [
-            user_id for user_id in snapshot['assignees'] if user_id != member_user_id
-        ]
-        changes.append(snapshot)
+        changes.append(snapshot | dict(assignees=[user_id for user_id in snapshot['assignees']
+                                                  if user_id != member_user_id]))
     return changes
