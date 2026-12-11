@@ -45,7 +45,8 @@ CREATE INDEX credentials_issuer_user_idx ON credentials (issuer, issuer_user_id)
 CREATE TABLE organizations (
     org_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     org_name varchar NOT NULL UNIQUE,
-    register_ts timestamptz NOT NULL
+    register_ts timestamptz NOT NULL,
+    default_role_id integer NOT NULL
 );
 
 CREATE TABLE roles (
@@ -58,6 +59,11 @@ CREATE TABLE roles (
     UNIQUE (org_id, role_name),
     CHECK (role_id <> 1 OR (can_edit_meeting AND can_edit_task))
 );
+
+-- Organization creation inserts the initial Guest role later in the same transaction.
+ALTER TABLE organizations ADD CONSTRAINT organizations_default_role_fkey
+    FOREIGN KEY (org_id, default_role_id) REFERENCES roles (org_id, role_id)
+    DEFERRABLE INITIALLY DEFERRED;
 
 -- Organization memberships reference a role of that organization.
 CREATE TABLE belongs (

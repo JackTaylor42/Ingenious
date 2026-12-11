@@ -68,36 +68,31 @@ async def test_native_organization_and_membership_catalog(postgres):
     async with p.pool.connection() as c:
         org=await orgs.insert_organization(c,name,p.user,NOW);p.orgs.append(org)
         assert await members.insert_member(c,org,p.user)==0
-        leader=await (await c.execute('SELECT position FROM belongs WHERE org_id=%s AND user_id=%s',(org,p.user))).fetchone()
-        assert leader['position']=='Executive'
         assert await members.insert_member(c,org,other)==1
     async with p.pool.connection() as c:
-        assert await orgs.get_organization(c,org)==dict(org_id=org,org_name=name,leader_id=p.user,register_ts=NOW)
+        assert await orgs.get_organization(c,org)==dict(org_id=org,org_name=name,register_ts=NOW,default_role_id=2)
         assert await orgs.get_organization(c,-1) is None
         assert await orgs.lock_organization(c,org) is None and await orgs.lock_organization(c,-1) is None
         assert await orgs.find_organization(c,name)==dict(org_id=org,org_name=name)
         assert await orgs.find_organization(c,name.upper()) is None
         names=await orgs.list_all_organizations(c);assert names==sorted(names,key=lambda r:r['org_name'])
         assert dict(org_id=org,org_name=name) in names
-        assert await orgs.list_user_organizations(c,p.user)==[dict(org_id=org,org_name=name,position='Leader')]
-        assert await orgs.list_user_led_organizations(c,p.user)==[dict(org_id=org)]
-        assert await orgs.list_user_organizations(c,-1)==[] and await orgs.list_user_led_organizations(c,-1)==[]
+        assert await orgs.list_user_organizations(c,p.user)==[dict(org_id=org,org_name=name,role_id=1,role_name='president')]
+        assert await orgs.list_user_organizations(c,-1)==[]
         roster=await members.list_organization_members(c,org)
-        assert {r['user_id']:r['position'] for r in roster}=={p.user:'Leader',other:'Member'}
-        assert all(set(r)=={'user_id','user_name','first_name','last_name','position'} for r in roster)
-        assert await members.list_organization_members(c,-1)==[]
-        expected=roster
-        assert await members.list_organization_members(c,org)==expected
-        assert await members.list_organization_members(c,org,[other,p.user,other,-1])==expected
+        assert [(r['user_id'],r['role_id']) for r in roster]==[(p.user,1),(other,2)]
+        assert all(set(r)=={'user_id','user_name','first_name','last_name','role_id','role_name','can_edit_meeting','can_edit_task'} for r in roster)
+        assert await members.list_organization_members(c,org,[other,p.user,other,-1])==roster
         assert await members.list_organization_members(c,org,[])==[]
         assert await members.list_organization_members(c,-1)==[]
-        assert await orgs.list_user_organizations(c,other)==[dict(org_id=org,org_name=name,position='Member')]
-        assert await orgs.list_user_organizations(c,-1)==[]
-        assert await members.update_member_role(c,org,other,'Executive')==1
-        assert await members.update_member_role(c,org,-1,'Member')==0
-        assert await orgs.update_organization_leader(c,org,other)==1
-        assert await orgs.update_organization_leader(c,-1,other)==0
-        assert {row['user_id']:row['position'] for row in await members.list_organization_members(c,org,[p.user,other])}=={p.user:'Executive',other:'Leader'}
+        assert await orgs.list_user_organizations(c,other)==[dict(org_id=org,org_name=name,role_id=2,role_name='guest')]
+        role=await members.insert_role(c,org,'editor',True,True)
+        assert await orgs.update_default_role(c,org,role) is True
+        assert await orgs.update_default_role(c,org,role) is False
+        assert (await orgs.get_organization(c,org))['default_role_id']==role
+        assert await members.update_member_role(c,org,other,role)==1
+        assert await members.update_member_role(c,org,-1,2)==0
+        assert {row['user_id']:row['role_id'] for row in await members.list_organization_members(c,org,[p.user,other])}=={p.user:1,other:role}
         assert await members.delete_member(c,org,p.user)==1 and await members.delete_member(c,org,p.user)==0
         assert await orgs.delete_organization(c,org)==1 and await orgs.delete_organization(c,org)==0
         assert await members.list_organization_members(c,org)==[]

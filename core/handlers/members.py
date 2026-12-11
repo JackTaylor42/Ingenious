@@ -15,6 +15,7 @@ from utils.search.indexing import embed_index_task_history
 
 
 async def handle_add_member(request: Request):
+    """Join with the current default role without replacing an existing membership."""
     parsed = await validate_api_request(request)
     user_id = parsed['user_id']
     org_id = validate_id(parsed['args'].get('org_id'), 'org_id')

@@ -9,7 +9,7 @@ from support import Database
 
 CASES=[pytest.param(module,name,args,marks=pytest.mark.information(step),id=f'{module}.{name}')
        for module,(step,functions) in SQL.items() for name,args in functions.items()]
-MANY={'load_users','list_user_organizations','list_all_organizations','list_user_led_organizations',
+MANY={'load_users','list_user_organizations','list_all_organizations',
       'list_organization_members','load_organization_tasks',
       'load_one_task_full_history','load_meeting_related_tasks','load_organization_meetings'}
 ONE={'get_organization','find_organization','load_task_row','load_task_detail','load_meeting_row','load_meeting_detail'}
@@ -31,7 +31,7 @@ async def test_sql_result_and_caller_ownership(module,name,args):
     elif name in ONE:assert result==row
     elif name=='insert_task':assert result==dict(task_id=21,task_history_id=101)
     elif name in IDS:assert result==row[IDS[name]]
-    elif name=='check_user':assert result is True
+    elif name in {'check_user','update_default_role'}:assert result is True
     elif name=='count_task_history':assert result==4
     elif name=='lock_organization':assert result is None
     else:assert result==1
@@ -70,20 +70,21 @@ async def test_sql_missing_record_result(module,name,args):
     if name=='check_user':db.row={'exists':False}
     if name=='count_task_history':db.row={'count':0,'history_count':0,'count_task_history':0}
     result=await getattr(load('utils.db.'+module),name)(db,*arguments(name,args))
-    expected=[] if name in MANY else None if name in ONE else False if name=='check_user' else 0
+    expected=[] if name in MANY else None if name in ONE else False if name in {'check_user','update_default_role'} else 0
     assert result==expected
 
 
 @pytest.mark.information(2)
-async def test_membership_insert_duplicate_does_not_overwrite_role():
+async def test_membership_insert_uses_organization_default_without_overwriting_role():
     db=Database();db.rowcount=0
     assert await load('utils.db.members').insert_member(db,11,7)==0
     sql=' '.join(sql.lower() for sql,_ in db.calls)
+    assert 'default_role_id from organizations' in sql
     assert 'on conflict' in sql and 'do nothing' in sql and 'do update' not in sql
 
 
 @pytest.mark.information(2)
-async def test_organization_lock_and_deferred_constraint_are_separate():
+async def test_organization_lock_is_separate_from_read_and_creation():
     db=Database();db.row={'org_id':11}
     module=load('utils.db.organizations')
     await module.get_organization(db,11)
@@ -92,17 +93,18 @@ async def test_organization_lock_and_deferred_constraint_are_separate():
     assert any('for no key update' in sql.lower() for sql,_ in db.calls)
     db.calls.clear();assert await module.insert_organization(db,'club',7,NOW)==11
     sql=' '.join(sql.lower() for sql,_ in db.calls)
-    assert 'organizations_leader_membership' in sql and 'deferred' in sql
-    assert 'constraints all' not in sql
-    assert db.calls[-1][1]==(7,11,'Executive')
+    assert 'default_role_id' in db.calls[0][0]
+    assert 'set constraints' not in sql and 'for no key update' not in sql
+    assert 'INSERT INTO roles' in db.calls[1][0]
+    assert db.calls[-1][1]==(11,7)
     assert 'INSERT INTO belongs' in db.calls[-1][0]
 
 
 @pytest.mark.information(2)
-async def test_organization_leader_membership_failure_propagates_to_caller():
+async def test_organization_creator_membership_failure_propagates_to_caller():
     db=Database();db.row={'org_id':11}
     execute=db.execute
-    failure=RuntimeError('synthetic leader membership failure')
+    failure=RuntimeError('synthetic creator membership failure')
     async def insert_fails(sql,params=None):
         if 'INSERT INTO belongs' in sql:
             raise failure

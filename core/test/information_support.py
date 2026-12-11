@@ -53,10 +53,10 @@ APIS=[
 SQL={
  'users':(1,{'check_user':(7,), 'load_users':([7,8],), 'delete_user':(7,)}),
  'organizations':(2,{'get_organization':(11,), 'lock_organization':(11,), 'list_user_organizations':(7,),
-  'find_organization':('club',), 'list_all_organizations':(), 'list_user_led_organizations':(7,),
-  'insert_organization':('club',7,NOW), 'update_organization_leader':(11,8), 'delete_organization':(11,)}),
+  'find_organization':('club',), 'list_all_organizations':(),
+  'insert_organization':('club',7,NOW), 'update_default_role':(11,8), 'delete_organization':(11,)}),
  'members':(2,{'list_organization_members':(11,[7,8]), 'insert_member':(11,8),
-  'update_member_role':(11,8,'Executive'), 'delete_member':(11,8)}),
+  'update_member_role':(11,8,1), 'delete_member':(11,8)}),
  'tasks':(3,{'load_organization_tasks':(11,), 'load_task_row':(21,), 'load_task_detail':(21,), 'load_one_task_full_history':(21,), 'count_task_history':(21,),
   'load_meeting_related_tasks':(31,), 'insert_task':(11,False,7,None), 'insert_manual_snapshot':(21,7,None), 'delete_task':(21,)}),
  'meetings':(3,{'load_organization_meetings':(11,), 'load_meeting_row':(31,), 'load_meeting_detail':(31,), 'set_meeting_visibility':(31,'executives'), 'delete_meeting':(31,)})}

@@ -16,7 +16,8 @@ from handlers.organizations import (handle_read_organization, handle_list_organi
                                      handle_delete_organization)
 from handlers.members import (handle_add_member, handle_preview_member_role, handle_change_member_role,
                              handle_remove_member, handle_leave_organization)
-from handlers.roles import get_org_role_list, handle_create_role, handle_update_role, handle_delete_role
+from handlers.roles import (get_org_role_list, handle_create_role, handle_update_role,
+                            handle_set_default_role, handle_delete_role)
 from handlers.tasks import (handle_list_tasks, handle_create_task, handle_read_task, handle_read_task_history,
                            handle_change_task_overview, handle_change_task_to_dos, handle_change_task_due_date,
                            handle_change_task_status, handle_change_task_visibility, handle_change_task_assignees,
@@ -150,6 +151,7 @@ app.add_api_route('/organizations/member-role', handle_change_member_role, metho
 app.add_api_route('/organizations/roles/list', get_org_role_list, methods=['POST'], status_code=200)
 app.add_api_route('/organizations/roles/create', handle_create_role, methods=['POST'], status_code=201)
 app.add_api_route('/organizations/roles/update', handle_update_role, methods=['POST'], status_code=204)
+app.add_api_route('/organizations/roles/set-default', handle_set_default_role, methods=['POST'], status_code=204)
 app.add_api_route('/organizations/roles/delete', handle_delete_role, methods=['POST'], status_code=204)
 app.add_api_route('/organizations/remove-member', handle_remove_member, methods=['POST'], status_code=204)
 app.add_api_route('/organizations/leave', handle_leave_organization, methods=['POST'], status_code=204)

@@ -10,7 +10,7 @@ from support import Database, asgi_call
     '/chat', '/users/delete', '/users/logout', '/organizations/read', '/organizations/list',
     '/organizations/search', '/organizations/register', '/organizations/delete', '/organizations/add-member',
     '/organizations/member-role-preview', '/organizations/member-role',
-    '/organizations/roles/list', '/organizations/roles/create', '/organizations/roles/update',
+    '/organizations/roles/list', '/organizations/roles/create', '/organizations/roles/update', '/organizations/roles/set-default',
     '/organizations/roles/delete', '/organizations/remove-member', '/organizations/leave', '/tasks/list', '/tasks/create', '/tasks/read',
     '/tasks/history', '/tasks/overview', '/tasks/to-dos', '/tasks/due-date', '/tasks/status', '/tasks/visibility',
     '/tasks/assignees', '/tasks/delete', '/meetings/list', '/meetings/read', '/meetings/summary',

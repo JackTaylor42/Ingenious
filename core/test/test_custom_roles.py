@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from psycopg.errors import ForeignKeyViolation
 
 from information_support import response
 from session_support import load, session_headers
@@ -28,6 +29,7 @@ def test_custom_role_routes_replace_leadership_transfer(app):
         ('/organizations/roles/list', 200),
         ('/organizations/roles/create', 201),
         ('/organizations/roles/update', 204),
+        ('/organizations/roles/set-default', 204),
         ('/organizations/roles/delete', 204),
         ('/meetings/proposed-task', 200),
         ('/meetings/apply-tasks', 201),
@@ -80,6 +82,7 @@ async def test_role_administration_and_last_president(org_api, postgres):
     outsider = await second_user(postgres)
     status, body = await api.call('organizations/roles/list', {'org_id': org}, user=guest)
     assert status == 200
+    assert body['default_role_id'] == 2
     assert [(r['role_id'], r['can_edit_meeting'], r['can_edit_task']) for r in body['roles']] == [
         (1, True, True), (2, False, False)]
     assert (await api.call('organizations/roles/list', {'org_id': org}, user=outsider))[0] == 422
@@ -95,7 +98,7 @@ async def test_role_administration_and_last_president(org_api, postgres):
     assert await api.call('organizations/roles/update',
                           dict(org_id=org, role_id=2, can_edit_task=True)) == (204, None)
     assert (await api.call('organizations/roles/delete',
-                           dict(org_id=org, role_id=2, replacement_role_id=reviewer)))[0] == 422
+                           dict(org_id=org, role_id=1, replacement_role_id=reviewer)))[0] == 422
     assert (await api.assign(org, postgres.user, 2))[0] == 409
     assert (await api.call('organizations/leave', {'org_id': org}))[0] == 409
     assert (await api.call('users/delete'))[0] == 409
@@ -105,6 +108,85 @@ async def test_role_administration_and_last_president(org_api, postgres):
     assert (await api.assign(org, guest, 2))[0] == 422
     assert await api.call('users/delete') == (204, None)
     assert (await api.call('organizations/leave', {'org_id': org}, user=guest))[0] == 409
+
+
+@pytest.mark.database
+async def test_default_role_changes_only_future_memberships(org_api):
+    api = org_api
+    org = await api.register()
+    guest = await api.join(org)
+    editor = await api.role(org, 'editor', meeting=True, task=True)
+    foreign = await api.role(await api.register(), 'foreign')
+    route = 'organizations/roles/set-default'
+    args = dict(org_id=org, role_id=editor)
+    assert (await api.call(route, args, user=guest))[0] == 422
+    assert (await api.call(route, args | {'role_id': foreign}))[0] == 422
+    assert await api.call(route, args) == (204, None)
+    assert (await api.call(route, args))[0] == 409
+    assert (await api.call('organizations/add-member', {'org_id': org}, user=guest))[0] == 409
+
+    newcomer = await api.join(org)
+    _, catalog = await api.call('organizations/roles/list', {'org_id': org}, user=newcomer)
+    assert catalog['default_role_id'] == editor
+    _, roster = await api.call('organizations/read', {'org_id': org}, user=newcomer)
+    by_user = {person['user_id']: person for person in roster['people']}
+    assert by_user[guest]['role_id'] == 2
+    assert by_user[newcomer]['role_id'] == editor
+    assert by_user[newcomer]['can_edit_meeting'] and by_user[newcomer]['can_edit_task']
+
+    assert await api.call(route, args | {'role_id': 1}) == (204, None)
+    assert await api.call('organizations/leave', {'org_id': org}, user=guest) == (204, None)
+    assert await api.call('organizations/add-member', {'org_id': org}, user=guest) == (204, None)
+    _, roster = await api.call('organizations/read', {'org_id': org}, user=guest)
+    by_user = {person['user_id']: person['role_id'] for person in roster['people']}
+    assert by_user[guest] == 1
+    assert by_user[newcomer] == editor
+
+
+@pytest.mark.database
+async def test_deleting_guest_replaces_the_default_and_current_references(org_api, postgres, app):
+    api = org_api
+    org = await api.register()
+    guest = await api.join(org)
+    replacement = await api.role(org, 'reader')
+    meeting = await add_meeting(postgres, org, meeting_visibility=[2])
+    status, task = await api.call('tasks/create', dict(
+        org_id=org, task_name='Deliverable', task_visibility=[1, 2], assignee_ids=[guest]))
+    assert status == 201
+    args = dict(org_id=org, role_id=2, replacement_role_id=replacement)
+
+    app.state.meeting_guards[meeting] = 'pending-summary'
+    assert (await api.call('organizations/roles/delete', args))[0] == 409
+    assert app.state.meeting_guards.pop(meeting) == 'pending-summary'
+    _, catalog = await api.call('organizations/roles/list', {'org_id': org}, user=guest)
+    assert catalog['default_role_id'] == 2
+
+    assert await api.call('organizations/roles/delete', args) == (204, None)
+    newcomer = await api.join(org)
+    _, catalog = await api.call('organizations/roles/list', {'org_id': org}, user=newcomer)
+    assert catalog['default_role_id'] == replacement
+    assert {row['role_id'] for row in catalog['roles']} == {1, replacement}
+    _, roster = await api.call('organizations/read', {'org_id': org}, user=newcomer)
+    by_user = {person['user_id']: person['role_id'] for person in roster['people']}
+    assert by_user[guest] == by_user[newcomer] == replacement
+    _, detail = await api.call('meetings/read', {'meeting_id': meeting}, user=newcomer)
+    assert detail['meeting_visibility'] == [replacement]
+    _, history = await api.call('tasks/history', {'task_id': task['task_id']}, user=newcomer)
+    assert [entry['task_visibility'] for entry in history['history']] == [[1, replacement], [1]]
+    assert [assignee['user_id'] for assignee in history['history'][0]['assignees']] == [guest]
+
+
+@pytest.mark.database
+async def test_default_role_foreign_key_rejects_roles_from_other_organizations(org_api, postgres):
+    org = await org_api.register()
+    foreign = await org_api.role(await org_api.register(), 'foreign')
+
+    with pytest.raises(ForeignKeyViolation) as error:
+        async with postgres.pool.connection() as connection:
+            await connection.execute('UPDATE organizations SET default_role_id = %s WHERE org_id = %s', (foreign, org))
+    assert error.value.diag.constraint_name == 'organizations_default_role_fkey'
+    _, catalog = await org_api.call('organizations/roles/list', {'org_id': org})
+    assert catalog['default_role_id'] == 2
 
 
 @pytest.mark.database
@@ -134,6 +216,8 @@ async def test_visibility_checks_and_role_replacement_share_meeting_guard(org_ap
     assert len(original['history']) == 1
     assert original['history'][0]['task_visibility'] == [old]
     assert await api.call('organizations/roles/delete', delete) == (204, None)
+    _, catalog = await api.call('organizations/roles/list', {'org_id': org})
+    assert catalog['default_role_id'] == 2
     _, detail = await api.call('meetings/read', {'meeting_id': meeting}, user=editor)
     assert detail['meeting_visibility'] == [replacement]
     _, history = await api.call('tasks/history', {'task_id': task}, user=editor)

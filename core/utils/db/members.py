@@ -74,10 +74,14 @@ async def has_other_president(connection, org_id, user_id):
 
 
 async def insert_member(connection, org_id, user_id):
-    """Insert Guest membership without overwriting a conflict."""
+    """Insert a membership with the organization's current default role."""
     cursor = await connection.execute(
-        'INSERT INTO belongs (org_id, user_id, role_id) VALUES (%s, %s, 2) ON CONFLICT DO NOTHING',
-        (org_id, user_id),
+        """
+        INSERT INTO belongs (org_id, user_id, role_id)
+        SELECT org_id, %s, default_role_id FROM organizations WHERE org_id = %s
+        ON CONFLICT DO NOTHING
+        """,
+        (user_id, org_id),
     )
     return cursor.rowcount
 

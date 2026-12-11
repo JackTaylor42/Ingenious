@@ -8,10 +8,10 @@ from utils.common.credential import validate_api_request
 from utils.common.verify import validate_id
 from utils.db.meetings import load_organization_meetings
 from utils.db.members import delete_role, insert_role, list_organization_roles, replace_member_roles, update_role
-from utils.db.organizations import lock_organization
+from utils.db.organizations import get_organization, lock_organization, update_default_role
 from utils.db.tasks import insert_manual_snapshot, load_organization_tasks, load_task_detail
 from utils.information.meetings import change_meeting_visibility
-from utils.information.members import GUEST, PRESIDENT, validate_member, validate_president
+from utils.information.members import PRESIDENT, validate_member, validate_president
 from utils.information.tasks import prepare_task_visibility
 from utils.search.indexing import embed_index_task_history
 
@@ -32,12 +32,16 @@ def role_fields(args):
 
 
 async def get_org_role_list(request: Request):
+    """Return the organization's role catalog and default role to any current member."""
     parsed = await validate_api_request(request)
     org_id = validate_id(parsed['args'].get('org_id'), 'org_id')
     async with request.app.state.pool.connection() as connection:
+        # A role deletion can change both values, so read them under the same lock.
+        await lock_organization(connection, org_id)
         await validate_member(connection, org_id, parsed['user_id'])
+        organization = await get_organization(connection, org_id)
         roles = await list_organization_roles(connection, org_id)
-    return dict(roles=roles)
+    return dict(roles=roles, default_role_id=organization['default_role_id'])
 
 
 async def handle_create_role(request: Request):
@@ -84,14 +88,31 @@ async def handle_update_role(request: Request):
     return Response(status_code=204)
 
 
+async def handle_set_default_role(request: Request):
+    """Set the role that future self-joins receive without changing existing memberships."""
+    parsed = await validate_api_request(request)
+    args = parsed['args']
+    org_id = validate_id(args.get('org_id'), 'org_id')
+    role_id = validate_id(args.get('role_id'), 'role_id')
+    async with request.app.state.pool.connection() as connection:
+        await lock_organization(connection, org_id)
+        await validate_president(connection, org_id, parsed['user_id'])
+        if role_id not in {role['role_id'] for role in await list_organization_roles(connection, org_id)}:
+            raise HTTPException(422, detail='Role is unavailable in this organization.')
+        if not await update_default_role(connection, org_id, role_id):
+            raise HTTPException(409, detail='Default role is unchanged.')
+    return Response(status_code=204)
+
+
 async def handle_delete_role(request: Request):
+    """Replace a role in memberships, current visibility, and the join default before deleting it."""
     parsed = await validate_api_request(request)
     user_id, args = parsed['user_id'], parsed['args']
     org_id = validate_id(args.get('org_id'), 'org_id')
     role_id = validate_id(args.get('role_id'), 'role_id')
     replacement_id = validate_id(args.get('replacement_role_id'), 'replacement_role_id')
-    if role_id in (PRESIDENT, GUEST) or replacement_id == role_id:
-        raise HTTPException(422, detail='Choose a custom role and a different replacement role.')
+    if role_id == PRESIDENT or replacement_id == role_id:
+        raise HTTPException(422, detail='Choose a non-President role and a different replacement role.')
 
     history_ids = []
     pool = request.app.state.pool
@@ -117,6 +138,9 @@ async def handle_delete_role(request: Request):
                 snapshot, removed = await prepare_task_visibility(connection, org_id, current, visibility)
                 if visibility != old_visibility or removed:
                     history_ids.append(await insert_manual_snapshot(connection, task['task_id'], user_id, snapshot))
+            organization = await get_organization(connection, org_id)
+            if organization['default_role_id'] == role_id:
+                await update_default_role(connection, org_id, replacement_id)
             await delete_role(connection, org_id, role_id)
     if history_ids:
         await embed_index_task_history(pool, request.app.state.search, history_ids)

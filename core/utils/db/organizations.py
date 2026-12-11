@@ -5,7 +5,7 @@ async def get_organization(connection, org_id):
     """Return organization metadata or None."""
     cursor = await connection.execute(
         """
-        SELECT org_id, org_name, register_ts
+        SELECT org_id, org_name, register_ts, default_role_id
         FROM organizations
         WHERE org_id = %s
         """,
@@ -69,11 +69,11 @@ async def list_all_organizations(connection):
 
 
 async def insert_organization(connection, org_name, user_id, register_ts):
-    """Create an organization, its built-in roles, and its first President."""
+    """Create an organization with Guest as the default role and the caller as President."""
     cursor = await connection.execute(
         """
-        INSERT INTO organizations (org_name, register_ts)
-        VALUES (%s, %s)
+        INSERT INTO organizations (org_name, register_ts, default_role_id)
+        VALUES (%s, %s, 2)
         RETURNING org_id
         """,
         (org_name, register_ts),
@@ -91,6 +91,15 @@ async def insert_organization(connection, org_name, user_id, register_ts):
         (org_id, user_id),
     )
     return org_id
+
+
+async def update_default_role(connection, org_id, role_id):
+    """Set the role for future members and return whether the default changed."""
+    cursor = await connection.execute(
+        'UPDATE organizations SET default_role_id = %s WHERE org_id = %s AND default_role_id <> %s',
+        (role_id, org_id, role_id),
+    )
+    return cursor.rowcount > 0
 
 
 async def delete_organization(connection, org_id):

@@ -6,7 +6,6 @@ from utils.db.members import delete_member, has_other_president, list_organizati
 
 
 PRESIDENT = 1
-GUEST = 2
 
 
 async def validate_member(connection, org_id, user_id, detail='Requested item is unavailable.'):
