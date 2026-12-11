@@ -2,12 +2,11 @@ __pycache__/
 *.py[cod]
 
 # Local hidden files include credentials, caches, virtual environments, and OS metadata.
-.*
-!.gitignore
-!.gitattributes
-!.gitkeep
-!.python-version
+.DS_Store
+.coverage
+.vscode/
 
 # videos
+/MVP_Video/
 
-frontend/Ingenious.xcodeproj/project.pbxproj
+/frontend/Ingenious.xcodeproj/project.pbxproj
