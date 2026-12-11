@@ -13,4 +13,4 @@
 
 [video]: https://youtu.be/6jpvjuuxkc0
 [wiki]: https://github.com/JackTaylor42/Ingenious/wiki
-[agile]: https://trello.com/b/sample/general
+[agile]: https://trello.com/invite/b/6ac7b69f38a7084dcec00ff2/ATTIf52ce4e3f7c76a5a4252e1bcdd2d80cd7EB7F025/ingenious
