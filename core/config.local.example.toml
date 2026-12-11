@@ -1,5 +1,5 @@
 # Copy to config.local.toml. Set the public IP if enabling Zoom OAuth.
-# SERVER_IP = "203.0.113.10"
+# SERVER_IP = ""
 
 # Fill both paths for HTTPS. Paths are relative to core/ unless absolute.
 TLS_CERTIFICATE = ""
